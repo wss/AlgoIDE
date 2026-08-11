@@ -1,0 +1,10 @@
+# 对齐 TDD 15.2：google-* 核心检查 + 安全/性能
+Checks: >
+  google-*,
+  -google-readability-todo,
+  bugprone-*,
+  performance-*,
+  misc-*,
+  -misc-non-private-member-variables-in-classes
+WarningsAsErrors: '*'
+HeaderFilterRegex: 'src/.*'

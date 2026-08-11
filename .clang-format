@@ -1,0 +1,8 @@
+# Google 风格基线 + Qt 微调（对齐 TDD 15.2）
+BasedOnStyle: Google
+ColumnLimit: 100
+DerivePointerAlignment: false
+PointerAlignment: Left
+SortIncludes: CaseSensitive
+IncludeBlocks: Preserve
+AllowShortFunctionsOnASingleLine: Inline

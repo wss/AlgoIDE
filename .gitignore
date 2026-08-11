@@ -1,0 +1,27 @@
+# Build
+build/
+build-*/
+out/
+
+# CMake
+CMakeUserPresets.json
+CMakeCache.txt
+cmake_install.cmake
+
+# IDE
+.vscode/
+.idea/
+*.user
+*.suo
+*.VC.db
+
+# Qt
+*.qmake.stash
+
+# Logs / runtime data
+logs/
+*.log
+
+# OS
+Thumbs.db
+.DS_Store

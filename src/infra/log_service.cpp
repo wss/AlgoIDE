@@ -1,0 +1,32 @@
+#include "infra/log_service.h"
+
+#include <QDir>
+
+#include <spdlog/sinks/rotating_file_sink.h>
+#include <spdlog/sinks/stdout_color_sinks.h>
+#include <spdlog/spdlog.h>
+
+namespace {
+
+constexpr const char* kPattern = "[%Y-%m-%d %H:%M:%S.%e] [%l] [%t] %v";
+
+}  // namespace
+
+void LogService::init(const QString& log_dir) {
+  QDir().mkpath(log_dir);
+
+  auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+  auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
+      QDir(log_dir).filePath("algoide.log").toStdString(), 5 * 1024 * 1024, 3);
+
+  auto logger = std::make_shared<spdlog::logger>(
+      "algoide", spdlog::sinks_init_list{console, file});
+  logger->set_pattern(kPattern);
+  logger->set_level(spdlog::level::info);
+  logger->flush_on(spdlog::level::info);
+  spdlog::set_default_logger(logger);
+}
+
+std::shared_ptr<spdlog::logger> LogService::logger() {
+  return spdlog::default_logger();
+}
