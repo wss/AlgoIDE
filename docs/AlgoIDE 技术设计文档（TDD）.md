@@ -1,0 +1,1048 @@
+# AlgoIDE 技术设计文档（TDD）
+
+**文档版本：** V0.3（草案）  
+**关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.0（正式版）  
+**设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
+**文档状态：** 待评审（已回填评审讨论结论）
+
+**修订记录：**
+
+| 版本 | 日期 | 修订说明 |
+|---|---|---|
+| V0.1 | 2026-08-11 | 初稿：模块级设计 |
+| V0.2 | 2026-08-11 | 回填评审结论：Run/Test 双模式协议（6.4.2 / 6.7 / 9.3）、类级设计（6.12）、LeetCode 接口基线契约与联调工作包（6.2.1 / 6.2.2）、登录回调安全基线（6.1 / 6.1.1） |
+| V0.3 | 2026-08-11 | M0 落地：技术基线 Qt 改为 6.8 LTS（本机 6.8.2 mingw_64）；开发编译器改为与 Qt ABI 匹配的自带 MinGW 13.1 |
+
+---
+
+# 1. 目的与范围
+
+本文档将 PRD 转化为可指导编码的技术方案，覆盖 V0.1 的模块划分、核心接口、数据结构、数据库、关键流程、线程模型与测试策略。
+
+V0.1 范围：
+
+- C++ / Qt 6 Widgets 的 Windows 原生桌面应用；
+- LeetCode 中国版（leetcode.cn）优先，Cookie/Session 导入登录；
+- 用户代码语言跟随 LeetCode（当前 C++17），本地编译、运行、测试、提交；
+- 自动生成 `main.cpp` 测试驱动，跑题目示例算例与自定义用例；
+- 测试驱动基于 LeetCode 题目元数据（metaData）自动生成，通过 TypeCodec 类型编解码抽象适配不同题型；
+- 不包含完整 Debugger、多语言、AI、学习统计（仅预留扩展点）。
+
+---
+
+# 2. 术语
+
+| 术语 | 说明 |
+|---|---|
+| Problem Workspace | 每道题在本地的工作目录，包含 solution.cpp、main.cpp、tests/、metadata.json、build/ |
+| 测试驱动（main.cpp） | 自动生成的可执行入口，调用用户 `Solution` 类并跑用例 |
+| ProblemSignature | 从 LeetCode 题目元数据解析出的方法签名：方法名、参数名、参数类型、返回类型 |
+| TypeCodec | 负责 LeetCode 文本格式与 C++ 类型互转的编解码器（parse / print） |
+| Manual Mode | 题目元数据缺失或类型不支持时的回退模式，允许用户手写 main.cpp |
+| TaskExecutor | 负责在后台线程执行编译/运行等阻塞任务的调度器 |
+| Health Check | 启动时对 Toolchain 的检测（g++/gdb 存在性与版本） |
+| DPAPI | Windows Data Protection API，用于加密存储 Session |
+| 批量模式 | 测试驱动默认运行模式：扫描 tests/*.in 逐组执行 |
+| 单用例模式（--case） | 测试驱动参数模式：从 stdin 读取一组输入，按单个用例执行 |
+| CallbackServer | 本地回环回调服务器，用于浏览器登录导入 Session/Cookie |
+
+---
+
+# 3. 总体架构
+
+## 3.1 分层架构
+
+```text
+┌──────────────────────────────────────────────────┐
+│ UI Layer（Qt Widgets）                            │
+│ MainWindow │ ProblemsPanel │ CodeEditorView       │
+│ ProblemDetailPanel │ OutputPanel │ SettingsDialog  │
+│ ErrorBanner │ SessionDialog │ ToolchainOverlay    │
+├──────────────────────────────────────────────────┤
+│ Core Layer（业务服务，不依赖 Qt Widgets）          │
+│ SessionManager │ ProblemService │ WorkspaceManager │
+│ ToolchainManager │ CompilerService │ RunnerEngine   │
+│ TestEngine │ SubmissionService │ ErrorRecovery     │
+├──────────────────────────────────────────────────┤
+│ Infrastructure Layer                              │
+│ ProcessEngine │ SqliteStore │ SecureStorage        │
+│ NetworkClient │ LogService │ JsonUtil              │
+├──────────────────────────────────────────────────┤
+│ External Systems                                  │
+│ LeetCode（leetcode.cn） │ MinGW/GCC │ GDB（P1）    │
+└──────────────────────────────────────────────────┘
+```
+
+## 3.2 依赖规则
+
+- UI → Core → Infrastructure → External，禁止反向依赖；
+- Core 只依赖 QtCore / QtNetwork，不依赖 Qt Widgets；
+- Provider 接口定义在 Core，实现放在 `providers/`；
+- 所有外部 IO（网络、编译、运行）异步执行，UI 线程不阻塞；
+- 题目、编译器、调试器等外部能力一律通过接口抽象。
+
+---
+
+# 4. 技术基线
+
+| 项目 | 选型 | 说明 |
+|---|---|---|
+| 开发语言 | C++20 | 应用自身使用；用户代码标准跟随 LeetCode（当前 C++17） |
+| GUI | Qt 6.8 LTS（Widgets / Network / Sql） | 本机 6.8.2 mingw_64；CI 经 install-qt-action 锁定同版本 |
+| 构建 | CMake ≥ 3.20 | |
+| 编译器（开发） | 与 Qt 预编译库 ABI 匹配的 MinGW（本机为 Qt 自带 mingw1310_64，g++ 13.1） | 用于构建 AlgoIDE 本身；勿混用其他 g++ 版本链接 Qt |
+| 编译器（用户代码） | 内置 MinGW-w64 / GCC | 随安装包分发，优先复用本机已有 |
+| 编辑器 | QScintilla ≥ 2.14 | 可继承重写扩展；回退 QPlainTextEdit + QSyntaxHighlighter |
+| 数据库 | SQLite 3（Qt SQL） | |
+| 日志 | spdlog | 滚动文件日志 |
+| 单元测试 | GoogleTest + Qt Test | |
+| 打包 | NSIS 3（安装包）/ 便携版 Zip | |
+| CI | GitHub Actions（windows-latest） | 构建、测试、打包 |
+
+---
+
+# 5. 工程结构
+
+```text
+AlgoIDE/
+├── CMakeLists.txt
+├── .clang-format
+├── .clang-tidy
+├── .editorconfig
+├── cmake/                  # 工具链与依赖查找脚本
+├── src/
+│   ├── app/                # main.cpp、Application 装配
+│   ├── ui/                 # Qt Widgets 界面
+│   ├── core/               # 业务服务与接口
+│   ├── infra/              # Process/SQLite/日志/安全存储
+│   ├── providers/          # LeetCodeProvider 等外部实现
+│   └── common/             # 数据结构、错误码、常量
+├── tests/
+│   ├── unit/               # 单元测试
+│   └── integration/        # 集成测试（Fake Provider / 本地 HTTP Server）
+├── resources/              # 图标、样式、模板
+├── third_party/            # 第三方源码（如需要）
+├── docs/
+└── .github/workflows/      # CI
+```
+
+CMake 目标：
+
+```text
+algoide_core     # 静态库：Core + Infrastructure（可独立测试）
+algoide_ui       # 静态库：UI
+algoide          # 可执行程序
+algoide_tests    # 单元/集成测试
+```
+
+---
+
+# 6. 核心模块设计
+
+## 6.1 SessionManager
+
+职责：
+
+- Cookie/Session 导入、加密存储、失效检测与清除；
+- 不保存明文密码，不做账号密码登录。
+
+V0.1 导入方式：
+
+通道 A（主通道）：本地桥页面 + 粘贴（V0.1 决策，安全设计见 6.1.1）
+
+1. 用户点击"登录"；
+2. SessionImport 启动 CallbackServer（仅绑定 127.0.0.1 字面量 + 随机端口 + 随机路径段）；
+3. 系统默认浏览器打开本地桥页面，引导用户从 DevTools 复制题库 Cookie 并粘贴提交；
+4. 桥页面将 Cookie POST 回 `/cb/<token>`，CallbackServer 校验通过后触发回调；
+5. 应用调用题库 `userStatus` 接口校验登录态，使用 DPAPI 加密保存；
+6. 关闭监听，跳回失效前页面并恢复草稿。
+
+通道 B（兜底）：手动粘贴 Cookie 导入，不依赖浏览器。
+
+设计说明：
+
+- 浏览器在 leetcode.cn 登录后，跨域回跳 127.0.0.1 不会携带 leetcode.cn 的 Cookie（Cookie 按域隔离），因此"登录后自动回跳解析 Cookie"在纯 HTTP 回跳下不成立；
+- "自定义协议自动回跳"方案（参考 vscode-leetcode 的 vscode:// 方案，Cookie 需放入 URL、会落浏览器历史）列为 P1 联调项，V0.1 不采用；
+- 无论哪个通道，最终统一走 `importSession(rawCookie)` 并加密落库。
+
+### 6.1.1 回调安全基线
+
+- 传输：HTTP/1.1，仅绑定 `127.0.0.1` 字面量（不监听 0.0.0.0）；随机端口 + 随机路径段 `/cb/<64hex>`；
+- 一次性 token：32 字节系统 CSPRNG（`QRandomGenerator::system`）生成，仅存内存、单次有效（成功后立即失效）、TTL 10 分钟；每次登录尝试重新生成；
+- 校验规则：路径精确匹配、Host 头必须等于 `127.0.0.1:<port>`、token 匹配；任一不满足 → 403/404 且不产生副作用；
+- 响应一律携带 `Cache-Control: no-store`；桥页面与响应内容不含任何 Cookie 内容；
+- 日志红线：LogService 统一对 Cookie 头脱敏；回调日志只记录 ip、路径、结果、耗时，token 与 Cookie 一律不落日志（单元测试断言）；
+- 生命周期：开始登录才 bind，成功 / 超时（10 分钟）/ 用户取消 / 应用退出即 close；单线程处理连接，token 消费原子化；
+- 威胁模型：同机恶意进程可扫描到端口但无法猜测 token；Cookie 绝不进入 URL（防浏览器历史与日志泄露）；IP 字面量绑定免疫 DNS rebinding；Host 校验防请求头注入。
+
+关键接口：
+
+```cpp
+class SessionManager : public QObject
+{
+    Q_OBJECT
+public:
+    bool importSession(const QString& rawCookie, QString* error);
+    bool hasValidSession() const;
+    QByteArray sessionCookie() const;
+    void clearSession();
+
+signals:
+    void sessionExpired();
+};
+```
+
+设计说明：
+
+- `rawCookie` 解析为 Cookie 列表后，由 `SecureStorage` 使用 DPAPI 加密，写入 SQLite `session` 表；
+- 每次网络请求返回 401 / 会话失效码时，统一触发 `sessionExpired`；
+- 失效时由 `ErrorRecovery` 弹出模态框，点击“去登录”打开系统默认浏览器并引导重新导入。
+
+---
+
+## 6.2 ProblemProvider 与 LeetCodeProvider
+
+Provider 接口（Core 层定义）：
+
+```cpp
+struct ProblemQuery
+{
+    QString keyword;        // 题号或标题，模糊搜索
+    QString difficulty;     // easy / medium / hard / 空
+    QStringList tags;
+    int offset = 0;
+    int limit = 100;
+};
+
+class IProblemProvider
+{
+public:
+    virtual ~IProblemProvider() = default;
+    virtual QFuture<ProblemListPage> fetchProblems(const ProblemQuery& q) = 0;
+    virtual QFuture<ProblemDetail> fetchProblemDetail(const QString& titleSlug) = 0;
+    virtual QFuture<SubmissionResult> submit(const Submission& s) = 0;
+    virtual QFuture<JudgeStatus> pollSubmission(const QString& submissionId) = 0;
+};
+```
+
+LeetCodeProvider 实现说明：
+
+- 默认 Base URL：`https://leetcode.cn`，可在设置中切换 `leetcode.com`；
+- 题目列表使用 GraphQL `problemsetQuestionList`；题目详情使用 `questionData`；提交与轮询使用网页提交接口 `submitCode` / `checkResult`；
+- 所有请求携带 Session Cookie，请求失败按错误类型交给 `ErrorRecovery`；
+- 接口细节收敛在 `LeetCodeProvider` 内部，变化时只改该模块；
+- 搜索实现：V0.1 在已缓存列表上做题号/标题模糊过滤 + 远端分页拉取合并；
+- 题目详情必须返回 LeetCode 的 `metaData` 元数据（方法名、参数名与类型、返回类型），它是本地测试驱动生成的关键输入，并写入 `problem_cache` 缓存。
+
+### 6.2.1 LeetCode 接口契约（基线，需实测复核）
+
+以下为社区长期稳定的接口基线，供实现启动；所有条目在联调后逐项回填"已验证 / 实测差异"并更新 DTO（流程见 6.2.2）。
+
+| 功能 | 方法 / URL | 认证与请求头 | 请求体 / 参数 | 响应关键字段 |
+|---|---|---|---|---|
+| GraphQL 入口 | POST `/graphql/` | Cookie（LEETCODE_SESSION、csrftoken）、浏览器 UA | `{query, variables}` | 见各 operation |
+| 题目列表 | 同上，operation `problemsetQuestionList` | 可匿名 | `variables: {categorySlug:"", skip, limit, filters}` | `data.problemsetQuestionList.{totalNum, questions[]}`，问题含 `questionFrontendId / title / titleSlug / difficulty / topicTags[]` |
+| 题目详情 | 同上，operation `questionData` | 可匿名 | `variables: {titleSlug}` | `data.question.{content, translatedContent, metaData(JSON 字符串), sampleTestCase, codeSnippets[], questionFrontendId}` |
+| 提交 | POST `/problems/{slug}/submit/` | Cookie、`x-csrftoken`、Referer `/problems/{slug}/submissions/`、Origin、浏览器 UA | JSON `{lang, question_id, typed_code}` | `{submission_id}` |
+| 轮询判题 | GET `/submissions/detail/{id}/check/` | Cookie | - | `{state, status_msg, status_code, total_correct, total_testcases, status_runtime, memory, code_output, code_answer, runtime_error, compile_error}` |
+| 登录态校验 | 同上 GraphQL，operation `userStatus` | Cookie | - | `data.userStatus.{isSignedIn, username, ...}` |
+
+status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer，12 = Memory Limit Exceeded，15 = Runtime Error，20 = Compile Error，30 = Time Limit Exceeded。
+
+注意：
+
+- leetcode.cn 与 leetcode.com 的 Cookie 名称与个别端点历史上存在差异（社区实测报告），必须联调确认；
+- Cloudflare 风控：请求需携带浏览器 UA；收到 403 时优先检查 `x-csrftoken` 与 Cookie 中 `csrftoken` 是否一致。
+
+### 6.2.2 接口 DTO 与联调工作包
+
+- Provider 内部分层：`leetcode_api_spec.h`（端点 / operation 常量）→ `leetcode_dto.h/.cpp`（响应 DTO 与容错解析，字段可选，接口变化时只改此处）→ `leetcode_provider.h/.cpp`（业务流程）；
+- 联调工作包（M1 第一张任务卡）：
+  1. `tools/leetcode_probe`：独立命令行工具（或文档化 curl 脚本 + HAR 采集步骤），用真实登录态逐接口导出响应；
+  2. 对照 6.2.1 契约表逐项回填"已验证 / 实测差异"；
+  3. 回填的响应保存为测试 fixture，单元测试用 fixture 驱动，避免依赖真实网络；
+  4. 真实 LeetCode 冒烟测试只进人工验收，不进 CI（与 12.2 一致）。
+
+---
+
+## 6.3 ProblemCache
+
+- 表：`problem_cache`（见 8.2）；
+- 首次在线拉取后写缓存，离线时读取缓存；
+- 列表刷新策略：缓存超过 24 小时且在线时自动刷新（间隔可配置）；
+- 示例用例随题目详情写入 `examples_json`，供 `TestDriverGenerator` 使用。
+
+---
+
+## 6.4 WorkspaceManager 与 TestDriverGenerator
+
+### 6.4.1 Workspace 布局
+
+```text
+workspaces/<provider>/<title-slug>/
+├── solution.cpp        # LeetCode 代码模板（用户代码）
+├── main.cpp            # 自动生成的测试驱动
+├── metadata.json       # 题目元数据、语言、生成时间
+├── tests/
+│   ├── case_001.in     # 示例/自定义用例输入
+│   ├── case_001.out    # 期望输出
+│   └── case_001.meta.json  # 来源（sample/custom）、是否启用
+└── build/
+    └── main.exe
+```
+
+### 6.4.2 TestDriverGenerator
+
+选题后自动生成 `main.cpp`：
+
+1. 从题目详情的 `metaData` 解析出 `ProblemSignature`（方法名、参数、返回类型）；
+2. 按签名生成解析与调用代码：参数用 `TypeCodec` 解析，返回值用 `TypeCodec` 序列化；
+3. 运行时扫描 `tests/*.in`，逐组解析 → 调用 `Solution` 对应方法 → 输出结果；
+4. 每组输出前打印 `---CASE n---` 标记，便于 `TestEngine` 切分；
+5. 生成结果写入 `metadata.json`（含签名快照），模板升级后可确定性重新生成。
+
+生成样例（Two Sum）：
+
+```cpp
+#include "lc_support.h"
+#include "solution.cpp"
+
+int main()
+{
+    lc::CaseReader cases("tests");
+    int idx = 0;
+    while (auto c = cases.next()) {
+        auto nums   = lc::parse<std::vector<int>>(c.value("nums"));
+        auto target = lc::parse<int>(c.value("target"));
+        Solution s;
+        auto result = s.twoSum(nums, target);
+        std::cout << "---CASE " << idx++ << "---\n";
+        lc::print(result);
+        std::cout << "\n";
+    }
+    return 0;
+}
+```
+
+用例文件格式（与 LeetCode 示例一致）：
+
+```text
+# tests/case_001.in
+nums = [2,7,11,15]
+target = 9
+
+# tests/case_001.out
+[0,1]
+```
+
+规则：按 `参数名 = 值` 解析；没有 `=` 的行按签名声明顺序取值。
+
+运行模式（V0.1 决策，统一 Run 与 Test 行为）：
+
+- 批量模式（默认，无参数）：扫描 `tests/*.in` 逐组执行；
+- 单用例模式（`--case`）：从 stdin 读取一组输入，格式与 `tests/case_XXX.in` 一致（`参数名 = 值` 或按签名顺序），按单个用例执行；解析失败时输出明确错误并以非零码退出；
+- 两种模式输出均带 `---CASE n---` 标记，TestEngine 切分逻辑复用；
+- 参数分发由 RunnerEngine 决定（见 6.7）：Run 且输入框有内容 → 附加 `--case`；Run 输入框为空 → 无参数（批量）；Test → 无参数（批量）；
+- Manual Mode 例外：用户手写 main.cpp 时不解释 `--case`，stdin 原样透传（用户 `cin` 可用）；
+- stdin 管道始终接入子进程，由生成的驱动决定是否读取。
+
+生成机制（不是整文件字符串模板，而是按签名"拼装代码片段"）：
+
+- `TypeCodecSpec` 类型注册表每条目登记 parse / print 表达式片段（如 `integer[]` → `lc::parse<std::vector<int>>(...)`）；
+- 生成器按 ProblemSignature 拼装：参数解析行 + `Solution` 实例化 + 方法调用 + `lc::print` 输出；
+- `metadata.json` 记录签名快照 + 模板版本；内容一致时不重写文件；模板升级后按快照确定性重新生成；Manual Mode 标记后不覆盖用户手写内容。
+
+### 6.4.3 题目签名（ProblemSignature）
+
+不同题目的差异通过“题目元数据”驱动，而不是为每道题手写代码。LeetCode `questionData` 接口自带 `metaData`，例如 Two Sum：
+
+```json
+{
+  "name": "twoSum",
+  "params": [
+    { "name": "nums", "type": "integer[]" },
+    { "name": "target", "type": "integer" }
+  ],
+  "return": { "type": "integer[]" }
+}
+```
+
+```cpp
+struct LeetCodeTypeSpec
+{
+    QString name;
+    QString type;          // integer / integer[] / string / listnode / treenode ...
+};
+
+struct ProblemSignature
+{
+    QString className;             // 通常为 Solution
+    QString methodName;
+    QVector<LeetCodeTypeSpec> params;
+    QString returnType;
+    bool isDesignClass = false;    // 多方法类（LRUCache 等），V0.1 不支持
+};
+```
+
+### 6.4.4 TypeCodec 类型编解码
+
+`lc_support.h` 是随安装包发布的通用头文件，编译时通过 `-I` 引入，包含：
+
+- `lc::parse<T>(text)`：把 LeetCode 文本（如 `[2,7,11,15]`、`"abc"`、`true`）解析为 C++ 类型；
+- `lc::print(value)`：把 C++ 结果序列化为 LeetCode 格式（如 `[0,1]`、`"abc"`、`true`）；
+- `lc::CaseReader`：读取 `tests/*.in` 并按签名提供参数值。
+
+类型注册表（V0.1）：
+
+| LeetCode 类型 | C++ 类型 | 说明 |
+|---|---|---|
+| integer | int | |
+| long | long long | |
+| double | double | |
+| boolean | bool | true / false |
+| string | std::string | 自动去引号 |
+| integer[] | std::vector<int> | |
+| string[] | std::vector<std::string> | |
+| integer[][] | std::vector<std::vector<int>> | |
+| listnode | ListNode* | 序列化数组 → 构造链表 |
+| treenode | TreeNode* | 层序数组（含 null）→ 构造树 |
+| void | - | 不输出 |
+
+扩展方式：新增类型 = 在 `lc_support.h` 增加一个 `parse` / `print` 实现 + 在类型注册表登记一行，不需要改动生成器主流程。
+
+`lc_support.h` 内部 API 清单：
+
+```cpp
+namespace lc {
+    // 解析：LeetCode 文本 → C++ 类型
+    // 特化：int / long long / double / bool / std::string /
+    //       std::vector<T> / std::vector<std::vector<T>> / ListNode* / TreeNode*
+    template <typename T> T parse(std::string_view text);
+
+    // 序列化：C++ 结果 → LeetCode 文本（数组、字符串加引号、bool 输出 true/false、
+    // 指针输出链表数组 / 树层序含 null）
+    void print(const T& value);
+
+    // 用例读取：按行解析 "参数名 = 值"（无 = 时按签名声明顺序取值）
+    struct Case {
+        std::string value(const std::string& name) const;  // 不存在时抛异常，由驱动输出错误
+        // ...
+    };
+
+    class CaseReader {
+    public:
+        explicit CaseReader(const std::string& dir);       // 批量模式：扫描 dir/*.in
+        std::optional<Case> next();                        // 单组用例；EOF 返回 nullopt
+    };
+
+    // 内部工具（不对外暴露）：数组切分、去引号、null 处理、值缓存
+}
+```
+
+内存所有权约定：ListNode / TreeNode 在解析时分配，main 结束统一释放（本地一次性运行，无跨用例复用）；`lc::print` 对指针按 LeetCode 格式输出。
+
+### 6.4.5 回退：Manual Mode
+
+当出现以下情况时进入 Manual Mode：
+
+- `metaData` 缺失或解析失败；
+- 签名中的类型不在 TypeCodec 注册表内；
+- 题目为多方法设计类（LRUCache 等，V0.1 暂不支持）。
+
+行为：
+
+- 生成可编辑的占位 `main.cpp`，包含 `#include "solution.cpp"` 与 TODO 注释；
+- `metadata.json` 标记 `mode: "manual"`，后续重新选题不会覆盖用户手写内容；
+- UI 顶部横幅提示“该题型暂不支持自动生成测试驱动，可手动编辑 main.cpp”。
+
+### 6.4.6 设计题（多方法类，P1）
+
+如 LRUCache、Trie 等需要实现多个方法的题目，LeetCode `metaData` 提供 `classname` / `constructor` / `methods` 结构。V0.1 不实现，生成器预留 `ProblemSignature::isDesignClass` 分支；P1 再实现操作序列（ops + args）驱动。
+
+---
+
+## 6.5 ToolchainManager
+
+职责：
+
+- 启动 Health Check：检测 `g++`（以及 P1 的 `gdb`），检查 PATH 或内置 `toolchains/mingw/bin`；
+- 记录状态：Ready / Missing / Broken；
+- 提供“一键修复”：调用安装包修复程序或重建 `toolchains/`；
+- 修复失败时支持导出诊断日志、手动选择编译器路径。
+
+检测结果样例：
+
+```text
+ToolchainStatus { found: true, version: "12.2.0", path: "C:/AlgoIDE/toolchains/mingw/bin" }
+```
+
+---
+
+## 6.6 CompilerService
+
+- 通过 `TaskExecutor` 在后台执行：
+
+```text
+g++ -std=c++17 -O2 -pipe -Wall solution.cpp main.cpp -o main.exe
+```
+
+- 捕获 stdout / stderr / exit code / duration，生成 `BuildResult`；
+- 从 stderr 解析错误条目：
+
+```cpp
+struct CompileErrorItem
+{
+    QString file;
+    int line = -1;
+    int column = -1;
+    QString message;
+    QString raw;
+};
+```
+
+- 错误列表点击 → `CodeEditorView::locateError(item)` 跳转并锁定行；
+- V0.1 不做增量编译，每次全量编译。
+
+---
+
+## 6.7 ProcessEngine 与 RunnerEngine
+
+ProcessEngine（基础设施）：
+
+- 封装 QProcess：start / stop / kill、stdin/stdout/stderr、退出码、环境变量、工作目录；
+- 超时 kill：Windows 下使用 Job Object（推荐）或 `taskkill /T /F` 终止整个进程树，避免子进程逃逸。
+
+RunnerEngine（Core）：
+
+- Run 模式：编译成功后启动 `main.exe`；输入框有内容时附加 `--case` 参数并把输入送入 stdin（单用例模式）；输入框为空时不加参数（批量模式，等价于跑全部用例）；展示 stdout/stderr/退出码/耗时；
+- Test 模式：无参数启动 `main.exe`（批量模式），`TestEngine` 解析 `---CASE n---` 标记切分结果并与期望输出比对；
+- Manual Mode（用户手写 main.cpp）例外：不附加 `--case`，stdin 原样透传，由用户代码决定是否读取；
+- stdin 管道始终接入（QProcess 打开 stdin 通道），由驱动或用户代码决定是否读取；
+- 默认整体超时 15 秒（设置可调），超时后 `RunResult.timedOut = true`。
+
+```cpp
+struct RunRequest
+{
+    QString programPath;
+    QString workingDirectory;
+    QStringList programArgs;   // 驱动模式开关（如 --case），由 RunnerEngine 按模式分发
+    QByteArray stdinData;
+    int timeoutMs = 15000;
+};
+```
+
+---
+
+## 6.8 TestEngine
+
+输入：`RunResult` + 期望输出列表。
+
+- 按行比较，忽略每行首尾空白；
+- 全部用例结果完整展示（示例用例数量有限，全部失败也展示）；
+- 输出 `vector<TestResult>`，UI 显示 Pass/Fail、期望输出、实际输出、耗时、退出码；
+- 比对规则后续在设置中提供选项（精确比较等）。
+
+---
+
+## 6.9 SubmissionService
+
+状态机：
+
+```text
+Idle
+  │ Submit（默认先本地测试，可跳过）
+  ▼
+Submitting
+  │ 提交成功，进入轮询
+  ▼
+Waiting（每 60s 轮询，最多 5 次）
+  ├─ 判题完成 → Success / Failed（WA / TLE / MLE / RE / CE）
+  └─ 5 次无结果 → Timeout（停止轮询）
+        │
+        ▼
+     本地保留提交记录，用户可手动 Resubmit → Submitting
+```
+
+要点：
+
+- 提交内容只包含 `solution.cpp`，不包含 `main.cpp`；
+- 轮询由 QTimer 驱动，60s 间隔、最多 5 次；
+- 结果写入 `submission` 表，历史可在提交面板查看；
+- 判题超时按 25.5 的“判题超时”策略提示。
+
+---
+
+## 6.10 ErrorRecovery
+
+实现 PRD 25.5 的错误分级与恢复策略：
+
+| 错误类型 | 处理组件 | 自动恢复 | 手动恢复 |
+|---|---|---|---|
+| 网络失败 | NetworkRetry | 指数退避 3 次（2s/4s/8s），成功后静默恢复队列 | 横幅“立即重试”；系统网络设置 |
+| Session 失效 | SessionDialog | 不自动重试；可静默刷新一次 | “去登录” → 系统浏览器导入 Cookie → 返回原页面 |
+| Toolchain 损坏 | ToolchainOverlay | 启动自检；运行中异常暂停子进程 | 一键修复 / 导出日志 / 手动选择路径 |
+| 提交失败 | SubmitPanel | 不自动重试 | 显示错误并定位代码，保留结果，允许再次提交 |
+| 磁盘空间不足 | DiskNotify | 暂停写盘任务 | 清理缓存/日志或修改目录 |
+| 判题超时 | SubmitPanel | 已停止轮询，不自动重试 | 本地保留记录，手动重新提交 |
+
+错误码：
+
+```text
+0xE001 Toolchain 损坏
+0xE002 网络失败
+0xE003 Session 失效
+0xE004 提交失败
+0xE005 磁盘空间不足
+0xE006 判题超时
+```
+
+---
+
+## 6.11 SettingsService
+
+存储于 SQLite `settings` 表，V0.1 默认值：
+
+| 配置项 | 默认值 |
+|---|---|
+| workspaceDir | `Documents/AlgoIDE/workspaces`（可改） |
+| compilerStd | `c++17` |
+| compilerFlags | `-O2 -pipe -Wall` |
+| autoSaveIntervalSec | 60 |
+| submitAutoTest | true |
+| judgePollIntervalSec | 60 |
+| judgeMaxRetries | 5 |
+| runTimeoutMs | 15000 |
+| siteBaseUrl | `https://leetcode.cn` |
+| logLevel | info |
+| proxyMode | auto（P1 提供切换） |
+
+---
+
+## 6.12 类级设计与文件归属（M1/M2）
+
+第 6 章以上为模块级设计；本节补充 M1/M2 的类级设计——文件归属、类清单、信号/槽连接与依赖注入约定，作为开工前的实现基准。
+
+### 6.12.1 文件清单
+
+### M1：题目系统与登录
+
+```text
+src/common/
+  problem.h            # Problem / ProblemDetail / ProblemQuery / ProblemListPage
+  submission.h         # Submission / SubmissionResult / JudgeStatus
+  session.h            # Session
+  error_codes.h        # 0xE001 ~ 0xE006
+  json_util.h/.cpp     # JSON 容错读写
+src/infra/
+  sqlite_store.h/.cpp        # 建表 / 迁移 / 访问封装
+  secure_storage.h/.cpp      # DPAPI（CryptProtectData，CurrentUser）
+  network_client.h/.cpp      # QNAM 封装：Cookie 注入、超时、错误分类
+  callback_server.h/.cpp     # 127.0.0.1 单次回调服务器（QTcpServer + 极简 HTTP 解析）
+src/core/
+  session_manager.h/.cpp     # 会话导入 / 校验 / 失效 / 清除
+  session_import.h/.cpp      # 登录流程状态机：起监听 → 开桥页面 → 收回调/粘贴 → 校验 → 交 SessionManager
+  problem_service.h/.cpp     # 编排 Provider + Cache
+  problem_cache.h/.cpp       # problem_cache 表读写、24h 刷新策略
+src/providers/leetcode/
+  leetcode_provider.h/.cpp   # IProblemProvider 实现
+  leetcode_dto.h/.cpp        # 响应 DTO + 容错解析（联调回填点，见 6.2.2）
+  leetcode_api_spec.h        # 端点 / operation 常量表
+src/ui/
+  main_window.h/.cpp  problems_panel.h/.cpp  problem_detail_panel.h/.cpp
+  session_dialog.h/.cpp  error_banner.h/.cpp
+src/app/
+  application.h/.cpp         # 组合根：装配服务与全部信号连接
+```
+
+### M2：编辑器与本地编译运行
+
+```text
+src/core/
+  workspace_manager.h/.cpp     # 工作区创建 / 打开 / metadata.json 读写
+  toolchain_manager.h/.cpp     # Health Check、Ready/Missing/Broken 状态机
+  compile_error.h              # CompileErrorItem
+  compiler_service.h/.cpp      # 后台编译 + 错误解析
+  runner_engine.h/.cpp         # Run / Test 执行编排（模式分发、超时）
+  test_driver/
+    signature_parser.h/.cpp    # metaData JSON → ProblemSignature
+    type_codec_spec.h          # LeetCode 类型 ↔ C++ 类型注册表（含 parse/print 代码片段）
+    test_driver_generator.h/.cpp  # 生成 main.cpp / Manual Mode 占位
+src/infra/
+  process_engine.h/.cpp        # QProcess + Job Object 超时杀进程树
+  task_executor.h/.cpp         # QThreadPool 封装
+src/resources/
+  lc_support.h                 # 随安装包分发的运行时头（parse / print / CaseReader）
+src/ui/
+  code_editor_view.h/.cpp  output_panel.h/.cpp  toolchain_overlay.h/.cpp  status_bar.h/.cpp
+```
+
+## 6.12.2 类清单
+
+| 类 | 文件 | 层 | 职责 | 关键接口 / 信号 | 依赖注入 | 生命周期 |
+|---|---|---|---|---|---|---|
+| SqliteStore | infra/sqlite_store | 基础设施 | 建表、迁移、访问封装 | open()/query()/upsert() | 无 | Application 持有 |
+| SecureStorage | infra/secure_storage | 基础设施 | DPAPI 加解密 | encrypt()/decrypt() | 无 | Application 持有 |
+| NetworkClient | infra/network_client | 基础设施 | HTTP 封装、Cookie 注入、错误分类 | get()/post() | SessionManager（提供 Cookie） | Application 持有 |
+| CallbackServer | infra/callback_server | 基础设施 | 单次回调服务器（见 6.1.1） | start()/stop()；信号 callbackReceived | 无 | 登录时创建 |
+| SessionManager | core/session_manager | 核心服务 | 会话导入/校验/失效/清除 | importSession()/hasValidSession()/sessionCookie()/clearSession()；信号 sessionExpired | SecureStorage、SqliteStore | Application 持有 |
+| SessionImport | core/session_import | 核心服务 | 登录流程状态机 | start()/cancel()；信号 finished | CallbackServer、SessionManager | 登录时创建 |
+| ProblemService | core/problem_service | 核心服务 | 编排 Provider + Cache | openProblem()/refreshList()；信号 detailReady/workspaceReady/networkFailed | IProblemProvider、ProblemCache | Application 持有 |
+| ProblemCache | core/problem_cache | 核心服务 | 缓存读写与刷新策略 | get()/put() | SqliteStore | Application 持有 |
+| LeetCodeProvider | providers/leetcode | Provider | IProblemProvider 实现 | fetchProblems/fetchProblemDetail/submit/pollSubmission | NetworkClient、ApiSpec、Dto | Application 持有（工厂创建） |
+| LeetCodeDto | providers/leetcode | Provider | 响应解析（容错） | parseXxxJson() | 无（静态） | 无状态 |
+| LeetCodeApiSpec | providers/leetcode | Provider | 端点 / operation 常量 | 静态常量 | 无 | 无状态 |
+| WorkspaceManager | core/workspace_manager | 核心服务 | 工作区创建/打开/元数据 | createWorkspace()/openWorkspace() | SqliteStore、SettingsService | Application 持有 |
+| ToolchainManager | core/toolchain_manager | 核心服务 | Health Check、状态机 | detect()；信号 statusChanged | ProcessEngine | Application 持有 |
+| CompilerService | core/compiler_service | 核心服务 | 后台编译、错误解析 | build()；信号 compileFinished | TaskExecutor、ProcessEngine、ToolchainManager | Application 持有 |
+| RunnerEngine | core/runner_engine | 核心服务 | Run/Test 执行编排 | run()/test()；信号 runFinished | ProcessEngine、TaskExecutor | Application 持有 |
+| SignatureParser | core/test_driver | 核心服务 | metaData → ProblemSignature | parse(json) → ProblemSignature | JsonUtil | 无状态 |
+| TypeCodecSpec | core/test_driver | 核心服务 | 类型注册表（含代码片段） | lookup(type) | 无（静态表） | 无状态 |
+| TestDriverGenerator | core/test_driver | 核心服务 | 生成 main.cpp / 占位 | generate(signature) → 文本 | SignatureParser、TypeCodecSpec | 无状态 |
+| ProcessEngine | infra/process_engine | 基础设施 | 进程启停、超时杀进程树 | start()/stop()/kill() | 无 | Application 持有 |
+| TaskExecutor | infra/task_executor | 基础设施 | 后台任务调度 | run(fn) → QFuture | 无 | Application 持有 |
+| Application | app/application | 组合根 | 装配对象图与信号连接 | run() | 全部服务 | main 持有 |
+
+UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / OutputPanel / TestPanel / SessionDialog / ToolchainOverlay / ErrorBanner / StatusBar）：生命周期归 MainWindow，依赖按 6.12.3 连接，不直接构造核心服务。
+
+## 6.12.3 信号 / 槽连接表
+
+| 信号 | 连接位置 | 接收槽 / 接收方 |
+|---|---|---|
+| ProblemsPanel::problemSelected(titleSlug) | Application | ProblemService::openProblem |
+| ProblemService::detailReady(ProblemDetail) | Application | ProblemDetailPanel::showDetail |
+| ProblemService::workspaceReady(Workspace) | Application | CodeEditorView::loadWorkspace、TestPanel::reloadCases |
+| CodeEditorView::textEdited | Application | WorkspaceManager::scheduleAutosave |
+| CodeEditorView::errorClicked(CompileErrorItem) | CodeEditorView 内部 | locateError |
+| MainWindow::runRequested(输入内容) | MainWindow | RunnerEngine::run |
+| RunnerEngine::runFinished(RunResult) | Application | OutputPanel::showRunResult |
+| TestPanel::testRequested | Application | TestEngine::runAll |
+| TestEngine::finished(QVector\<TestResult\>) | Application | TestPanel::showResults |
+| SessionManager::sessionExpired | Application | ErrorRecovery::onSessionExpired → SessionDialog |
+| SessionImport::finished(ok, error) | Application | SessionDialog::onImportFinished、MainWindow::恢复草稿 |
+| ToolchainManager::statusChanged(ToolchainStatus) | Application | StatusBar、ToolchainOverlay |
+| ProblemService::networkFailed(错误码) | Application | ErrorRecovery::onNetworkFailed → ErrorBanner |
+| CallbackServer::callbackReceived(Cookie 文本) | SessionImport 内部 | importSession |
+
+## 6.12.4 依赖注入约定
+
+- 全部采用构造注入，禁止服务定位器；对象图由组合根 Application 按序装配：SqliteStore → SecureStorage → SessionManager → NetworkClient → LeetCodeProvider（工厂，按站点选择）→ ProblemService → ToolchainManager → CompilerService → RunnerEngine → MainWindow；
+- 服务所有权归 Application（QObject parent），UI 所有权归 MainWindow；跨层调用只经构造注入的接口；
+- 编译 / 运行 / 网络等异步结果一律经 Qt 信号回 UI 线程（QueuedConnection），Core 不依赖 Qt Widgets；
+- `lc_support.h` 与 TestDriverGenerator 的契约（运行模式、marker、用例格式、内存所有权）见 6.4.2 / 6.4.4。
+
+---
+
+# 7. UI 设计
+
+## 7.1 主窗口
+
+采用 QSplitter + QTabWidget 组合，与 PRD 20.1 布局一致：
+
+- 左：ProblemsPanel（搜索框 + 难度/标签筛选 + 题目列表）；
+- 中：CodeEditorView（QScintilla 子类，单题模式）；
+- 右：ProblemDetailPanel（题目描述、示例、代码模板预览）；
+- 底部：Output / Test / Submission / Log 四个标签页；
+- 顶部：菜单 + 工具栏（Run / Test / Submit）；
+- 状态栏：网络状态、Toolchain 状态、光标行列、当前标准。
+
+## 7.2 关键交互
+
+- 编译错误列表：点击条目 → 编辑器跳转并添加行标记（QsciMarker）；
+- 测试面板：失败用例红色高亮，展示期望/实际输出；
+- 提交按钮：提交中禁用并显示状态，轮询中显示倒计时；
+- Session 失效：模态框，点击“去登录”打开系统浏览器；
+- Toolchain 损坏：全屏遮罩，含错误码与修复按钮；
+- 网络失败：顶部非阻塞横幅 + 状态栏图标变灰；
+- 磁盘不足：右下角气泡通知，任务暂停。
+
+## 7.3 快捷键
+
+与 PRD 20.2 一致：F6 编译运行、F7 本地测试、Ctrl+Enter 提交、Ctrl+S 保存、Ctrl+F 查找、Ctrl+H 替换、Ctrl+Tab 切换底部面板。
+
+---
+
+# 8. 数据模型与数据库
+
+## 8.1 核心结构体
+
+在 PRD 28 基础上补充：
+
+```cpp
+struct ProblemDetail
+{
+    Problem problem;
+    std::vector<TestCase> examples;   // 题目示例算例
+    std::string titleSlug;
+    std::string metaDataJson;         // LeetCode 题目元数据（驱动生成的关键输入）
+};
+
+struct BuildRequest
+{
+    std::string workingDirectory;
+    std::string standard;     // c++17
+    std::string flags;
+    std::vector<std::string> sources;  // solution.cpp, main.cpp
+    std::string output;       // main.exe
+};
+
+struct JudgeStatus
+{
+    std::string submissionId;
+    std::string state;        // PENDING / JUDGING / DONE / FAILED
+    std::string verdict;      // Accepted / Wrong Answer / ...
+    std::string detail;
+};
+```
+
+## 8.2 SQLite Schema
+
+```sql
+CREATE TABLE IF NOT EXISTS settings (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS session (
+    provider_id    TEXT PRIMARY KEY,
+    encrypted_data BLOB NOT NULL,
+    expires_at     TEXT,
+    created_at     TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS problem_cache (
+    id            TEXT PRIMARY KEY,      -- 题号
+    title         TEXT NOT NULL,
+    title_slug    TEXT NOT NULL,
+    difficulty    TEXT,
+    tags_json     TEXT,
+    description   TEXT,
+    starter_code  TEXT,
+    meta_json     TEXT,               -- LeetCode 题目元数据
+    examples_json TEXT,                  -- 示例用例
+    fetched_at    TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workspace (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    problem_id  TEXT NOT NULL UNIQUE,
+    path        TEXT NOT NULL,
+    status      TEXT NOT NULL DEFAULT 'open',
+    created_at  TEXT NOT NULL,
+    updated_at  TEXT NOT NULL,
+    last_open_at TEXT
+);
+
+CREATE TABLE IF NOT EXISTS test_case (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id    INTEGER NOT NULL,
+    input           TEXT NOT NULL,
+    expected_output TEXT NOT NULL,
+    source          TEXT NOT NULL DEFAULT 'custom',  -- sample / custom
+    enabled         INTEGER NOT NULL DEFAULT 1
+);
+
+CREATE TABLE IF NOT EXISTS submission (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id INTEGER NOT NULL,
+    problem_id   TEXT NOT NULL,
+    source_code  TEXT NOT NULL,
+    status       TEXT NOT NULL,   -- Accepted / WA / TLE / MLE / RE / CE / Timeout
+    detail       TEXT,
+    submitted_at TEXT NOT NULL,
+    judged_at    TEXT
+);
+```
+
+说明：
+
+- 用例的权威存储是 `workspace/tests/` 文件，`test_case` 表用于 UI 索引与自定义用例管理；
+- `problem_cache.examples_json` 是自动导入示例用例的数据源；
+- 数据库文件位于用户数据目录：`%APPDATA%/AlgoIDE/algoide.db`（便携版位于应用目录 `data/`）。
+
+## 8.3 metadata.json
+
+```json
+{
+  "problemId": "1",
+  "title": "Two Sum",
+  "titleSlug": "two-sum",
+  "provider": "leetcode-cn",
+  "language": "cpp",
+  "templateVersion": 1,
+  "generatedAt": "2026-08-11T12:00:00+08:00"
+}
+```
+
+---
+
+# 9. 关键流程
+
+## 9.1 首次启动
+
+```text
+启动 → 读取设置 → Toolchain Health Check
+  → Ready? ──否──→ ToolchainOverlay（一键修复 / 手动路径）
+  → 是 → 检查 Session
+  → 有会话 → 进入主窗口并刷新题目缓存
+  → 无会话 → 引导导入 Cookie → 进入主窗口
+```
+
+## 9.2 选题
+
+```text
+选择题目 → ProblemCache 命中? ──否──→ 在线拉取详情并写缓存
+  → 创建 Workspace（已存在则直接打开）
+  → 生成 solution.cpp（模板）+ main.cpp（测试驱动）
+  → 导入示例用例到 tests/ → 进入编辑
+```
+
+## 9.3 编译运行
+
+```text
+用户点击 Run
+  → CompilerService 后台编译
+  → 失败 → 错误列表 + 点击定位
+  → 成功 → RunnerEngine 启动 main.exe（后台；输入框有内容 → 附加 --case 单用例，为空 → 批量跑全部用例）
+  → 展示 stdout / stderr / 退出码 / 耗时
+```
+
+## 9.4 提交
+
+```text
+用户点击 Submit
+  → （默认）本地测试
+  → 提交 solution.cpp → Submitting
+  → Waiting：60s 轮询，最多 5 次
+  → Done → 展示判题结果并写入 submission
+  → Timeout → 本地保留，可手动重新提交
+```
+
+---
+
+# 10. 并发与线程模型
+
+- UI 线程负责界面与交互；
+- 编译、运行等阻塞任务通过 `TaskExecutor`（QThreadPool）执行，结果经 Qt 信号回 UI 线程；
+- QProcess 在 worker 线程内创建并同步等待（`waitForFinished`），配合超时 kill；避免在 UI 线程阻塞；
+- 网络请求使用 QNetworkAccessManager 异步模型；
+- 提交轮询由 UI/服务线程的 QTimer 驱动；
+- 所有跨线程信号使用队列连接（QueuedConnection）。
+
+---
+
+# 11. 安全设计
+
+- Session 使用 DPAPI（CryptProtectData，CurrentUser）加密存储，日志中不记录 Cookie；
+- 登录回调安全：一次性 token、仅绑定 127.0.0.1、Host 校验、单次有效、TTL 10 分钟、Cookie 不落日志（详见 6.1.1）；
+- 不保存明文密码，不做密码登录；
+- 用户程序在独立进程运行，超时 kill 进程树（Job Object），防止死循环阻塞 IDE；
+- 工作目录隔离：每次构建/运行使用独立 Workspace build 目录；
+- 提供“退出登录 / 清除本地数据”入口，清除后删除本地会话与缓存（可选项）。
+
+---
+
+# 12. 测试策略
+
+## 12.1 单元测试
+
+| 模块 | 测试点 |
+|---|---|
+| TestDriverGenerator / TypeCodec | 签名解析、int/string/vector/嵌套容器编解码、ListNode/TreeNode 编解码、多组用例输出标记、Manual Mode 回退 |
+| TestEngine | 输出比对（忽略空白）、失败收集、全部失败场景 |
+| SubmissionService | 状态机转换、5 次轮询超时、重提流程（Fake 网络） |
+| SessionManager | Cookie 解析、加密写读、清除 |
+| ToolchainManager | 路径检测、版本解析、Missing/Broken 判定 |
+| ErrorRecovery | 退避重试次数、Session 失效不重试、错误码映射 |
+
+## 12.2 集成测试
+
+- 本地 Fake HTTP Server 模拟 LeetCode 列表/详情/提交/轮询接口；
+- 端到端流程：选题 → 生成驱动 → 编译 → 运行 → 测试 → 提交（Fake OJ）；
+- 真实 LeetCode 冒烟测试只在人工验收阶段执行，不进 CI。
+
+## 12.3 验收映射
+
+PRD 第 30 章 AC-01 ~ AC-09 全部纳入 Release 检查清单。
+
+---
+
+# 13. 里程碑任务拆分
+
+| 里程碑 | 主要任务 |
+|---|---|
+| M0 脚手架 | 仓库、CMake 目标、CI、测试框架、日志、基础窗口 |
+| M1 题目与登录 | 联调工作包（tools/leetcode_probe + 契约表回填，第一张任务卡）、SessionManager、SecureStorage、CallbackServer/SessionImport、LeetCodeProvider、ProblemCache、ProblemsPanel、Session 导入 UI |
+| M2 编辑与编译运行 | WorkspaceManager、TestDriverGenerator、CodeEditorView、ToolchainManager、CompilerService、RunnerEngine |
+| M3 测试与提交 | TestEngine、SubmissionService、测试/提交面板、判题轮询与超时 |
+| M4 打磨与发布 | ErrorRecovery 全量接入、性能测量、NSIS 打包、README/截图、AC-01~09 验收 |
+
+---
+
+# 14. 风险与待确认项
+
+## 14.1 风险
+
+| 风险 | 影响 | 应对 |
+|---|---|---|
+| LeetCode 接口/登录机制变更 | 登录、题目、提交不可用 | 全部收敛在 LeetCodeProvider；Cookie 导入兜底 |
+| 题目输入格式多样（链表/树/嵌套容器/设计题） | 驱动生成失败 | 以 LeetCode metaData 驱动代码生成 + TypeCodec 注册表统一扩展；不支持类型走 Manual Mode 并明确提示 |
+| QScintilla GPL | 闭源分发受限 | 项目本身开源；必要时回退 QSyntaxHighlighter |
+| 内置 MinGW 体积大 | 安装包超 350MB | 压缩、检测复用本机、可选组件 |
+| 用户程序恶意行为 | 主进程崩溃/资源耗尽 | Job Object + Timeout + 进程隔离 |
+
+## 14.2 待确认项
+
+- TypeCodec 的 V0.1 启用范围：基础类型 + 一维/二维容器 + ListNode/TreeNode（链表/树为高频数据结构，随 V0.1 发布）；复杂类型与多方法设计题仍走 Manual Mode 或 P1（已定，见 6.4.4）；
+- 多方法设计题（LRUCache、Trie 等）V0.1 不支持，由 Manual Mode 兜底，P1 实现 ops/args 驱动（已定）；
+- 6.2.1 基线契约条目需经 tools/leetcode_probe 联调后逐项回填"已验证 / 实测差异"；leetcode.cn 的 Cookie 名称与个别端点差异以实测为准；
+- "登录后自动回跳"（自定义协议方案）列为 P1 联调项，V0.1 采用本地桥页面 + 粘贴主通道（见 6.1 / 6.1.1）；
+- 运行超时默认值 15s 是否合适（可配置，实现后按实测校准）。
+
+---
+
+# 15. 开发规范
+
+## 15.1 C++ 编码规范
+
+- 以最新版 Google C++ Style Guide（2025 前后版本）为基线，结合 C++20 与 Qt 项目实际调整；
+- 命名：文件名 `snake_case`；类型 `PascalCase`；函数/变量 `snake_case`；类数据成员使用尾部下划线（`member_`）；
+- Qt 扩展：QObject 子类遵循 Qt 惯例，信号/槽使用 `camelCase`，信号命名可读（如 `sessionExpired`、`compileFinished`）；
+- 内存与所有权：优先 `std::unique_ptr` / `std::shared_ptr`（按所有权语义选择），禁止裸 `new/delete`（由 Qt 父对象管理的小部件除外）；
+- 头文件自包含，统一 `#pragma once`；include 顺序：自身头文件 → C/C++ 标准库 → 第三方 → Qt → 项目内部；
+- 公共接口使用 Doxygen 注释；代码注释使用英文，对外文档使用中文；
+- 错误处理：业务层通过返回值/错误码或异常表达失败，UI 边界统一转换为 PRD 25.5 的错误类型；
+- 遵循 RAII，保证进程、文件、数据库连接等资源在异常路径下正确释放。
+
+## 15.2 格式化与静态检查
+
+- `.clang-format`：基于 Google 风格做 Qt 项目微调；CI 强制 `clang-format --dry-run --Werror`；
+- `.clang-tidy`：启用 `google-*` 与核心安全、性能检查，PR 前必须通过；
+- `.editorconfig`：统一换行（LF）、缩进（2 空格，Google 基线；如评审后统一调整为 4 空格则全局同步）；
+- 编译告警：开发与 CI 均开启 `-Wall -Wextra -Wpedantic`，CI 将告警视为错误。
+
+## 15.3 提交与协作规范
+
+- 提交信息遵循 Conventional Commits：`feat / fix / docs / refactor / test / chore / build / ci`；
+- 分支策略：主干开发（trunk-based），功能分支 + PR 合并，PR 至少 1 人评审（个人项目以自评 + CI 门禁兜底）；
+- 版本号遵循 Semantic Versioning；
+- PR 门禁：格式化检查、静态检查、单元测试、集成测试全部通过后才可合并；
+- 代码评审关注：接口设计、错误处理、资源生命周期、线程安全、与 PRD/TDD 的一致性。
+
+## 15.4 文档规范
+
+- 产品与设计文档统一放在 `docs/`（PRD、TDD 等），文档版本与产品里程碑对应；
+- 新增技术决策在 PRD 第 40 章 ADR 或 TDD 中记录，保持“决策可追溯”；
+- README 使用中英双语（中文为主），贡献指南（CONTRIBUTING.md）提供开发环境搭建与提交流程。
+
+---
+
+# 16. 附录：错误码
+
+| 错误码 | 含义 | 提示层级 |
+|---|---|---|
+| 0xE001 | Toolchain 损坏 | 全屏遮罩 |
+| 0xE002 | 网络失败 | 顶部横幅 + 状态栏 |
+| 0xE003 | Session 失效 | 模态对话框 |
+| 0xE004 | 提交失败 | 内联提示 |
+| 0xE005 | 磁盘空间不足 | 气泡通知 |
+| 0xE006 | 判题超时 | 内联提示 |
