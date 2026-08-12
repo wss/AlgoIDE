@@ -102,3 +102,73 @@ TEST(LeetCodeCookie, CookieKeyIsUniqueByNameDomainPath) {
   b.path = QStringLiteral("/");
   EXPECT_EQ(cookieKey(a), cookieKey(b));
 }
+
+TEST(LeetCodeCookie, SerializeDeserializeRoundTripPreservesAllFields) {
+  LeetCodeCookie session = makeCookie(QStringLiteral("LEETCODE_SESSION"), QStringLiteral("leetcode.cn"));
+  session.value = QStringLiteral("s3cr3t");
+  session.httpOnly = true;
+  session.hostOnly = true;
+
+  LeetCodeCookie csrf = makeCookie(QStringLiteral("csrftoken"), QStringLiteral(".leetcode.cn"));
+  csrf.value = QStringLiteral("token-123");
+  csrf.path = QStringLiteral("/api");
+  csrf.expires = QDateTime::currentDateTimeUtc().addSecs(3600);
+
+  const QByteArray blob = serializeCookies({session, csrf});
+  const QList<LeetCodeCookie> back = deserializeCookies(blob);
+
+  ASSERT_EQ(back.size(), 2);
+  EXPECT_EQ(back[0], session);
+  EXPECT_EQ(back[1], csrf);
+}
+
+TEST(LeetCodeCookie, DeserializeSessionCookieWithoutExpiryStaysSessionCookie) {
+  const LeetCodeCookie session =
+      makeCookie(QStringLiteral("LEETCODE_SESSION"), QStringLiteral("leetcode.cn"));
+  const QList<LeetCodeCookie> back = deserializeCookies(serializeCookies({session}));
+  ASSERT_EQ(back.size(), 1);
+  EXPECT_FALSE(back[0].expires.isValid());
+}
+
+TEST(LeetCodeCookie, DeserializeRejectsLegacyPlainCookieFormat) {
+  // 旧版（桥页面 + 粘贴）落库的是明文 "k=v; k2=v2"，非本格式 → 空列表（上层清除旧会话）
+  EXPECT_TRUE(deserializeCookies("LEETCODE_SESSION=abc; csrftoken=xyz").isEmpty());
+}
+
+TEST(LeetCodeCookie, DeserializeRejectsGarbage) {
+  EXPECT_TRUE(deserializeCookies("not json at all").isEmpty());
+  EXPECT_TRUE(deserializeCookies("{}").isEmpty());  // 非数组
+  EXPECT_TRUE(deserializeCookies("[]").isEmpty());   // 空数组合法但为空
+}
+
+TEST(LeetCodeCookie, CookieHeaderJoinsApplicableCookies) {
+  const QList<LeetCodeCookie> cookies = {
+      makeCookie(QStringLiteral("LEETCODE_SESSION"), QStringLiteral("leetcode.cn")),
+      makeCookie(QStringLiteral("csrftoken"), QStringLiteral("leetcode.cn")),
+      makeCookie(QStringLiteral("foreign"), QStringLiteral("leetcode.com")),
+      makeCookie(QStringLiteral("insecure"), QStringLiteral("leetcode.cn"), QStringLiteral("/"),
+                 /*secure=*/false),
+  };
+  // https：secure / 非 secure 均适用；跨域 Cookie 不注入
+  const QByteArray httpsHeader =
+      cookieHeader(cookies, QUrl(QStringLiteral("https://leetcode.cn/graphql/")));
+  EXPECT_TRUE(httpsHeader.contains("LEETCODE_SESSION=secret-value"));
+  EXPECT_TRUE(httpsHeader.contains("csrftoken=secret-value"));
+  EXPECT_TRUE(httpsHeader.contains("insecure=secret-value"));
+  EXPECT_FALSE(httpsHeader.contains("foreign="));
+  EXPECT_TRUE(httpsHeader.contains("; "));
+
+  // http：secure Cookie 一律排除，仅剩非 secure
+  const QByteArray httpHeader =
+      cookieHeader(cookies, QUrl(QStringLiteral("http://leetcode.cn/")));
+  EXPECT_FALSE(httpHeader.contains("LEETCODE_SESSION="));
+  EXPECT_FALSE(httpHeader.contains("csrftoken="));
+  EXPECT_TRUE(httpHeader.contains("insecure=secret-value"));
+}
+
+TEST(LeetCodeCookie, CookieHeaderEmptyWhenNothingApplies) {
+  const QList<LeetCodeCookie> cookies = {
+      makeCookie(QStringLiteral("foreign"), QStringLiteral("leetcode.com"))};
+  EXPECT_TRUE(
+      cookieHeader(cookies, QUrl(QStringLiteral("https://leetcode.cn/"))).isEmpty());
+}

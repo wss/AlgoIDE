@@ -138,4 +138,49 @@ TEST(NetworkClientTest, EmitsSessionExpiredSignalOn401) {
   EXPECT_EQ(spy.count(), 1);
 }
 
+TEST(NetworkClientTest, InjectsCookieHeaderFromProvider) {
+  HttpServer srv;
+  ASSERT_TRUE(srv.listen());
+
+  NetworkClient client;
+  client.setCookieProvider([](const QUrl& url) {
+    return url.host() == QLatin1String("127.0.0.1") ? QByteArray("session=abc; csrftoken=xyz")
+                                                    : QByteArray();
+  });
+  const auto r =
+      waitFor(client.get(QStringLiteral("http://127.0.0.1:%1/graphql/").arg(srv.port())));
+  EXPECT_EQ(r.httpStatus, 200);
+  EXPECT_TRUE(QString::fromUtf8(srv.lastRequest())
+                  .contains("Cookie: session=abc; csrftoken=xyz", Qt::CaseInsensitive));
+}
+
+TEST(NetworkClientTest, CookieProviderReceivesRequestUrl) {
+  HttpServer srv;
+  ASSERT_TRUE(srv.listen());
+
+  NetworkClient client;
+  QList<QUrl> seen;
+  client.setCookieProvider([&seen](const QUrl& url) {
+    seen << url;
+    return QByteArray("k=v");
+  });
+  const auto r =
+      waitFor(client.get(QStringLiteral("http://127.0.0.1:%1/check/abc").arg(srv.port())));
+  EXPECT_EQ(r.httpStatus, 200);
+  ASSERT_EQ(seen.size(), 1);
+  EXPECT_EQ(seen[0].path(), QStringLiteral("/check/abc"));
+}
+
+TEST(NetworkClientTest, EmptyProviderOmitsCookieHeader) {
+  HttpServer srv;
+  ASSERT_TRUE(srv.listen());
+
+  NetworkClient client;
+  client.setCookieProvider([](const QUrl&) { return QByteArray(); });
+  const auto r = waitFor(client.get(QStringLiteral("http://127.0.0.1:%1/").arg(srv.port())));
+  EXPECT_EQ(r.httpStatus, 200);
+  EXPECT_FALSE(QString::fromUtf8(srv.lastRequest())
+                   .contains(QStringLiteral("Cookie:"), Qt::CaseInsensitive));
+}
+
 }  // namespace

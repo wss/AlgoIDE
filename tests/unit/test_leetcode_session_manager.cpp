@@ -1,11 +1,15 @@
 #include <gtest/gtest.h>
 
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 
+#include "infra/secure_storage.h"
+#include "infra/sqlite_store.h"
 #include "providers/leetcode/leetcode_client.h"
 #include "providers/leetcode/leetcode_cookie.h"
 #include "providers/leetcode/leetcode_session_manager.h"
+#include "providers/leetcode/leetcode_session_store.h"
 
 using namespace alg::lc;
 
@@ -37,6 +41,15 @@ class FakeAuthClient : public LeetCodeClient {
   int validateCalls = 0;
   QList<LeetCodeCookie> applied;
   bool cleared = false;
+};
+
+// 启用持久化的测试环境：真实 SqliteStore（临时目录）+ 真实 SecureStorage（DPAPI）
+struct StoreEnv {
+  QTemporaryDir dir;
+  alg::SqliteStore store;
+  alg::SecureStorage storage;
+
+  StoreEnv() { EXPECT_TRUE(store.open(dir.filePath(QStringLiteral("sess.db")))); }
 };
 
 }  // namespace
@@ -183,4 +196,144 @@ TEST(LeetCodeSessionManager, WebEngineStartLoginCreatesViewAndLoadsSite) {
 
   manager.logout();
   EXPECT_EQ(manager.state(), LoginState::NotLoggedIn);
+}
+
+// ===== Phase 8 持久化与启动恢复（AC-02 重启自动恢复） =====
+
+TEST(LeetCodeSessionManager, LoginPersistsCookiesToStore) {
+  StoreEnv env;
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client, &env.storage, &env.store);
+  manager.updateCookies({makeSessionCookie()});
+  client.nextResult.signedIn = true;
+  client.nextResult.username = QStringLiteral("alice");
+
+  manager.refreshSession();
+
+  EXPECT_TRUE(manager.isLoggedIn());
+  const QList<LeetCodeCookie> persisted =
+      LeetCodeSessionStore(&env.storage, &env.store).load();
+  ASSERT_EQ(persisted.size(), 1);
+  EXPECT_EQ(persisted[0].name, QStringLiteral("LEETCODE_SESSION"));
+}
+
+TEST(LeetCodeSessionManager, RestoreLoadsCookiesAndValidatesAsync) {
+  StoreEnv env;
+  LeetCodeSessionStore sessionStore(&env.storage, &env.store);
+  ASSERT_TRUE(sessionStore.save({makeSessionCookie()}));
+
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client, &env.storage, &env.store);
+  client.nextResult.signedIn = true;
+  client.nextResult.username = QStringLiteral("alice");
+
+  manager.restore();
+  EXPECT_EQ(manager.cookies().size(), 1);  // 内存立即恢复
+  EXPECT_TRUE(manager.isRestoring());
+  EXPECT_EQ(client.validateCalls, 0);      // 去抖期内不立即请求
+  QTest::qWait(1200);                      // 去抖到期自动认证
+
+  EXPECT_EQ(client.validateCalls, 1);
+  EXPECT_TRUE(manager.isLoggedIn());
+  EXPECT_EQ(manager.username(), QStringLiteral("alice"));
+  EXPECT_FALSE(manager.isRestoring());
+}
+
+TEST(LeetCodeSessionManager, RestoreExpiredSessionClearsEverything) {
+  StoreEnv env;
+  LeetCodeSessionStore sessionStore(&env.storage, &env.store);
+  ASSERT_TRUE(sessionStore.save({makeSessionCookie()}));
+
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client, &env.storage, &env.store);
+  QSignalSpy expiredSpy(&manager, &LeetCodeSessionManager::sessionExpired);
+  client.nextResult.errorCode = alg::err::Code::SessionExpired;
+
+  manager.restore();
+  QTest::qWait(1200);
+
+  EXPECT_EQ(manager.state(), LoginState::SessionExpired);
+  EXPECT_FALSE(manager.isLoggedIn());
+  EXPECT_TRUE(manager.cookies().isEmpty());
+  EXPECT_TRUE(client.cleared);
+  EXPECT_TRUE(sessionStore.load().isEmpty());  // 加密存储同步清除
+  EXPECT_EQ(expiredSpy.count(), 1);
+  EXPECT_FALSE(manager.isRestoring());
+}
+
+TEST(LeetCodeSessionManager, RestoreWithNetworkErrorKeepsLocalState) {
+  StoreEnv env;
+  LeetCodeSessionStore sessionStore(&env.storage, &env.store);
+  ASSERT_TRUE(sessionStore.save({makeSessionCookie()}));
+
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client, &env.storage, &env.store);
+  QSignalSpy expiredSpy(&manager, &LeetCodeSessionManager::sessionExpired);
+  QSignalSpy netSpy(&manager, &LeetCodeSessionManager::networkError);
+  client.nextResult.errorCode = alg::err::Code::Network;
+
+  manager.restore();
+  QTest::qWait(1200);
+
+  EXPECT_EQ(manager.state(), LoginState::NotLoggedIn);  // 保留本地状态，不置失效
+  EXPECT_EQ(manager.cookies().size(), 1);               // 内存 Cookie 保留
+  EXPECT_EQ(sessionStore.load().size(), 1);             // 加密存储保留
+  EXPECT_EQ(expiredSpy.count(), 0);
+  EXPECT_EQ(netSpy.count(), 0);
+  EXPECT_FALSE(manager.isRestoring());
+}
+
+TEST(LeetCodeSessionManager, HandleSessionExpiredClearsAllAndEmits) {
+  StoreEnv env;
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client, &env.storage, &env.store);
+  manager.updateCookies({makeSessionCookie()});
+  client.nextResult.signedIn = true;
+  manager.refreshSession();
+  EXPECT_TRUE(manager.isLoggedIn());
+  EXPECT_EQ(LeetCodeSessionStore(&env.storage, &env.store).load().size(), 1);
+
+  // NetworkClient 401/403 探测 → handleSessionExpired：全清（内存/Jar/WebEngine/存储）
+  QSignalSpy expiredSpy(&manager, &LeetCodeSessionManager::sessionExpired);
+  manager.handleSessionExpired();
+
+  EXPECT_EQ(manager.state(), LoginState::SessionExpired);
+  EXPECT_TRUE(manager.cookies().isEmpty());
+  EXPECT_TRUE(client.cleared);
+  EXPECT_TRUE(LeetCodeSessionStore(&env.storage, &env.store).load().isEmpty());
+  EXPECT_EQ(expiredSpy.count(), 1);
+}
+
+TEST(LeetCodeSessionManager, LogoutClearsPersistedSession) {
+  StoreEnv env;
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client, &env.storage, &env.store);
+  manager.updateCookies({makeSessionCookie()});
+  client.nextResult.signedIn = true;
+  manager.refreshSession();
+  EXPECT_TRUE(manager.isLoggedIn());
+
+  manager.logout();
+
+  EXPECT_EQ(manager.state(), LoginState::NotLoggedIn);
+  EXPECT_TRUE(LeetCodeSessionStore(&env.storage, &env.store).load().isEmpty());
+}
+
+TEST(LeetCodeSessionManager, PersistFailureEmitsCookieError) {
+  // 持久化启用但写库失败（未打开的 SqliteStore）→ COOKIE_ERROR 分类可测
+  QTemporaryDir dir;
+  alg::SqliteStore closedStore;  // 不 open
+  alg::SecureStorage storage;
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client, &storage, &closedStore);
+  manager.updateCookies({makeSessionCookie()});
+
+  QSignalSpy failedSpy(&manager, &LeetCodeSessionManager::loginFailed);
+  client.nextResult.signedIn = true;
+  client.nextResult.username = QStringLiteral("alice");
+  manager.refreshSession();
+
+  EXPECT_TRUE(manager.isLoggedIn());  // 本次会话仍有效（仅持久化失败）
+  ASSERT_EQ(failedSpy.count(), 1);
+  EXPECT_TRUE(failedSpy[0][0].toString().contains(QStringLiteral("COOKIE_ERROR")));
 }
