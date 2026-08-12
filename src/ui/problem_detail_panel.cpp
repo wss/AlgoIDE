@@ -25,10 +25,19 @@ QString esc(const QString& text) {
   return text.toHtmlEscaped();
 }
 
+// 难度本地化：easy/medium/hard → 简单/中等/困难（中文界面不展示英文大写）
+QString localizedDifficulty(const QString& difficulty) {
+  const QString d = difficulty.toLower();
+  if (d == "easy") return QStringLiteral("简单");
+  if (d == "medium") return QStringLiteral("中等");
+  if (d == "hard") return QStringLiteral("困难");
+  return difficulty.toUpper();
+}
+
 }  // namespace
 
 ProblemDetailPanel::ProblemDetailPanel(QWidget* parent) : QWidget(parent) {
-  setObjectName("sidePanel");  // 复用面板底色（右侧内容区）
+  setObjectName("detailPanel");  // 右侧内容区（theme.qss 独立配色：左缘分隔线）
 
   titleLabel_ = new QLabel(this);
   titleLabel_->setObjectName("detailTitle");
@@ -66,7 +75,7 @@ void ProblemDetailPanel::showDetail(const ProblemDetail& detail) {
   titleLabel_->setText(QStringLiteral("#%1  %2").arg(detail.frontendId, esc(detail.title)));
 
   const QString d = detail.difficulty.toLower();
-  difficultyLabel_->setText(d.isEmpty() ? QString() : d.toUpper());
+  difficultyLabel_->setText(d.isEmpty() ? QString() : localizedDifficulty(d));
   difficultyLabel_->setStyleSheet(
       QStringLiteral("color:%1; font-weight:600;").arg(theme::difficultyColor(d).name()));
 

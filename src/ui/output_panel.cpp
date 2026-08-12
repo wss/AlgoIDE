@@ -24,7 +24,8 @@ OutputPanel::OutputPanel(QWidget* parent) : QWidget(parent) {
   layout->addWidget(inputLabel);
 
   inputEdit_ = new QPlainTextEdit(this);
-  inputEdit_->setFixedHeight(56);
+  inputEdit_->setMinimumHeight(56);   // 内容多时可撑高，最多 200（不再固定 56 截断）
+  inputEdit_->setMaximumHeight(200);
   inputEdit_->setFont(QFont(QStringLiteral("Consolas"), 10));
   inputEdit_->setPlaceholderText(tr("nums = [2,7,11,15]\ntarget = 9"));
   layout->addWidget(inputEdit_);
@@ -37,6 +38,7 @@ OutputPanel::OutputPanel(QWidget* parent) : QWidget(parent) {
 
   errorModel_ = new ErrorListModel(this);
   errorList_ = new QListView(this);
+  errorList_->setObjectName(QStringLiteral("errorList"));
   errorList_->setModel(errorModel_);
   tabs_->addTab(errorList_, tr("编译错误"));
   layout->addWidget(tabs_, 1);

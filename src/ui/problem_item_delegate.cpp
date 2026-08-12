@@ -1,7 +1,10 @@
 #include "ui/problem_item_delegate.h"
 
+#include <QAbstractItemView>
 #include <QFontMetrics>
+#include <QHelpEvent>
 #include <QPainter>
+#include <QToolTip>
 
 #include "ui/problem_list_model.h"
 #include "ui/theme_palette.h"
@@ -13,9 +16,10 @@ constexpr int kRowHeight = 44;  // 瑞士式：统一行高，网格对齐
 constexpr int kLeftMargin = 14;
 constexpr int kDotSize = 8;  // 难度色块
 constexpr int kDotGap = 10;
-constexpr int kIdWidth = 40;   // 题号列宽
-constexpr int kAccentBar = 3;  // 选中竖条
+constexpr int kIdWidth = 40;    // 题号列宽
+constexpr int kAccentBar = 3;   // 选中竖条
 constexpr int kPaddingRight = 12;
+constexpr int kMaxTagWidth = 150;  // 标签列最大宽度（超出省略）
 }  // namespace
 
 ProblemItemDelegate::ProblemItemDelegate(QObject* parent) : QStyledItemDelegate(parent) {}
@@ -64,26 +68,49 @@ void ProblemItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& o
   painter->drawText(idRect, Qt::AlignVCenter | Qt::AlignLeft, frontendId);
   const int xAfterId = idRect.right() + 8;
 
-  // 标题（主色；选中时高亮）
-  const QString title = index.data(ProblemListModel::TitleRole).toString();
-  painter->setPen(selected ? Qt::white : theme::text0());
-  const QFont titleFont = option.font;
-  painter->setFont(titleFont);
-  painter->drawText(QRect(xAfterId, r.top(), r.right() - xAfterId - 40, r.height()),
-                    Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, title);
+  const QFontMetrics fm(option.font);
 
-  // 标签（弱化色，右对齐）
+  // 标签（弱化色，右对齐；宽度按实际文本自适应并封顶，避免挤占标题）
   const QStringList tags = index.data(ProblemListModel::TagsRole).toStringList();
+  int tagWidth = 0;
+  QString tagText;
   if (!tags.isEmpty()) {
+    tagText = tags.mid(0, 3).join(QStringLiteral(" · "));
+    tagWidth = qMin(kMaxTagWidth, fm.horizontalAdvance(tagText) + 8);
+  }
+
+  // 标题（主色；选中/普通一致使用主题主色，不再硬编码 Qt::white；过长省略号截断）
+  const QString title = index.data(ProblemListModel::TitleRole).toString();
+  painter->setPen(theme::text0());
+  painter->setFont(option.font);
+  const int titleAvail = qMax(20, r.right() - xAfterId - tagWidth - 8);
+  const QString elidedTitle = fm.elidedText(title, Qt::ElideRight, titleAvail);
+  painter->drawText(QRect(xAfterId, r.top(), titleAvail, r.height()),
+                    Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, elidedTitle);
+
+  if (tagWidth) {
     painter->setPen(theme::text2());
-    const QFont tagsFont = option.font;
-    painter->setFont(tagsFont);
-    const QString tagText = tags.mid(0, 3).join(" · ");
-    painter->drawText(QRect(r.right() - 140, r.top(), 140, r.height()),
-                      Qt::AlignVCenter | Qt::AlignRight | Qt::TextSingleLine, tagText);
+    const QString elidedTags = fm.elidedText(tagText, Qt::ElideRight, tagWidth);
+    painter->drawText(QRect(r.right() - tagWidth, r.top(), tagWidth, r.height()),
+                      Qt::AlignVCenter | Qt::AlignRight | Qt::TextSingleLine, elidedTags);
   }
 
   painter->restore();
+}
+
+bool ProblemItemDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view,
+                                    const QStyleOptionViewItem& option,
+                                    const QModelIndex& index) {
+  // 截断的标题/标签在 tooltip 中显示完整内容（审计项：无 tooltip）
+  if (event->type() == QEvent::ToolTip) {
+    const QString title = index.data(ProblemListModel::TitleRole).toString();
+    const QStringList tags = index.data(ProblemListModel::TagsRole).toStringList();
+    QString tooltip = title;
+    if (!tags.isEmpty()) tooltip += QStringLiteral("\n") + tags.join(QStringLiteral(" · "));
+    QToolTip::showText(event->globalPos(), tooltip, view);
+    return true;
+  }
+  return QStyledItemDelegate::helpEvent(event, view, option, index);
 }
 
 }  // namespace alg

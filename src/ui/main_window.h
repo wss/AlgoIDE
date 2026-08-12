@@ -3,6 +3,9 @@
 #include <QMainWindow>
 
 class QAction;
+class QEvent;
+class QObject;
+class QSplitter;
 
 namespace alg {
 class ProblemsPanel;
@@ -39,12 +42,16 @@ class MainWindow : public QMainWindow {
  public slots:
   void setSessionStatus(const QString& username);
   void setToolchainStatus(const QString& text);
+  void setNetworkStatus(const QString& text);
 
  signals:
   void loginRequested();
   void logoutRequested();
   void runRequested(const QString& customInput);
   void testRequested();
+
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
 
  private:
   void buildUi();
@@ -58,6 +65,8 @@ class MainWindow : public QMainWindow {
   alg::ErrorBanner* errorBanner_ = nullptr;
   alg::ToolchainOverlay* toolchainOverlay_ = nullptr;
   alg::StatusBar* statusBar_ = nullptr;
+  QSplitter* topSplitter_ = nullptr;
+  QSplitter* verticalSplitter_ = nullptr;
   QAction* loginAction_ = nullptr;
   QAction* logoutAction_ = nullptr;
 };

@@ -12,7 +12,7 @@ ErrorBanner::ErrorBanner(QWidget* parent) : QFrame(parent) {
   setObjectName(QStringLiteral("errorBanner"));
   setStyleSheet(QStringLiteral("#errorBanner { background: %1; border-bottom: 1px solid %2; }")
                     .arg(theme::bg2().name(), theme::hard().name()));
-  setFixedHeight(34);
+  setMinimumHeight(34);  // 长消息换行时允许撑高，不再固定截断
 
   auto* layout = new QHBoxLayout(this);
   layout->setContentsMargins(10, 2, 6, 2);
@@ -23,6 +23,7 @@ ErrorBanner::ErrorBanner(QWidget* parent) : QFrame(parent) {
   layout->addWidget(icon);
 
   messageLabel_ = new QLabel(this);
+  messageLabel_->setWordWrap(true);  // 长消息换行而非截断
   messageLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text0().name()));
   layout->addWidget(messageLabel_, 1);
 

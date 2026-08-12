@@ -5,6 +5,10 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QIcon>
+#include <QPainter>
+#include <QPalette>
+#include <QPixmap>
 #include <QStandardPaths>
 
 #include <memory>
@@ -36,6 +40,7 @@
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
 #include "ui/test_panel.h"
+#include "ui/theme_palette.h"
 #include "ui/toolchain_overlay.h"
 
 int Application::run(int argc, char* argv[]) {
@@ -58,6 +63,41 @@ int Application::run(int argc, char* argv[]) {
     app.setStyleSheet(QString::fromUtf8(themeFile.readAll()));
   else
     LOG_WARN("theme.qss 未找到，使用默认样式");
+
+  // 统一应用调色板：QAbstractScrollArea 视口（编辑器/输出/列表）等不受 QSS
+  // background 控制的表面走 palette，保证与 theme.qss 视觉一致
+  {
+    QPalette pal;
+    pal.setColor(QPalette::Window, alg::theme::bg0());
+    pal.setColor(QPalette::WindowText, alg::theme::text0());
+    pal.setColor(QPalette::Base, alg::theme::bg0());
+    pal.setColor(QPalette::AlternateBase, alg::theme::bg1());
+    pal.setColor(QPalette::Text, alg::theme::text0());
+    pal.setColor(QPalette::Button, alg::theme::bg2());
+    pal.setColor(QPalette::ButtonText, alg::theme::text0());
+    pal.setColor(QPalette::Highlight, alg::theme::accent());
+    pal.setColor(QPalette::HighlightedText, alg::theme::bg0());
+    pal.setColor(QPalette::PlaceholderText, alg::theme::text2());
+    pal.setColor(QPalette::ToolTipBase, alg::theme::bg1());
+    pal.setColor(QPalette::ToolTipText, alg::theme::text0());
+    pal.setColor(QPalette::Disabled, QPalette::Text, alg::theme::text2());
+    pal.setColor(QPalette::Disabled, QPalette::ButtonText, alg::theme::text2());
+    app.setPalette(pal);
+  }
+
+  // 应用图标：运行时生成的瑞士风图标（面板色圆角方块 + 强调色圆点），无外部资产
+  {
+    QPixmap icon(64, 64);
+    icon.fill(Qt::transparent);
+    QPainter painter(&icon);
+    painter.setRenderHint(QPainter::Antialiasing);
+    painter.setPen(Qt::NoPen);
+    painter.setBrush(alg::theme::bg2());
+    painter.drawRoundedRect(QRectF(4, 4, 56, 56), 12, 12);
+    painter.setBrush(alg::theme::accent());
+    painter.drawEllipse(QPointF(32, 32), 9, 9);
+    app.setWindowIcon(QIcon(icon));
+  }
 
   // ===== 组合根装配（TDD 6.12.4 顺序）=====
   // SqliteStore → SecureStorage → NetworkClient → LeetCodeSessionManager(WebEngine) →
@@ -245,14 +285,18 @@ int Application::run(int argc, char* argv[]) {
                    [&window](const QString& username) {
                      window.loginWidget()->setUsername(username);
                      window.setSessionStatus(username);
+                     window.setNetworkStatus(QString());  // 校验成功 → 网络恢复
                    });
   // 登录成功 → 刷新题目列表（旧链路行为等价迁移）
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::loginSucceeded,
                    &problemService, &alg::ProblemService::refreshList);
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::loginFailed,
                    window.loginWidget(), &alg::ui::LoginWidget::showError);
-  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::networkError,
-                   window.loginWidget(), &alg::ui::LoginWidget::showError);
+  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::networkError, &app,
+                   [&window](const QString& message) {
+                     window.loginWidget()->showError(message);
+                     window.setNetworkStatus(MainWindow::tr("网络：不可用"));
+                   });
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::sessionExpired, &app,
                    [&window, &webSessionManager]() {
                      window.setSessionStatus(QString());

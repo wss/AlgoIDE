@@ -53,7 +53,7 @@ ProblemsPanel::ProblemsPanel(QWidget* parent) : QWidget(parent) {
   listView_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
 
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(0, 8, 0, 0);
+  layout->setContentsMargins(10, 8, 10, 0);  // 左右留白，标题/筛选行不贴边
   layout->addWidget(title);
   layout->addLayout(filterRow);
   layout->addWidget(listView_, 1);

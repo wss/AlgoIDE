@@ -18,7 +18,12 @@ ToolchainOverlay::ToolchainOverlay(QWidget* parent) : QWidget(parent) {
   hide();
 
   auto* dim = new QWidget(this);
-  dim->setStyleSheet(QStringLiteral("background: rgba(20, 20, 22, 0.82);"));
+  const QColor dimColor = theme::overlayDim();
+  dim->setStyleSheet(QStringLiteral("background: rgba(%1, %2, %3, %4);")
+                         .arg(dimColor.red())
+                         .arg(dimColor.green())
+                         .arg(dimColor.blue())
+                         .arg(dimColor.alpha()));
   auto* dimLayout = new QVBoxLayout(dim);
   dimLayout->addStretch(1);
 

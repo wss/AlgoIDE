@@ -1,5 +1,6 @@
 #include "ui/login_widget.h"
 
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -33,10 +34,11 @@ LoginWidget::LoginWidget(QWidget* parent) : QWidget(parent) {
   header->addWidget(usernameLabel_);
   root->addLayout(header);
 
-  webContainer_ = new QWidget(this);
-  webContainer_->setObjectName(QStringLiteral("loginWebContainer"));
+  // WebEngine 页面是浅色站点，用边框容器包裹使其与暗色主题视觉收拢（不注入 CSS 篡改页面）
+  webContainer_ = new QFrame(this);
+  webContainer_->setObjectName(QStringLiteral("loginWebFrame"));
   webLayout_ = new QVBoxLayout(webContainer_);
-  webLayout_->setContentsMargins(0, 0, 0, 0);
+  webLayout_->setContentsMargins(1, 1, 1, 1);
   webContainer_->hide();
   root->addWidget(webContainer_, 1);
 

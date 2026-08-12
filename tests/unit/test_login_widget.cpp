@@ -31,7 +31,7 @@ class LoginWidgetTest : public ::testing::Test {
     return widget_->findChild<QLabel*>(QString::fromLatin1(name));
   }
   QWidget* webContainer() const {
-    return widget_->findChild<QWidget*>(QStringLiteral("loginWebContainer"));
+    return widget_->findChild<QWidget*>(QStringLiteral("loginWebFrame"));
   }
 
   LoginWidget* widget_ = nullptr;

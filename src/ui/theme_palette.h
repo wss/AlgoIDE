@@ -4,6 +4,11 @@
 
 // 主题调色板（与 theme.qss 对齐，供自绘组件使用）。
 // 瑞士风约束：颜色数量克制，强调色单一。
+// 与 theme.qss 的对应关系（两处必须保持同步）：
+//   bg0/bg1/bg2/bg3 ↔ #1E1E1E/#252526/#2D2D30/#37373D
+//   scrollHandle/scrollHandleHover ↔ 滚动条滑块 #3A3A3D/#4A4A4D
+//   pressedBg ↔ 按钮按下 #2A2A2C
+//   overlayDim ↔ 遮罩 rgba(20,20,22,0.82)
 
 namespace alg::theme {
 
@@ -40,6 +45,18 @@ inline const QColor medium() {
 inline const QColor hard() {
   return QColor(0xF8, 0x51, 0x49);
 }  // 难度 Hard
+inline const QColor scrollHandle() {
+  return QColor(0x3A, 0x3A, 0x3D);
+}  // 滚动条滑块
+inline const QColor scrollHandleHover() {
+  return QColor(0x4A, 0x4A, 0x4D);
+}  // 滚动条滑块悬停
+inline const QColor pressedBg() {
+  return QColor(0x2A, 0x2A, 0x2C);
+}  // 按钮按下
+inline const QColor overlayDim() {
+  return QColor(20, 20, 22, 209);
+}  // 遮罩层（0.82 alpha）
 
 // 难度 → 颜色（未知难度返回次级文本色）
 inline QColor difficultyColor(const QString& difficulty) {

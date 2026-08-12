@@ -18,12 +18,12 @@
 #include "ui/problems_panel.h"
 #include "ui/status_bar.h"
 #include "ui/test_panel.h"
-#include "ui/theme_palette.h"
 #include "ui/toolchain_overlay.h"
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   setWindowTitle(tr("AlgoIDE"));
   resize(1360, 860);
+  setMinimumSize(1024, 700);  // 1366x768 / 2560x1440 下均不溢出、不可压缩到不可用
   buildUi();
   LOG_INFO("MainWindow created");
 }
@@ -33,40 +33,48 @@ void MainWindow::buildUi() {
   loginWidget_ = new alg::ui::LoginWidget(this);
   toolchainOverlay_ = new alg::ToolchainOverlay(this);
   problemsPanel_ = new alg::ProblemsPanel(this);
+  problemsPanel_->setMinimumWidth(240);  // 侧栏不可压扁
   editor_ = new alg::CodeEditorView(this);
   detailPanel_ = new alg::ProblemDetailPanel(this);
+  detailPanel_->setMinimumWidth(280);  // 详情不可压扁
   outputPanel_ = new alg::OutputPanel(this);
   testPanel_ = new alg::TestPanel(this);
 
-  auto* topSplitter = new QSplitter(Qt::Horizontal, this);
-  topSplitter->addWidget(problemsPanel_);
-  topSplitter->addWidget(editor_);
-  topSplitter->addWidget(detailPanel_);
-  topSplitter->setStretchFactor(0, 0);
-  topSplitter->setStretchFactor(1, 1);
-  topSplitter->setStretchFactor(2, 0);
-  topSplitter->setSizes({280, 620, 360});
+  topSplitter_ = new QSplitter(Qt::Horizontal, this);
+  topSplitter_->addWidget(problemsPanel_);
+  topSplitter_->addWidget(editor_);
+  topSplitter_->addWidget(detailPanel_);
+  topSplitter_->setStretchFactor(0, 0);
+  topSplitter_->setStretchFactor(1, 1);
+  topSplitter_->setStretchFactor(2, 0);
+  topSplitter_->setSizes({280, 620, 360});
+  for (int i = 0; i < topSplitter_->count(); ++i) {
+    topSplitter_->setCollapsible(i, false);
+    topSplitter_->handle(i)->installEventFilter(this);
+  }
 
   auto* bottomTabs = new QTabWidget(this);
   bottomTabs->addTab(outputPanel_, tr("输出"));
   bottomTabs->addTab(testPanel_, tr("测试"));
 
-  auto* verticalSplitter = new QSplitter(Qt::Vertical, this);
-  verticalSplitter->addWidget(topSplitter);
-  verticalSplitter->addWidget(bottomTabs);
-  verticalSplitter->setStretchFactor(0, 3);
-  verticalSplitter->setStretchFactor(1, 1);
-  verticalSplitter->setSizes({560, 260});
-  verticalSplitter->setHandleWidth(1);
-  verticalSplitter->setStyleSheet(
-      QStringLiteral("QSplitter::handle { background: %1; }").arg(alg::theme::bg3().name()));
+  verticalSplitter_ = new QSplitter(Qt::Vertical, this);
+  verticalSplitter_->addWidget(topSplitter_);
+  verticalSplitter_->addWidget(bottomTabs);
+  verticalSplitter_->setStretchFactor(0, 3);
+  verticalSplitter_->setStretchFactor(1, 1);
+  verticalSplitter_->setSizes({560, 260});
+  verticalSplitter_->setHandleWidth(3);  // 手柄宽度走代码，配色走 theme.qss
+  for (int i = 0; i < verticalSplitter_->count(); ++i) {
+    verticalSplitter_->setCollapsible(i, false);
+    verticalSplitter_->handle(i)->installEventFilter(this);
+  }
 
   auto* central = new QWidget(this);
   auto* centralLayout = new QVBoxLayout(central);
   centralLayout->setContentsMargins(0, 0, 0, 0);
   centralLayout->setSpacing(0);
   centralLayout->addWidget(errorBanner_);
-  centralLayout->addWidget(verticalSplitter, 1);
+  centralLayout->addWidget(verticalSplitter_, 1);
   setCentralWidget(central);
 
   // 工具栏：运行 / 测试
@@ -90,6 +98,24 @@ void MainWindow::buildUi() {
 
   statusBar_ = new alg::StatusBar(this);
   setStatusBar(statusBar_);
+}
+
+// 双击 splitter 手柄 → 复位到初始比例（交互细节：可复位到合理比例）
+bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+  if (event->type() == QEvent::MouseButtonDblClick) {
+    auto* mouseEvent = static_cast<QMouseEvent*>(event);
+    if (mouseEvent->button() == Qt::LeftButton) {
+      if (watched == topSplitter_->handle(0) || watched == topSplitter_->handle(1)) {
+        topSplitter_->setSizes({280, 620, 360});
+        return true;
+      }
+      if (watched == verticalSplitter_->handle(0)) {
+        verticalSplitter_->setSizes({560, 260});
+        return true;
+      }
+    }
+  }
+  return QMainWindow::eventFilter(watched, event);
 }
 
 alg::ProblemsPanel* MainWindow::problemsPanel() const {
@@ -132,4 +158,8 @@ void MainWindow::setSessionStatus(const QString& username) {
 
 void MainWindow::setToolchainStatus(const QString& text) {
   statusBar_->setToolchainStatus(text);
+}
+
+void MainWindow::setNetworkStatus(const QString& text) {
+  statusBar_->setNetworkStatus(text);
 }
