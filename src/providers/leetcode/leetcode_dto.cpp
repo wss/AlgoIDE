@@ -37,16 +37,19 @@ QJsonObject graphqlData(const QJsonObject& root) {
 ProblemListPage parseProblemList(const QJsonObject& data) {
   ProblemListPage page;
   const QJsonObject list = data.value("problemsetQuestionList").toObject();
-  page.totalNum = list.value("totalNum").toInt();
+  // 联调回填（2026-08-12 leetcode.cn）：真实 schema 为 total / frontendQuestionId；
+  // 保留 totalNum / questionFrontendId 兜底兼容旧基线。
+  page.totalNum = list.value("total").toInt(list.value("totalNum").toInt());
   const QJsonArray questions = list.value("questions").toArray();
   page.problems.reserve(questions.size());
   for (const auto& v : questions) {
     const QJsonObject o = v.toObject();
     Problem p;
-    p.frontendId = safeString(o, "questionFrontendId");
+    p.frontendId = safeString(o, "frontendQuestionId");
+    if (p.frontendId.isEmpty()) p.frontendId = safeString(o, "questionFrontendId");
     p.title = safeString(o, "title");
     p.titleSlug = safeString(o, "titleSlug");
-    p.difficulty = safeString(o, "difficulty");
+    p.difficulty = safeString(o, "difficulty").toLower();
     p.tags = parseTags(o.value("topicTags").toArray());
     page.problems.push_back(std::move(p));
   }
@@ -61,7 +64,7 @@ ProblemDetail parseQuestionDetail(const QJsonObject& data) {
   d.title = safeString(q, "title");
   d.titleSlug = safeString(q, "titleSlug");
   d.translatedTitle = safeString(q, "translatedTitle");
-  d.difficulty = safeString(q, "difficulty");
+  d.difficulty = safeString(q, "difficulty").toLower();
   d.content = safeString(q, "content");
   d.translatedContent = safeString(q, "translatedContent");
   d.sampleTestCase = safeString(q, "sampleTestCase");

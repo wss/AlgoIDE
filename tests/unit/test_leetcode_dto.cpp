@@ -39,20 +39,20 @@ TEST(LeetCodeDtoTest, ParsesProblemListFromFixture) {
   const QJsonObject root = loadFixture("problemset_list.json");
   const auto page = alg::lc::parseProblemList(alg::lc::graphqlData(root));
 
-  EXPECT_EQ(page.totalNum, 3488);
+  EXPECT_EQ(page.totalNum, 4406);
   ASSERT_EQ(page.problems.size(), 3);
 
   const auto& first = page.problems.at(0);
   EXPECT_EQ(first.frontendId, "1");
   EXPECT_EQ(first.title, "Two Sum");
   EXPECT_EQ(first.titleSlug, "two-sum");
-  EXPECT_EQ(first.difficulty, "Easy");
+  EXPECT_EQ(first.difficulty, "easy");
   ASSERT_EQ(first.tags.size(), 2);
   EXPECT_EQ(first.tags.at(0).slug, "array");
   EXPECT_EQ(first.tags.at(0).name, "Array");
 
-  EXPECT_EQ(page.problems.at(1).difficulty, "Medium");
-  EXPECT_EQ(page.problems.at(2).difficulty, "Hard");
+  EXPECT_EQ(page.problems.at(1).difficulty, "medium");
+  EXPECT_EQ(page.problems.at(2).difficulty, "hard");
 }
 
 TEST(LeetCodeDtoTest, ParsesQuestionDetailFromFixture) {
@@ -64,7 +64,7 @@ TEST(LeetCodeDtoTest, ParsesQuestionDetailFromFixture) {
   EXPECT_EQ(d.title, "Two Sum");
   EXPECT_EQ(d.titleSlug, "two-sum");
   EXPECT_EQ(d.translatedTitle, "两数之和");
-  EXPECT_EQ(d.difficulty, "Easy");
+  EXPECT_EQ(d.difficulty, "easy");
   EXPECT_TRUE(d.content.contains("array of integers"));
   EXPECT_TRUE(d.translatedContent.contains("整数数组"));
   EXPECT_EQ(d.sampleTestCase, "[2,7,11,15]\n9");

@@ -1,36 +1,44 @@
 {
   "data": {
     "problemsetQuestionList": {
-      "totalNum": 3488,
+      "__typename": "QuestionListNode",
+      "hasMore": true,
+      "total": 4406,
       "questions": [
         {
-          "questionFrontendId": "1",
+          "__typename": "QuestionLightNode",
+          "frontendQuestionId": "1",
           "title": "Two Sum",
+          "titleCn": "两数之和",
           "titleSlug": "two-sum",
-          "difficulty": "Easy",
+          "difficulty": "EASY",
           "topicTags": [
             { "slug": "array", "name": "Array" },
             { "slug": "hash-table", "name": "Hash Table" }
           ]
         },
         {
-          "questionFrontendId": "2",
+          "__typename": "QuestionLightNode",
+          "frontendQuestionId": "2",
           "title": "Add Two Numbers",
+          "titleCn": "两数相加",
           "titleSlug": "add-two-numbers",
-          "difficulty": "Medium",
+          "difficulty": "MEDIUM",
           "topicTags": [
             { "slug": "linked-list", "name": "Linked List" },
             { "slug": "math", "name": "Math" }
           ]
         },
         {
-          "questionFrontendId": "4",
-          "title": "Median of Two Sorted Arrays",
-          "titleSlug": "median-of-two-sorted-arrays",
-          "difficulty": "Hard",
+          "__typename": "QuestionLightNode",
+          "frontendQuestionId": "3",
+          "title": "Longest Substring Without Repeating Characters",
+          "titleCn": "无重复字符的最长子串",
+          "titleSlug": "longest-substring-without-repeating-characters",
+          "difficulty": "HARD",
           "topicTags": [
-            { "slug": "array", "name": "Array" },
-            { "slug": "binary-search", "name": "Binary Search" }
+            { "slug": "hash-table", "name": "Hash Table" },
+            { "slug": "string", "name": "String" }
           ]
         }
       ]

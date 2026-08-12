@@ -27,8 +27,8 @@ const char* kListQuery =
     "query problemsetQuestionList($categorySlug: String, $limit: Int, "
     "$skip: Int, $filters: QuestionListFilterInput) { "
     "problemsetQuestionList(categorySlug: $categorySlug, limit: $limit, "
-    "skip: $skip, filters: $filters) { totalNum questions { "
-    "questionFrontendId title titleSlug difficulty topicTags { slug name } } } }";
+    "skip: $skip, filters: $filters) { total questions { "
+    "frontendQuestionId title titleSlug difficulty topicTags { slug name } } } }";
 
 const char* kDetailQuery =
     "query questionData($titleSlug: String!) { question(titleSlug: $titleSlug) { "

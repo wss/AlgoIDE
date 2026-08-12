@@ -98,7 +98,7 @@ TEST(LeetCodeProviderTest, FetchProblemsSendsGraphqlAndParses) {
   loop.exec();
 
   const auto page = watcher.result();
-  EXPECT_EQ(page.totalNum, 3488);
+  EXPECT_EQ(page.totalNum, 4406);
   ASSERT_EQ(page.problems.size(), 3);
   EXPECT_EQ(page.problems.at(0).titleSlug, "two-sum");
 

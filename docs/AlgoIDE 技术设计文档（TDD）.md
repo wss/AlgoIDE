@@ -1,6 +1,6 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V0.9（草案）  
+**文档版本：** V1.0（草案）  
 **关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.0（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
@@ -18,6 +18,7 @@
 | V0.7 | 2026-08-12 | TestDriver 链路落地：SignatureParser / TypeCodecSpec / TestDriverGenerator / lc_support.h（6.4.2 ~ 6.4.5）；生成驱动经 std::optional 解引用取参（`c->value(name)`），CaseReader 增加参数名列表构造参数以支持位置模式；lc_support parse/print 采用 if constexpr 单模板分发；新增端到端测试（真实 g++ 编译运行 Two Sum，含命名/位置两种用例） |
 | V0.8 | 2026-08-12 | 登录功能完善：NetworkClient 新增 sessionExpiredDetected 信号（401/403 端到端触发 SessionManager::markSessionExpired，6.12.3 增行）；启动时异步校验恢复的会话（有效回填用户名 / 401 清除提示 / 网络不可达保留）；Session 增加 errorCode 字段以区分离线与失效；SessionDialog 校验中忙碌态；本地桥页面分步引导与安全说明 |
 | V0.9 | 2026-08-12 | M2 UI 接线：MainWindow 按 7.1 布局（题目/编辑器/详情 + 底部输出/测试）、CodeEditorView（V0.1 以 QPlainTextEdit 兜底，QScintilla 列为 P1）、OutputPanel / TestPanel / StatusBar / ToolchainOverlay、ErrorListModel / TestResultListModel；Application 装配“编译 → 运行 → 比对”主链路与工具链遮罩；登录桥页面与登录对话框增加直达 LeetCode 官网入口 |
+| V1.0 | 2026-08-12 | M1 接口联调回填：probe 用真实登录态验证 userStatus / questionData / problemsetQuestionList；列表 schema 差异（total / frontendQuestionId，难度大写）回填 6.2.1 并同步 DTO/夹具；difficulty 统一转小写；probe 失败时保存原始响应便于诊断；submit/check 未做真实提交，仍为基线待验证 |
 | V0.8 | 2026-08-12 | 编译运行主链路落地：CompilerService（6.6，TaskExecutor 后台解析错误）、RunnerEngine（6.7，Run/Test/Manual 参数分发，增加 extraArgs 透传）、TestEngine（6.8，---CASE--- 切分与按行比对）；ProcessResult 增加 durationMs；6.12.1 文件清单补 core/test_engine.h/.cpp |
 
 ---
@@ -248,7 +249,7 @@ LeetCodeProvider 实现说明：
 | 功能 | 方法 / URL | 认证与请求头 | 请求体 / 参数 | 响应关键字段 |
 |---|---|---|---|---|
 | GraphQL 入口 | POST `/graphql/` | Cookie（LEETCODE_SESSION、csrftoken）、浏览器 UA | `{query, variables}` | 见各 operation |
-| 题目列表 | 同上，operation `problemsetQuestionList` | 可匿名 | `variables: {categorySlug:"", skip, limit, filters}` | `data.problemsetQuestionList.{totalNum, questions[]}`，问题含 `questionFrontendId / title / titleSlug / difficulty / topicTags[]` |
+| 题目列表 | 同上，operation `problemsetQuestionList` | 可匿名 | `variables: {categorySlug:"", skip, limit, filters}` | `data.problemsetQuestionList.{total, questions[]}`，问题含 `frontendQuestionId / title / titleSlug / difficulty / topicTags[]` |
 | 题目详情 | 同上，operation `questionData` | 可匿名 | `variables: {titleSlug}` | `data.question.{content, translatedContent, metaData(JSON 字符串), sampleTestCase, codeSnippets[], questionFrontendId}` |
 | 提交 | POST `/problems/{slug}/submit/` | Cookie、`x-csrftoken`、Referer `/problems/{slug}/submissions/`、Origin、浏览器 UA | JSON `{lang, question_id, typed_code}` | `{submission_id}` |
 | 轮询判题 | GET `/submissions/detail/{id}/check/` | Cookie | - | `{state, status_msg, status_code, total_correct, total_testcases, status_runtime, memory, code_output, code_answer, runtime_error, compile_error}` |
@@ -260,6 +261,13 @@ status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer�
 
 - leetcode.cn 与 leetcode.com 的 Cookie 名称与个别端点历史上存在差异（社区实测报告），必须联调确认；
 - Cloudflare 风控：请求需携带浏览器 UA；收到 403 时优先检查 `x-csrftoken` 与 Cookie 中 `csrftoken` 是否一致。
+
+联调回填记录（2026-08-12，leetcode.cn 真实登录态）：
+
+- `userStatus`：已验证，Cookie 有效时返回 `data.userStatus.{isSignedIn, username}`；
+- `questionData`：已验证，字段与基线一致（difficulty 为 `Easy`，DTO 统一转小写）；
+- `problemsetQuestionList`：已回填差异——真实 schema 为 `total` / `frontendQuestionId`，难度返回大写（`EASY`），无 `totalNum` / `questionFrontendId`（基线命名来自 leetcode.com）；
+- `submit` / `check`：未做真实提交，仍按基线契约待验证（见 6.2.2 工作包第 4 步）。
 
 ### 6.2.2 接口 DTO 与联调工作包
 

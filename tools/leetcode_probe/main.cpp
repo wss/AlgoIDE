@@ -2,7 +2,8 @@
 // 用于验证 TDD 6.2.1 基线契约，输出 JSON 供回填契约表与生成测试 fixture。
 //
 // 用法：
-//   algoide-probe --cookie-file cookies.txt --site cn [--list 10] [--detail two-sum] [--submit two-sum]
+//   algoide-probe --cookie-file cookies.txt --site cn [--list 10] [--detail two-sum] [--submit
+//   two-sum]
 // 说明：
 //   --cookie-file 必填：浏览器 DevTools → Application → Cookies 里任意域名的 Cookie 原始字符串。
 //   --site cn|com  默认 cn。
@@ -11,24 +12,24 @@
 //   --submit slug  真实提交一次（会真实判题！慎用，默认不提交），输出 submit_result.json。
 //   所有 JSON 输出到当前目录（或 --out-dir 指定目录），文件名与 TDD 6.2.1 契约条目对应。
 
+#include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDateTime>
+#include <QDir>
+#include <QEventLoop>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
-#include <QEventLoop>
-#include <QTimer>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QJsonArray>
-#include <QJsonParseError>
-#include <QFile>
-#include <QFileInfo>
-#include <QDir>
-#include <QDateTime>
-#include <QThread>
-#include <QCommandLineParser>
 #include <QRegularExpression>
 #include <QTextStream>
+#include <QThread>
+#include <QTimer>
 
 namespace {
 
@@ -47,16 +48,13 @@ QString baseUrl(const QString& site) {
 }
 
 // 同步 POST JSON（内部跑事件循环，最多等 timeoutMs）。
-HttpResult postJson(QNetworkAccessManager* nam, const QString& url,
-                    const QJsonDocument& doc, const QByteArray& cookie,
-                    const QByteArray& csrfToken, int timeoutMs = 20000) {
+HttpResult postJson(QNetworkAccessManager* nam, const QString& url, const QJsonDocument& doc,
+                    const QByteArray& cookie, const QByteArray& csrfToken, int timeoutMs = 20000) {
   QNetworkRequest req{QUrl(url)};
   req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   req.setRawHeader("User-Agent", kUserAgent);
-  if (!cookie.isEmpty())
-    req.setRawHeader("Cookie", cookie);
-  if (!csrfToken.isEmpty())
-    req.setRawHeader("x-csrftoken", csrfToken);
+  if (!cookie.isEmpty()) req.setRawHeader("Cookie", cookie);
+  if (!csrfToken.isEmpty()) req.setRawHeader("x-csrftoken", csrfToken);
   const QUrl originUrl{url};
   req.setRawHeader("Origin", originUrl.scheme().toUtf8() + "://" + originUrl.host().toUtf8());
   req.setRawHeader("Referer", url.toUtf8());
@@ -76,20 +74,18 @@ HttpResult postJson(QNetworkAccessManager* nam, const QString& url,
   } else {
     r.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     r.body = reply->readAll();
-    if (reply->error() != QNetworkReply::NoError)
-      r.error = reply->errorString();
+    if (reply->error() != QNetworkReply::NoError) r.error = reply->errorString();
   }
   reply->deleteLater();
   return r;
 }
 
-HttpResult getJson(QNetworkAccessManager* nam, const QString& url,
-                   const QByteArray& cookie, int timeoutMs = 20000) {
+HttpResult getJson(QNetworkAccessManager* nam, const QString& url, const QByteArray& cookie,
+                   int timeoutMs = 20000) {
   QNetworkRequest req{QUrl(url)};
   req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   req.setRawHeader("User-Agent", kUserAgent);
-  if (!cookie.isEmpty())
-    req.setRawHeader("Cookie", cookie);
+  if (!cookie.isEmpty()) req.setRawHeader("Cookie", cookie);
 
   QNetworkReply* reply = nam->get(req);
   QEventLoop loop;
@@ -106,8 +102,7 @@ HttpResult getJson(QNetworkAccessManager* nam, const QString& url,
   } else {
     r.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     r.body = reply->readAll();
-    if (reply->error() != QNetworkReply::NoError)
-      r.error = reply->errorString();
+    if (reply->error() != QNetworkReply::NoError) r.error = reply->errorString();
   }
   reply->deleteLater();
   return r;
@@ -115,13 +110,21 @@ HttpResult getJson(QNetworkAccessManager* nam, const QString& url,
 
 bool saveJson(const QString& outDir, const QString& name, const QJsonDocument& doc) {
   QDir dir(outDir);
-  if (!dir.exists() && !dir.mkpath("."))
-    return false;
+  if (!dir.exists() && !dir.mkpath(".")) return false;
   QFile f(dir.filePath(name));
-  if (!f.open(QIODevice::WriteOnly))
-    return false;
+  if (!f.open(QIODevice::WriteOnly)) return false;
   f.write(doc.toJson(QJsonDocument::Indented));
   qInfo().noquote() << "  -> 已保存" << dir.filePath(name);
+  return true;
+}
+
+// 保存原始响应体（失败诊断用，联调回填依据）。
+bool saveRaw(const QString& outDir, const QString& name, const QByteArray& data) {
+  QDir dir(outDir);
+  if (!dir.exists() && !dir.mkpath(".")) return false;
+  QFile f(dir.filePath(name));
+  if (!f.open(QIODevice::WriteOnly)) return false;
+  f.write(data);
   return true;
 }
 
@@ -139,21 +142,22 @@ QJsonDocument parseBody(const QByteArray& body, QString* error) {
 // --- 各探测操作 ----------------------------------------------------------
 
 // userStatus：登录态校验（TDD 6.2.1.1）
-int probeUserStatus(QNetworkAccessManager* nam, const QString& site,
-                    const QByteArray& cookie, const QString& outDir) {
-  QJsonObject query{
-      {"operationName", "userStatus"},
-      {"variables", QJsonObject()},
-      {"query", "query userStatus { userStatus { isSignedIn username } }"}};
+int probeUserStatus(QNetworkAccessManager* nam, const QString& site, const QByteArray& cookie,
+                    const QString& outDir) {
+  QJsonObject query{{"operationName", "userStatus"},
+                    {"variables", QJsonObject()},
+                    {"query", "query userStatus { userStatus { isSignedIn username } }"}};
   auto res = postJson(nam, baseUrl(site) + "/graphql/", QJsonDocument(query), cookie, {});
   if (!res.error.isEmpty() || res.httpStatus != 200) {
     qWarning().noquote() << "[userStatus] 失败" << res.httpStatus << res.error;
+    saveRaw(outDir, "user_status_raw.json", res.body);
     return 1;
   }
   QString err;
   auto doc = parseBody(res.body, &err);
   if (doc.isNull()) {
     qWarning().noquote() << "[userStatus]" << err;
+    saveRaw(outDir, "user_status_raw.json", res.body);
     return 1;
   }
   auto status = doc.object().value("data").toObject().value("userStatus").toObject();
@@ -162,7 +166,7 @@ int probeUserStatus(QNetworkAccessManager* nam, const QString& site,
   qInfo().noquote() << "[userStatus] isSignedIn =" << signedIn
                     << ", username =" << (signedIn ? username : "(未登录)");
   saveJson(outDir, "user_status.json", doc);
-  return signedIn ? 0 : 2; // 2 = 未登录，不再继续
+  return signedIn ? 0 : 2;  // 2 = 未登录，不再继续
 }
 
 // problemsetQuestionList：题目列表（TDD 6.2.1.2）
@@ -171,26 +175,26 @@ int probeList(QNetworkAccessManager* nam, const QString& site, const QByteArray&
   QJsonObject query{
       {"operationName", "problemsetQuestionList"},
       {"variables",
-       QJsonObject{{"categorySlug", ""},
-                   {"skip", 0},
-                   {"limit", limit},
-                   {"filters", QJsonObject()}}},
+       QJsonObject{
+           {"categorySlug", ""}, {"skip", 0}, {"limit", limit}, {"filters", QJsonObject()}}},
       {"query",
        "query problemsetQuestionList($categorySlug: String, $limit: Int, "
        "$skip: Int, $filters: QuestionListFilterInput) { "
        "problemsetQuestionList(categorySlug: $categorySlug, limit: $limit, "
-       "skip: $skip, filters: $filters) { totalNum questions { "
-       "questionFrontendId title titleSlug difficulty topicTags { slug name } "
+       "skip: $skip, filters: $filters) { total questions { "
+       "frontendQuestionId title titleSlug difficulty topicTags { slug name } "
        "} } }"}};
   auto res = postJson(nam, baseUrl(site) + "/graphql/", QJsonDocument(query), cookie, {});
   if (!res.error.isEmpty() || res.httpStatus != 200) {
     qWarning().noquote() << "[list] 失败" << res.httpStatus << res.error;
+    saveRaw(outDir, "list_raw.json", res.body);
     return 1;
   }
   QString err;
   auto doc = parseBody(res.body, &err);
   if (doc.isNull()) {
     qWarning().noquote() << "[list]" << err;
+    saveRaw(outDir, "list_raw.json", res.body);
     return 1;
   }
   auto list = doc.object().value("data").toObject().value("problemsetQuestionList").toObject();
@@ -200,8 +204,8 @@ int probeList(QNetworkAccessManager* nam, const QString& site, const QByteArray&
   for (int i = 0; i < questions.size(); ++i) {
     auto q = questions.at(i).toObject();
     qInfo().noquote() << "  #" << q.value("questionFrontendId").toString()
-                      << q.value("titleSlug").toString()
-                      << "[" << q.value("difficulty").toString() << "]";
+                      << q.value("titleSlug").toString() << "[" << q.value("difficulty").toString()
+                      << "]";
   }
   saveJson(outDir, "problemset_list.json", doc);
   return 0;
@@ -221,12 +225,14 @@ QString probeDetail(QNetworkAccessManager* nam, const QString& site, const QByte
   auto res = postJson(nam, baseUrl(site) + "/graphql/", QJsonDocument(query), cookie, {});
   if (!res.error.isEmpty() || res.httpStatus != 200) {
     qWarning().noquote() << "[detail] 失败" << res.httpStatus << res.error;
+    saveRaw(outDir, "detail_raw.json", res.body);
     return {};
   }
   QString err;
   auto doc = parseBody(res.body, &err);
   if (doc.isNull()) {
     qWarning().noquote() << "[detail]" << err;
+    saveRaw(outDir, "detail_raw.json", res.body);
     return {};
   }
   auto q = doc.object().value("data").toObject().value("question").toObject();
@@ -292,8 +298,8 @@ int probeSubmit(QNetworkAccessManager* nam, const QString& site, const QByteArra
   // 轮询判题结果（submission check，TDD 6.2.1.5）
   for (int i = 0; i < 30; ++i) {
     QThread::msleep(2000);
-    auto cr = getJson(nam, baseUrl(site) + "/submissions/detail/" + submissionId + "/check/",
-                      cookie);
+    auto cr =
+        getJson(nam, baseUrl(site) + "/submissions/detail/" + submissionId + "/check/", cookie);
     if (!cr.error.isEmpty() || cr.httpStatus != 200) {
       qWarning().noquote() << "[check] 失败" << cr.httpStatus << cr.error;
       return 1;
@@ -316,7 +322,7 @@ int probeSubmit(QNetworkAccessManager* nam, const QString& site, const QByteArra
   return 1;
 }
 
-} // namespace
+}  // namespace
 
 int main(int argc, char* argv[]) {
   QCoreApplication app(argc, argv);
@@ -329,7 +335,8 @@ int main(int argc, char* argv[]) {
   parser.addHelpOption();
   parser.addVersionOption();
 
-  QCommandLineOption cookieOpt("cookie-file", "Cookie 原始字符串文件（可选，--anonymous 时忽略）", "path");
+  QCommandLineOption cookieOpt("cookie-file", "Cookie 原始字符串文件（可选，--anonymous 时忽略）",
+                               "path");
   QCommandLineOption siteOpt("site", "站点 cn（默认）/ com", "site", "cn");
   QCommandLineOption anonymousOpt("anonymous", "匿名模式：跳过登录态校验（列表/详情接口可匿名）");
   QCommandLineOption listOpt("list", "拉取题目列表前 N 条（默认 10）", "n", "10");
@@ -390,20 +397,17 @@ int main(int argc, char* argv[]) {
 
   if (!anonymous) {
     rc = probeUserStatus(&nam, site, cookie, outDir);
-    if (rc != 0)
-      return rc; // 未登录（rc=2）或失败（rc=1）
+    if (rc != 0) return rc;  // 未登录（rc=2）或失败（rc=1）
   } else {
     qInfo().noquote() << "[userStatus] 匿名模式跳过";
   }
 
-  if (listN > 0)
-    rc |= probeList(&nam, site, cookie, outDir, listN);
+  if (listN > 0) rc |= probeList(&nam, site, cookie, outDir, listN);
 
   const QString questionId = probeDetail(&nam, site, cookie, outDir, detailSlug);
   rc |= questionId.isEmpty() ? 1 : 0;
 
-  if (!submitSlug.isEmpty())
-    rc |= probeSubmit(&nam, site, cookie, outDir, submitSlug, questionId);
+  if (!submitSlug.isEmpty()) rc |= probeSubmit(&nam, site, cookie, outDir, submitSlug, questionId);
 
   qInfo().noquote() << (rc == 0 ? "全部完成" : "有步骤失败");
   return rc;
