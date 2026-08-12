@@ -1,12 +1,19 @@
 #include "ui/main_window.h"
 
 #include <QAction>
+#include <QActionGroup>
+#include <QApplication>
+#include <QCoreApplication>
+#include <QFrame>
 #include <QKeySequence>
+#include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
+#include <QMouseEvent>
 #include <QSplitter>
 #include <QTabWidget>
 #include <QToolBar>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include "infra/log_service.h"
@@ -18,6 +25,7 @@
 #include "ui/problems_panel.h"
 #include "ui/status_bar.h"
 #include "ui/test_panel.h"
+#include "ui/theme_style.h"
 #include "ui/toolchain_overlay.h"
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
@@ -29,7 +37,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 }
 
 void MainWindow::buildUi() {
-  errorBanner_ = new alg::ErrorBanner(this);
   loginWidget_ = new alg::ui::LoginWidget(this);
   toolchainOverlay_ = new alg::ToolchainOverlay(this);
   problemsPanel_ = new alg::ProblemsPanel(this);
@@ -40,22 +47,35 @@ void MainWindow::buildUi() {
   outputPanel_ = new alg::OutputPanel(this);
   testPanel_ = new alg::TestPanel(this);
 
+  auto* editorPanel = new QFrame(this);
+  editorPanel->setObjectName(QStringLiteral("editorPanel"));
+  auto* editorLayout = new QVBoxLayout(editorPanel);
+  editorLayout->setContentsMargins(10, 8, 10, 0);
+  editorLayout->setSpacing(0);
+  auto* editorTitle = new QLabel(tr("EDITOR"), editorPanel);
+  editorTitle->setObjectName(QStringLiteral("panelTitle"));
+  editorLayout->addWidget(editorTitle);
+  editorLayout->addWidget(editor_, 1);
+
   topSplitter_ = new QSplitter(Qt::Horizontal, this);
   topSplitter_->addWidget(problemsPanel_);
-  topSplitter_->addWidget(editor_);
+  topSplitter_->addWidget(editorPanel);
   topSplitter_->addWidget(detailPanel_);
   topSplitter_->setStretchFactor(0, 0);
   topSplitter_->setStretchFactor(1, 1);
   topSplitter_->setStretchFactor(2, 0);
   topSplitter_->setSizes({280, 620, 360});
+  topSplitter_->setHandleWidth(1);
   for (int i = 0; i < topSplitter_->count(); ++i) {
     topSplitter_->setCollapsible(i, false);
     topSplitter_->handle(i)->installEventFilter(this);
   }
 
   auto* bottomTabs = new QTabWidget(this);
-  bottomTabs->addTab(outputPanel_, tr("输出"));
-  bottomTabs->addTab(testPanel_, tr("测试"));
+  bottomTabs->addTab(outputPanel_, tr("Output"));
+  bottomTabs->addTab(testPanel_, tr("Test"));
+  bottomTabs->addTab(new QWidget(this), tr("Submit"));
+  bottomTabs->addTab(new QWidget(this), tr("Log"));
 
   verticalSplitter_ = new QSplitter(Qt::Vertical, this);
   verticalSplitter_->addWidget(topSplitter_);
@@ -63,7 +83,7 @@ void MainWindow::buildUi() {
   verticalSplitter_->setStretchFactor(0, 3);
   verticalSplitter_->setStretchFactor(1, 1);
   verticalSplitter_->setSizes({560, 260});
-  verticalSplitter_->setHandleWidth(3);  // 手柄宽度走代码，配色走 theme.qss
+  verticalSplitter_->setHandleWidth(1);
   for (int i = 0; i < verticalSplitter_->count(); ++i) {
     verticalSplitter_->setCollapsible(i, false);
     verticalSplitter_->handle(i)->installEventFilter(this);
@@ -73,20 +93,52 @@ void MainWindow::buildUi() {
   auto* centralLayout = new QVBoxLayout(central);
   centralLayout->setContentsMargins(0, 0, 0, 0);
   centralLayout->setSpacing(0);
-  centralLayout->addWidget(errorBanner_);
   centralLayout->addWidget(verticalSplitter_, 1);
   setCentralWidget(central);
 
-  // 工具栏：运行 / 测试
+  // 顶部居中气泡：叠在 central 上，不占布局高度
+  errorBanner_ = new alg::ErrorBanner(central);
+  errorBanner_->raise();
+
+  // 工具栏：运行 / 测试（Run 为主 CTA 白实心）
   auto* toolbar = addToolBar(tr("运行"));
   toolbar->setMovable(false);
-  auto* runAction = toolbar->addAction(tr("运行 (F5)"));
-  auto* testAction = toolbar->addAction(tr("测试 (F6)"));
+  auto* runAction = toolbar->addAction(tr("Run"));
+  auto* testAction = toolbar->addAction(tr("Test"));
   runAction->setShortcut(QKeySequence(Qt::Key_F5));
   testAction->setShortcut(QKeySequence(Qt::Key_F6));
+  if (auto* runBtn = qobject_cast<QToolButton*>(toolbar->widgetForAction(runAction)))
+    runBtn->setObjectName(QStringLiteral("primaryToolButton"));
   connect(runAction, &QAction::triggered, this,
           [this]() { emit runRequested(outputPanel_->customInput()); });
   connect(testAction, &QAction::triggered, this, [this]() { emit testRequested(); });
+
+  // 视图：主题切换（纯 UI）
+  auto* viewMenu = menuBar()->addMenu(tr("视图(&V)"));
+  auto* themeGroup = new QActionGroup(this);
+  themeGroup->setExclusive(true);
+  auto* darkAction = viewMenu->addAction(tr("深色主题"));
+  auto* lightAction = viewMenu->addAction(tr("浅色主题"));
+  darkAction->setCheckable(true);
+  lightAction->setCheckable(true);
+  darkAction->setChecked(true);
+  themeGroup->addAction(darkAction);
+  themeGroup->addAction(lightAction);
+  connect(darkAction, &QAction::triggered, this, []() {
+    if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
+      alg::theme::applyApplicationTheme(*app, alg::theme::Mode::Dark);
+  });
+  connect(lightAction, &QAction::triggered, this, []() {
+    if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
+      alg::theme::applyApplicationTheme(*app, alg::theme::Mode::Light);
+  });
+  // 弹出前只刷菜单，避免 Windows 原生样式盖掉文字色
+  for (QMenu* menu : findChildren<QMenu*>()) {
+    connect(menu, &QMenu::aboutToShow, this, []() {
+      if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
+        alg::theme::refreshMenus(*app);
+    });
+  }
 
   // 菜单：账号（登录 / 退出登录）——登录唯一入口为 WebEngine 登录（LoginWidget）
   auto* accountMenu = menuBar()->addMenu(tr("账号(&A)"));

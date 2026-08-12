@@ -18,6 +18,7 @@ ToolchainOverlay::ToolchainOverlay(QWidget* parent) : QWidget(parent) {
   hide();
 
   auto* dim = new QWidget(this);
+  dim->setObjectName(QStringLiteral("toolchainDim"));
   const QColor dimColor = theme::overlayDim();
   dim->setStyleSheet(QStringLiteral("background: rgba(%1, %2, %3, %4);")
                          .arg(dimColor.red())
@@ -29,26 +30,33 @@ ToolchainOverlay::ToolchainOverlay(QWidget* parent) : QWidget(parent) {
 
   auto* card = new QFrame(dim);
   card->setStyleSheet(
-      QStringLiteral("QFrame { background: %1; border: 1px solid %2; border-radius: 8px; }")
+      QStringLiteral("QFrame { background: %1; border: 1px solid %2; border-radius: 0px; }")
           .arg(theme::bg1().name(), theme::bg3().name()));
   auto* cardLayout = new QVBoxLayout(card);
+  cardLayout->setContentsMargins(24, 24, 24, 24);
+  cardLayout->setSpacing(12);
 
-  auto* title = new QLabel(tr("工具链不可用"), card);
+  auto* section = new QLabel(tr("TOOLCHAIN"), card);
+  section->setObjectName(QStringLiteral("panelTitle"));
+  cardLayout->addWidget(section);
+
+  auto* title = new QLabel(tr("编译器不可用"), card);
   title->setStyleSheet(
-      QStringLiteral("font-size: 18px; font-weight: 700; color: %1;").arg(theme::hard().name()));
+      QStringLiteral("font-size: 18px; font-weight: 600; color: %1;").arg(theme::text0().name()));
   cardLayout->addWidget(title);
 
   messageLabel_ = new QLabel(card);
   messageLabel_->setWordWrap(true);
-  messageLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text0().name()));
+  messageLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text1().name()));
   cardLayout->addWidget(messageLabel_);
 
   auto* buttonRow = new QHBoxLayout;
-  retryButton_ = new QPushButton(tr("重新检测"), card);
-  chooseButton_ = new QPushButton(tr("手动选择 g++.exe…"), card);
-  buttonRow->addWidget(retryButton_);
-  buttonRow->addWidget(chooseButton_);
   buttonRow->addStretch(1);
+  chooseButton_ = new QPushButton(tr("手动选择 g++.exe…"), card);
+  retryButton_ = new QPushButton(tr("重新检测"), card);
+  retryButton_->setObjectName(QStringLiteral("primaryButton"));
+  buttonRow->addWidget(chooseButton_);
+  buttonRow->addWidget(retryButton_);
   cardLayout->addLayout(buttonRow);
 
   dimLayout->addWidget(card, 0, Qt::AlignCenter);

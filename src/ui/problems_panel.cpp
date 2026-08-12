@@ -21,7 +21,7 @@ const char* kAllDifficulty = "全部难度";
 ProblemsPanel::ProblemsPanel(QWidget* parent) : QWidget(parent) {
   setObjectName("sidePanel");
 
-  auto* title = new QLabel(tr("题目"), this);
+  auto* title = new QLabel(tr("PROBLEMS"), this);
   title->setObjectName("panelTitle");
 
   searchEdit_ = new QLineEdit(this);

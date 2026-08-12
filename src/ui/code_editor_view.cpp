@@ -12,7 +12,10 @@
 namespace alg {
 
 CodeEditorView::CodeEditorView(QWidget* parent) : QPlainTextEdit(parent) {
-  setFont(QFont(QStringLiteral("Consolas"), 11));
+  QFont editorFont;
+  editorFont.setFamilies({QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas")});
+  editorFont.setPointSize(12);
+  setFont(editorFont);
   setLineWrapMode(QPlainTextEdit::NoWrap);
   setPlaceholderText(tr("选择左侧题目后在此编写 solution.cpp"));
   connect(this, &QPlainTextEdit::textChanged, this, [this]() {

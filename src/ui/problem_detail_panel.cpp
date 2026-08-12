@@ -1,6 +1,7 @@
 #include "ui/problem_detail_panel.h"
 
 #include <QFont>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QTextBrowser>
@@ -39,6 +40,9 @@ QString localizedDifficulty(const QString& difficulty) {
 ProblemDetailPanel::ProblemDetailPanel(QWidget* parent) : QWidget(parent) {
   setObjectName("detailPanel");  // 右侧内容区（theme.qss 独立配色：左缘分隔线）
 
+  auto* section = new QLabel(tr("PROBLEM"), this);
+  section->setObjectName(QStringLiteral("panelTitle"));
+
   titleLabel_ = new QLabel(this);
   titleLabel_->setObjectName("detailTitle");
   titleLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -56,7 +60,8 @@ ProblemDetailPanel::ProblemDetailPanel(QWidget* parent) : QWidget(parent) {
   browser_->setFrameShape(QFrame::NoFrame);
 
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(16, 12, 16, 0);
+  layout->setContentsMargins(12, 8, 12, 0);
+  layout->addWidget(section);
   layout->addLayout(header);
   layout->addWidget(browser_, 1);
 
@@ -94,8 +99,9 @@ void ProblemDetailPanel::renderHtml(const ProblemDetail& detail) {
                        .arg(theme::text1().name(), esc(tr("示例")));
     samplesHtml += QStringLiteral(
                        "<pre style='background:%1;color:%2;padding:10px;"
-                       "border-radius:4px;'>%3</pre>")
-                       .arg(theme::bg2().name(), theme::text0().name(), esc(detail.sampleTestCase));
+                       "border:1px solid %3;'>%4</pre>")
+                       .arg(theme::bg2().name(), theme::text0().name(), theme::bg3().name(),
+                            esc(detail.sampleTestCase));
   }
 
   // C++ 代码模板
@@ -106,8 +112,9 @@ void ProblemDetailPanel::renderHtml(const ProblemDetail& detail) {
                          .arg(theme::text1().name(), esc(tr("C++ 模板")));
       snippetHtml += QStringLiteral(
                          "<pre style='background:%1;color:%2;padding:10px;"
-                         "border-radius:4px;'>%3</pre>")
-                         .arg(theme::bg2().name(), theme::text0().name(), esc(s.code));
+                         "border:1px solid %3;'>%4</pre>")
+                         .arg(theme::bg2().name(), theme::text0().name(), theme::bg3().name(),
+                              esc(s.code));
       break;
     }
   }

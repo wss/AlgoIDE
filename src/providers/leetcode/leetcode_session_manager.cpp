@@ -3,9 +3,11 @@
 #include <QNetworkCookie>
 #include <QTimer>
 #include <QUrl>
+#include <QVBoxLayout>
 #include <QWebEngineCookieStore>
 #include <QWebEnginePage>
 #include <QWebEngineProfile>
+#include <QWebEngineSettings>
 #include <QWebEngineView>
 #include <QWidget>
 
@@ -67,17 +69,37 @@ QWebEngineProfile* LeetCodeSessionManager::ensureWebEngine() {
   // 无 storageName = OffTheRecord：Cookie 仅存内存，符合"明文 Cookie 只允许存在于内存"
   profile_ = new QWebEngineProfile(this);
   profile_->setPersistentCookiesPolicy(QWebEngineProfile::NoPersistentCookies);
+  profile_->setHttpCacheType(QWebEngineProfile::MemoryHttpCache);
+  profile_->setHttpCacheMaximumSize(32 * 1024 * 1024);
+  profile_->setSpellCheckEnabled(false);
+
+  QWebEngineSettings* settings = profile_->settings();
+  settings->setAttribute(QWebEngineSettings::PluginsEnabled, false);
+  settings->setAttribute(QWebEngineSettings::ScrollAnimatorEnabled, false);
+  settings->setAttribute(QWebEngineSettings::ErrorPageEnabled, false);
+  settings->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, false);
+  settings->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, true);
+  settings->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
+  settings->setAttribute(QWebEngineSettings::DnsPrefetchEnabled, true);
+  settings->setAttribute(QWebEngineSettings::Accelerated2dCanvasEnabled, true);
+  settings->setAttribute(QWebEngineSettings::WebGLEnabled, true);
+
   QWebEngineCookieStore* store = profile_->cookieStore();
   connect(store, &QWebEngineCookieStore::cookieAdded, this, &LeetCodeSessionManager::onCookieAdded);
   connect(store, &QWebEngineCookieStore::cookieRemoved, this,
           &LeetCodeSessionManager::onCookieRemoved);
 
   container_ = new QWidget;
+  auto* layout = new QVBoxLayout(container_);
+  layout->setContentsMargins(0, 0, 0, 0);
+  layout->setSpacing(0);
   view_ = new QWebEngineView(container_);
   // 关键：QWebEngineView 默认使用 defaultProfile（持久化），必须绑定自定义 Profile，
   // 否则页面 Cookie 落入默认存储，cookieAdded 事件永远收不到（登录判定失效）
   view_->setPage(new QWebEnginePage(profile_, view_));
-  LOG_INFO("[LeetCode] WebEngine created (off-the-record profile)");
+  view_->setAttribute(Qt::WA_OpaquePaintEvent, true);
+  layout->addWidget(view_, 1);
+  LOG_INFO("[LeetCode] WebEngine created (off-the-record profile, tuned settings)");
   return profile_;
 }
 
@@ -93,8 +115,17 @@ QUrl LeetCodeSessionManager::siteUrl() const {
 void LeetCodeSessionManager::startLogin() {
   ensureWebEngine();
   setState(LoginState::LoggingIn);
-  LOG_INFO("[LeetCode] Loading login page: {}", siteBaseUrl(site_).toStdString());
-  view_->load(siteUrl());
+  const QUrl loginUrl(siteBaseUrl(site_) + QStringLiteral("/accounts/login/"));
+  LOG_INFO("[LeetCode] Loading login page: {}", loginUrl.toString().toStdString());
+  view_->show();
+  view_->load(loginUrl);
+}
+
+void LeetCodeSessionManager::releaseLoginPage() {
+  if (!view_) return;
+  // 释放登录页 DOM/GPU 资源；Cookie 仍在 Profile 内存中
+  view_->setUrl(QUrl(QStringLiteral("about:blank")));
+  LOG_INFO("[LeetCode] Login page released (about:blank)");
 }
 
 void LeetCodeSessionManager::logout() {
@@ -238,6 +269,7 @@ void LeetCodeSessionManager::onValidationFinished(const AuthResult& result) {
     const bool firstSuccess = !wasLoggedIn;
     if (firstSuccess) {
       setState(LoginState::LoggedIn);
+      releaseLoginPage();
       emit loginSucceeded();
     } else {
       emit stateChanged(LoginState::LoggedIn);

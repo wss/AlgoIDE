@@ -9,12 +9,8 @@ class QLabel;
 class QPushButton;
 class QVBoxLayout;
 
-// WebEngine 登录控件（TDD 6.1.2 / 6.12.3）。
-// 职责：只显示登录页（嵌入 SessionManager 的 WebEngine 视图）、登录状态与错误信息；
-// 不直接操作 Cookie / 网络；通过信号把用户意图交给 Application 装配。
-//
-// 状态：未登录 [Connect LeetCode] / 登录中（内嵌网页）/
-//       已登录 ✓ LeetCode Connected + Username + [Logout] / 会话失效 / 网络错误 + [Retry]。
+// WebEngine 登录控件（TDD 6.1.2）：默认内嵌浏览器打开 LeetCode；
+// 打开窗口即进入登录流程；已登录则展示用户信息与退出。
 
 namespace alg::ui {
 

@@ -29,3 +29,7 @@ probe-out/
 # OS
 Thumbs.db
 .DS_Store
+
+# Brainstorm visual companion sessions
+.superpowers/
+

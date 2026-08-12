@@ -7,7 +7,6 @@
 #include <QFileInfo>
 #include <QIcon>
 #include <QPainter>
-#include <QPalette>
 #include <QPixmap>
 #include <QStandardPaths>
 
@@ -41,6 +40,7 @@
 #include "ui/problems_panel.h"
 #include "ui/test_panel.h"
 #include "ui/theme_palette.h"
+#include "ui/theme_style.h"
 #include "ui/toolchain_overlay.h"
 
 int Application::run(int argc, char* argv[]) {
@@ -57,45 +57,19 @@ int Application::run(int argc, char* argv[]) {
 
   LogService::init(QDir(app.applicationDirPath()).filePath("logs"));
 
-  // 加载主题（深色瑞士风，src/resources/theme.qss）
-  QFile themeFile(":/resources/theme.qss");
-  if (themeFile.open(QIODevice::ReadOnly))
-    app.setStyleSheet(QString::fromUtf8(themeFile.readAll()));
-  else
-    LOG_WARN("theme.qss 未找到，使用默认样式");
+  // 加载主题（深色瑞士风默认；浅色见 theme_light.qss / 视图菜单）
+  alg::theme::applyApplicationTheme(app, alg::theme::Mode::Dark);
 
-  // 统一应用调色板：QAbstractScrollArea 视口（编辑器/输出/列表）等不受 QSS
-  // background 控制的表面走 palette，保证与 theme.qss 视觉一致
-  {
-    QPalette pal;
-    pal.setColor(QPalette::Window, alg::theme::bg0());
-    pal.setColor(QPalette::WindowText, alg::theme::text0());
-    pal.setColor(QPalette::Base, alg::theme::bg0());
-    pal.setColor(QPalette::AlternateBase, alg::theme::bg1());
-    pal.setColor(QPalette::Text, alg::theme::text0());
-    pal.setColor(QPalette::Button, alg::theme::bg2());
-    pal.setColor(QPalette::ButtonText, alg::theme::text0());
-    pal.setColor(QPalette::Highlight, alg::theme::accent());
-    pal.setColor(QPalette::HighlightedText, alg::theme::bg0());
-    pal.setColor(QPalette::PlaceholderText, alg::theme::text2());
-    pal.setColor(QPalette::ToolTipBase, alg::theme::bg1());
-    pal.setColor(QPalette::ToolTipText, alg::theme::text0());
-    pal.setColor(QPalette::Disabled, QPalette::Text, alg::theme::text2());
-    pal.setColor(QPalette::Disabled, QPalette::ButtonText, alg::theme::text2());
-    app.setPalette(pal);
-  }
-
-  // 应用图标：运行时生成的瑞士风图标（面板色圆角方块 + 强调色圆点），无外部资产
+  // 应用图标：硬边方块 + 主实心色块（瑞士风，无外部资产）
   {
     QPixmap icon(64, 64);
     icon.fill(Qt::transparent);
     QPainter painter(&icon);
-    painter.setRenderHint(QPainter::Antialiasing);
     painter.setPen(Qt::NoPen);
-    painter.setBrush(alg::theme::bg2());
-    painter.drawRoundedRect(QRectF(4, 4, 56, 56), 12, 12);
-    painter.setBrush(alg::theme::accent());
-    painter.drawEllipse(QPointF(32, 32), 9, 9);
+    painter.setBrush(alg::theme::bg1());
+    painter.drawRect(QRectF(4, 4, 56, 56));
+    painter.setBrush(alg::theme::solid());
+    painter.drawRect(QRectF(22, 22, 20, 20));
     app.setWindowIcon(QIcon(icon));
   }
 
@@ -175,7 +149,7 @@ int Application::run(int argc, char* argv[]) {
       &problemService, &alg::ProblemService::networkFailed, window.errorBanner(),
       [&window](int errorCode) {
         if (errorCode == static_cast<int>(alg::err::Code::SessionExpired))
-          window.errorBanner()->showError(MainWindow::tr("登录已过期，请重新登录"));
+          window.errorBanner()->showToast(MainWindow::tr("登录已过期，请重新登录"));
         else
           window.errorBanner()->showError(MainWindow::tr("网络请求失败，已展示本地缓存内容"));
       });
@@ -208,7 +182,7 @@ int Application::run(int argc, char* argv[]) {
   auto pendingRun = std::make_shared<PendingRun>();
   const auto startRun = [&](alg::RunMode mode, const QByteArray& stdinData) {
     if (!currentWorkspace->isValid()) {
-      window.errorBanner()->showError(MainWindow::tr("请先选择一道题目"));
+      window.errorBanner()->showToast(MainWindow::tr("请先选择一道题目"));
       return;
     }
     window.editor()->save();
@@ -248,12 +222,8 @@ int Application::run(int argc, char* argv[]) {
   // 任一请求 401/403 → 会话失效：全清本地凭据（内存/WebEngine/Jar/加密存储）并提示重新登录。
   QObject::connect(&networkClient, &alg::NetworkClient::sessionExpiredDetected, &webSessionManager,
                    &alg::lc::LeetCodeSessionManager::handleSessionExpired);
-  QObject::connect(&window, &MainWindow::loginRequested, &app, [&window, &webSessionManager]() {
-    // 失效/网络错误态打开时直接进入重新登录；未登录态等待用户点击连接
-    if (webSessionManager.state() == alg::lc::LoginState::SessionExpired ||
-        webSessionManager.state() == alg::lc::LoginState::NetworkError) {
-      webSessionManager.startLogin();
-    }
+  QObject::connect(&window, &MainWindow::loginRequested, &app, [&window]() {
+    // LoginWidget::open 会按状态发出 connectRequested → startLogin，直接嵌入浏览器
     window.loginWidget()->open();
   });
   QObject::connect(&window, &MainWindow::logoutRequested, &app, [&window, &webSessionManager]() {
@@ -284,9 +254,16 @@ int Application::run(int argc, char* argv[]) {
                      window.setSessionStatus(username);
                      window.setNetworkStatus(QString());  // 校验成功 → 网络恢复
                    });
-  // 登录成功 → 刷新题目列表（旧链路行为等价迁移）
-  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::loginSucceeded,
-                   &problemService, &alg::ProblemService::refreshList);
+  // 登录成功 → 关登录窗 + 气泡提示 + 刷新题目列表
+  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::loginSucceeded, &app,
+                   [&window, &webSessionManager, &problemService]() {
+                     window.loginWidget()->hide();
+                     const QString user = webSessionManager.username();
+                     window.errorBanner()->showToast(
+                         user.isEmpty() ? MainWindow::tr("登录成功")
+                                        : MainWindow::tr("登录成功 · %1").arg(user));
+                     problemService.refreshList();
+                   });
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::loginFailed,
                    window.loginWidget(), &alg::ui::LoginWidget::showError);
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::networkError, &app,
@@ -297,7 +274,7 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::sessionExpired, &app,
                    [&window, &webSessionManager]() {
                      window.setSessionStatus(QString());
-                     window.errorBanner()->showError(MainWindow::tr("登录已过期，请重新登录"));
+                     window.errorBanner()->showToast(MainWindow::tr("登录已过期，请重新登录"));
                      // 启动恢复校验判废时不弹窗打扰；运行期 401/403 则自动打开重新登录
                      if (!webSessionManager.isRestoring()) window.loginWidget()->open();
                    });

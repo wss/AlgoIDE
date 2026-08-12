@@ -95,6 +95,8 @@ add_library(algoide_ui STATIC
   src/ui/main_window.h
   src/ui/main_window.cpp
   src/ui/theme_palette.h
+  src/ui/theme_style.h
+  src/ui/theme_style.cpp
   src/ui/problem_list_model.h
   src/ui/problem_list_model.cpp
   src/ui/problem_filter_model.h

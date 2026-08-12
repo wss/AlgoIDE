@@ -12,14 +12,12 @@ using namespace alg::ui;
 
 namespace {
 
-// LoginWidget 五态 UI 映射测试（TDD 6.1：五态完整可测）。
-// 通过 objectName 定位子控件，验证按钮显隐 / 文案 / 错误展示随状态切换。
 class LoginWidgetTest : public ::testing::Test {
  protected:
   void SetUp() override {
     widget_ = new LoginWidget;
     widget_->show();
-    QTest::qWait(10);  // 事件循环处理 show 后的布局
+    QTest::qWait(10);
   }
 
   void TearDown() override { delete widget_; }
@@ -37,43 +35,42 @@ class LoginWidgetTest : public ::testing::Test {
   LoginWidget* widget_ = nullptr;
 };
 
-TEST_F(LoginWidgetTest, NotLoggedInShowsOnlyConnect) {
+TEST_F(LoginWidgetTest, NotLoggedInShowsWebAndRefresh) {
   EXPECT_TRUE(btn("loginConnectButton")->isVisible());
   EXPECT_FALSE(btn("loginRetryButton")->isVisible());
   EXPECT_FALSE(btn("loginLogoutButton")->isVisible());
-  EXPECT_FALSE(webContainer()->isVisible());
-  EXPECT_TRUE(lbl("loginStateLabel")->text().contains(QStringLiteral("未登录")));
+  EXPECT_TRUE(webContainer()->isVisible());
+  EXPECT_TRUE(lbl("loginStateLabel")->text().contains(QStringLiteral("登录")));
 }
 
 TEST_F(LoginWidgetTest, LoggingInShowsWebView) {
   widget_->setLoginState(alg::lc::LoginState::LoggingIn);
 
-  EXPECT_FALSE(btn("loginConnectButton")->isVisible());
+  EXPECT_TRUE(btn("loginConnectButton")->isVisible());
   EXPECT_FALSE(btn("loginRetryButton")->isVisible());
   EXPECT_FALSE(btn("loginLogoutButton")->isVisible());
   EXPECT_TRUE(webContainer()->isVisible());
   EXPECT_TRUE(lbl("loginStateLabel")->text().contains(QStringLiteral("登录中")));
 }
 
-TEST_F(LoginWidgetTest, LoggedInShowsUsernameAndLogout) {
+TEST_F(LoginWidgetTest, LoggedInClosesWindow) {
   widget_->setLoginState(alg::lc::LoginState::LoggedIn);
   widget_->setUsername(QStringLiteral("alice"));
 
-  EXPECT_FALSE(btn("loginConnectButton")->isVisible());
-  EXPECT_TRUE(btn("loginLogoutButton")->isVisible());
-  EXPECT_FALSE(btn("loginRetryButton")->isVisible());
-  EXPECT_FALSE(webContainer()->isVisible());
+  EXPECT_FALSE(widget_->isVisible());
   EXPECT_TRUE(lbl("loginUsernameLabel")->text().contains(QStringLiteral("alice")));
 }
 
-TEST_F(LoginWidgetTest, ExpiredAndNetworkErrorShowRetry) {
+TEST_F(LoginWidgetTest, ExpiredAndNetworkErrorShowRetryAndWeb) {
   widget_->setLoginState(alg::lc::LoginState::SessionExpired);
   EXPECT_TRUE(btn("loginRetryButton")->isVisible());
   EXPECT_FALSE(btn("loginConnectButton")->isVisible());
+  EXPECT_TRUE(webContainer()->isVisible());
   EXPECT_TRUE(lbl("loginStateLabel")->text().contains(QStringLiteral("会话失效")));
 
   widget_->setLoginState(alg::lc::LoginState::NetworkError);
   EXPECT_TRUE(btn("loginRetryButton")->isVisible());
+  EXPECT_TRUE(webContainer()->isVisible());
   EXPECT_TRUE(lbl("loginStateLabel")->text().contains(QStringLiteral("网络错误")));
 }
 
@@ -83,9 +80,15 @@ TEST_F(LoginWidgetTest, ErrorVisibleOnlyWithStateAndClearedOnTransition) {
   EXPECT_TRUE(lbl("loginErrorLabel")->isVisible());
   EXPECT_TRUE(lbl("loginErrorLabel")->text().contains(QStringLiteral("NETWORK_ERROR")));
 
-  // 状态切换应清除过期错误（错误随产生它的状态一起消失）
   widget_->setLoginState(alg::lc::LoginState::LoggedIn);
   EXPECT_FALSE(lbl("loginErrorLabel")->isVisible());
+  EXPECT_FALSE(widget_->isVisible());
+}
+
+TEST_F(LoginWidgetTest, OpenEmitsConnectWhenNotLoggedIn) {
+  QSignalSpy connectSpy(widget_, &LoginWidget::connectRequested);
+  widget_->open();
+  EXPECT_GE(connectSpy.count(), 1);
 }
 
 TEST_F(LoginWidgetTest, ButtonsEmitIntents) {
@@ -100,7 +103,10 @@ TEST_F(LoginWidgetTest, ButtonsEmitIntents) {
   btn("loginRetryButton")->click();
   EXPECT_EQ(retrySpy.count(), 1);
 
-  widget_->setLoginState(alg::lc::LoginState::LoggedIn);
+  // 退出登录入口在主窗口菜单；此处仍验证按钮信号可用
+  widget_->setLoginState(alg::lc::LoginState::NotLoggedIn);
+  widget_->show();
+  btn("loginLogoutButton")->show();
   btn("loginLogoutButton")->click();
   EXPECT_EQ(logoutSpy.count(), 1);
 }

@@ -12,12 +12,12 @@
 namespace alg {
 
 namespace {
-constexpr int kRowHeight = 44;  // 瑞士式：统一行高，网格对齐
-constexpr int kLeftMargin = 14;
-constexpr int kDotSize = 8;  // 难度色块
+constexpr int kRowHeight = 36;  // 均衡密度
+constexpr int kLeftMargin = 12;
+constexpr int kDotSize = 6;  // 难度色点
 constexpr int kDotGap = 10;
-constexpr int kIdWidth = 40;   // 题号列宽
-constexpr int kAccentBar = 3;  // 选中竖条
+constexpr int kIdWidth = 28;   // 题号列宽
+constexpr int kAccentBar = 2;  // 选中竖条（lineAccent）
 constexpr int kPaddingRight = 12;
 constexpr int kMaxTagWidth = 150;  // 标签列最大宽度（超出省略）
 }  // namespace
@@ -39,15 +39,15 @@ void ProblemItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& o
   const bool selected = option.state & QStyle::State_Selected;
   const bool hovered = option.state & QStyle::State_MouseOver;
 
-  // 行背景：选中 > 悬停 > 默认
-  const QColor bg = selected ? theme::bg3() : (hovered ? theme::bg2() : theme::bg1());
+  // 行背景：选中 > 悬停 > 默认（选中仅抬升一级，主强调靠左条）
+  const QColor bg = selected ? theme::bg2() : (hovered ? theme::bg2() : theme::bg1());
   painter->fillRect(option.rect, bg);
 
-  // 选中行：左缘强调色竖条（瑞士风格强调锚点）
+  // 选中行：左缘 lineAccent 竖条
   if (selected) {
     painter->fillRect(
         QRect(option.rect.left(), option.rect.top(), kAccentBar, option.rect.height()),
-        theme::accent());
+        theme::lineAccent());
   }
 
   const QRect r = option.rect.adjusted(kLeftMargin, 0, -kPaddingRight, 0);

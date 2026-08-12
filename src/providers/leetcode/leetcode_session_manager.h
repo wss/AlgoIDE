@@ -61,6 +61,8 @@ class LeetCodeSessionManager : public QObject {
 
   // 打开/复用 WebEngine 并加载 LeetCode 站点，进入 LoggingIn。
   void startLogin();
+  // 登录成功后释放登录页渲染资源（about:blank），减轻嵌入 WebEngine 占用。
+  void releaseLoginPage();
   // 清 WebEngine Profile Cookie + 内存列表 + QNAM Jar + 加密存储，回到 NotLoggedIn。
   void logout();
   // 用当前 Cookie 重新执行认证请求。
