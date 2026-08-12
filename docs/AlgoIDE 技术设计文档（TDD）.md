@@ -1,6 +1,6 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V1.0（草案）  
+**文档版本：** V1.1（草案）  
 **关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.0（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
@@ -20,6 +20,7 @@
 | V0.9 | 2026-08-12 | M2 UI 接线：MainWindow 按 7.1 布局（题目/编辑器/详情 + 底部输出/测试）、CodeEditorView（V0.1 以 QPlainTextEdit 兜底，QScintilla 列为 P1）、OutputPanel / TestPanel / StatusBar / ToolchainOverlay、ErrorListModel / TestResultListModel；Application 装配“编译 → 运行 → 比对”主链路与工具链遮罩；登录桥页面与登录对话框增加直达 LeetCode 官网入口 |
 | V1.0 | 2026-08-12 | M1 接口联调回填：probe 用真实登录态验证 userStatus / questionData / problemsetQuestionList；列表 schema 差异（total / frontendQuestionId，难度大写）回填 6.2.1 并同步 DTO/夹具；difficulty 统一转小写；probe 失败时保存原始响应便于诊断；submit/check 未做真实提交，仍为基线待验证 |
 | V0.8 | 2026-08-12 | 编译运行主链路落地：CompilerService（6.6，TaskExecutor 后台解析错误）、RunnerEngine（6.7，Run/Test/Manual 参数分发，增加 extraArgs 透传）、TestEngine（6.8，---CASE--- 切分与按行比对）；ProcessResult 增加 durationMs；6.12.1 文件清单补 core/test_engine.h/.cpp |
+| V1.1 | 2026-08-12 | WebEngine 登录 PoC 落地（6.1.2，通道 C）：应用构建切 MSVC 2022（Qt 6.8.2 msvc2022_64，Windows 的 WebEngine 仅发行 MSVC 预编译库）；新增 LeetCodeCookie/LeetCodeClient/LeetCodeSessionManager/LoginWidget 与 algoide_leetcode 静态库；错误码扩展 0xE007~0xE00B；CI 同步 msvc arch + qtwebengine 模块 |
 
 ---
 
@@ -96,9 +97,9 @@ V0.1 范围：
 | 项目 | 选型 | 说明 |
 |---|---|---|
 | 开发语言 | C++20 | 应用自身使用；用户代码标准跟随 LeetCode（当前 C++17） |
-| GUI | Qt 6.8 LTS（Widgets / Network / Sql） | 本机 6.8.2 mingw_64；CI 经 install-qt-action 锁定同版本 |
-| 构建 | CMake ≥ 3.20 | |
-| 编译器（开发） | 与 Qt 预编译库 ABI 匹配的 MinGW（本机为 Qt 自带 mingw1310_64，g++ 13.1） | 用于构建 AlgoIDE 本身；勿混用其他 g++ 版本链接 Qt |
+| GUI | Qt 6.8 LTS（Widgets / Network / Sql / WebEngineWidgets） | 本机 6.8.2 msvc2022_64；CI 经 install-qt-action 锁定同版本并安装 qtwebengine 模块 |
+| 构建 | CMake ≥ 3.20 + Ninja | |
+| 编译器（开发） | MSVC 2022（v14.44，与 Qt msvc2022_64 ABI 匹配） | 用于构建 AlgoIDE 本身；Qt WebEngine 在 Windows 只发行 MSVC 预编译库，因此 WebEngine 目标必须使用 MSVC |
 | 编译器（用户代码） | 内置 MinGW-w64 / GCC | 随安装包分发，优先复用本机已有 |
 | 编辑器 | QScintilla ≥ 2.14 | 可继承重写扩展；回退 QPlainTextEdit + QSyntaxHighlighter |
 | 数据库 | SQLite 3（Qt SQL） | |
@@ -138,6 +139,7 @@ CMake 目标：
 
 ```text
 algoide_core     # 静态库：Core + Infrastructure（可独立测试）
+algoide_leetcode # 静态库：WebEngine 登录 PoC（Cookie / Client / SessionManager）
 algoide_ui       # 静态库：UI
 algoide          # 可执行程序
 algoide_tests    # 单元/集成测试
@@ -205,6 +207,45 @@ signals:
 - `rawCookie` 解析为 Cookie 列表后，由 `SecureStorage` 使用 DPAPI 加密，写入 SQLite `session` 表；
 - 每次网络请求返回 401 / 会话失效码时，统一触发 `sessionExpired`；
 - 失效时由 `ErrorRecovery` 弹出模态框，点击“去登录”打开系统默认浏览器并引导重新导入。
+
+### 6.1.2 WebEngine 登录（PoC，通道 C）
+
+目标：验证「内嵌 QWebEngineView 登录 LeetCode → QWebEngineCookieStore 取 Cookie →
+结构化 Cookie 注入 QNetworkAccessManager → userStatus 认证请求 → 判定当前用户」整条链路。
+本通道为 PoC 新增通道，不推翻 6.1 / ADR-02 的“桥页面 + 粘贴”决策；旧通道保留并存。
+
+职责边界：
+
+- `QWebEngineView` 只展示 LeetCode 网页并让用户完成登录（程序不接触密码 / 验证码 / 第三方凭据）；
+- `QWebEngineProfile` 负责浏览器会话环境，生命周期归 `LeetCodeSessionManager`（App 生命周期内保持，避免 Cookie 随 Profile 销毁）；
+- `QWebEngineCookieStore` 只负责产出 Cookie 事件；
+- `LeetCodeCookie` 是唯一跨层数据结构：`name/value/domain/path/secure/httpOnly/hostOnly/expires`，
+  按 domain/path/secure/expires 筛选（RFC 6265 语义简化版），禁止按 Cookie 名称猜测登录态；
+- `LeetCodeClient` 持有独立 QNAM + Cookie Jar，只做 `userStatus` 认证请求；endpoint 与 GraphQL query 收敛在本类；
+- `LeetCodeSessionManager` 维护 `QList<LeetCodeCookie>` 与状态机，对外只暴露登录态与信号；
+- `LoginWidget` 只显示登录页、状态与错误，不直接操作 Cookie / 网络。
+
+登录判定：`Cookie 适用于站点 URL（域名/路径/安全/过期筛选） + userStatus.isSignedIn == true`
+二者同时成立才算登录成功；未携带 Cookie 的页面加载不触发误报。
+
+状态机：
+
+```text
+NotLoggedIn --startLogin()--> LoggingIn --Cookie+userStatus 成功--> LoggedIn
+LoggedIn --logout()--> NotLoggedIn（清 WebEngine Cookie + 内存列表 + QNAM Jar）
+LoggedIn --401/403/isSignedIn=false--> SessionExpired
+任何状态 --网络不可达/超时--> NetworkError --Retry--> refreshSession()
+```
+
+错误分类（错误码见 16 附录）：`LOGIN_NOT_COMPLETED` / `AUTHENTICATION_FAILED` /
+`SESSION_EXPIRED` / `NETWORK_ERROR` / `LEETCODE_UNAVAILABLE` / `INVALID_RESPONSE` / `COOKIE_ERROR`。
+
+安全要求：
+
+- PoC 使用 OffTheRecord Profile（`NoPersistentCookies`），Cookie 只存内存；持久化（Phase 8）后续走 DPAPI（复用 SecureStorage），禁止明文落盘；
+- 不读取 Chrome / Edge / Firefox Cookie 数据库，不保存密码，不建后端服务器；
+- 日志只输出 Cookie name/domain/path/属性，value 一律 `<REDACTED>`；Session Token / Authorization Header 不落日志；
+- `QWebEngineView` 与 QNAM 是两个网络环境，Cookie 必须经 `LeetCodeSessionManager → LeetCodeClient::applyCookies()` 显式注入，禁止假设自动共享。
 
 ---
 
@@ -662,9 +703,13 @@ src/providers/leetcode/
   leetcode_provider.h/.cpp   # IProblemProvider 实现
   leetcode_dto.h/.cpp        # 响应 DTO + 容错解析（联调回填点，见 6.2.2）
   leetcode_api_spec.h        # 端点 / operation 常量表
+  leetcode_cookie.h/.cpp     # 结构化 Cookie：域/路径/安全/过期筛选 + 日志脱敏
+  leetcode_client.h/.cpp     # QNAM 认证客户端（userStatus，错误分类）
+  leetcode_session_types.h   # LoginState / AuthResult
+  leetcode_session_manager.h/.cpp  # WebEngine 登录会话管理器（Profile/CookieStore/状态机）
 src/ui/
   main_window.h/.cpp  problems_panel.h/.cpp  problem_detail_panel.h/.cpp
-  session_dialog.h/.cpp  error_banner.h/.cpp
+  session_dialog.h/.cpp  error_banner.h/.cpp  login_widget.h/.cpp
   problem_list_model.h/.cpp      # QAbstractListModel：题目列表数据源（MVD，见 6.12.5）
   problem_filter_model.h/.cpp    # QSortFilterProxyModel：搜索/难度/标签过滤
   problem_item_delegate.h/.cpp   # QStyledItemDelegate：题号/难度色块/标题绘制
@@ -728,8 +773,12 @@ src/ui/
 | ProblemItemDelegate | ui/problem_item_delegate | UI | 题号/难度色块/标题绘制（Delegate） | paint()/sizeHint() | 无 | ProblemsPanel 持有 |
 | ErrorListModel | ui/error_list_model | UI | 编译错误列表（M2） | setErrors() | CompilerService | OutputPanel 持有 |
 | TestResultListModel | ui/test_result_list_model | UI | 测试结果列表（M2） | setResults() | TestEngine | TestPanel 持有 |
+| LeetCodeCookie | providers/leetcode/leetcode_cookie | Provider | 结构化 Cookie 与筛选/脱敏 | cookiesForUrl()/redactedDescription() | 无（静态） | 无状态 |
+| LeetCodeClient | providers/leetcode/leetcode_client | Provider | QNAM 认证客户端（userStatus） | validateSession()；信号 validationFinished | QNAM、ApiSpec | Application 持有 |
+| LeetCodeSessionManager | providers/leetcode/leetcode_session_manager | Provider | WebEngine 登录会话（Profile/Cookie/状态机） | startLogin()/logout()/refreshSession()/isLoggedIn()；信号 stateChanged/loginSucceeded/sessionExpired/networkError/userInfoChanged | LeetCodeClient | Application 持有 |
+| LoginWidget | ui/login_widget | UI | 登录五态控件（未登录/登录中/已登录/会话失效/网络错误） | setLoginState()/setUsername()/showError()；信号 connectRequested/logoutRequested/retryRequested | LeetCodeSessionManager（经 Application 接线） | MainWindow 持有 |
 
-UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / OutputPanel / TestPanel / SessionDialog / ToolchainOverlay / ErrorBanner / StatusBar）：生命周期归 MainWindow，依赖按 6.12.3 连接，不直接构造核心服务。
+UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / OutputPanel / TestPanel / SessionDialog / LoginWidget / ToolchainOverlay / ErrorBanner / StatusBar）：生命周期归 MainWindow，依赖按 6.12.3 连接，不直接构造核心服务。
 
 ## 6.12.3 信号 / 槽连接表
 
@@ -753,6 +802,15 @@ UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / Outp
 | ToolchainManager::statusChanged(ToolchainStatus) | Application | StatusBar、ToolchainOverlay |
 | ProblemService::networkFailed(错误码) | Application | ErrorRecovery::onNetworkFailed → ErrorBanner |
 | CallbackServer::callbackReceived(Cookie 文本) | SessionImport 内部 | importSession |
+| MainWindow::webLoginRequested | Application | LeetCodeSessionManager::startLogin + LoginWidget::open |
+| LoginWidget::connectRequested | Application | LeetCodeSessionManager::startLogin |
+| LoginWidget::logoutRequested | Application | SessionManager::clearSession + LeetCodeSessionManager::logout + MainWindow::setSessionStatus |
+| LoginWidget::retryRequested | Application | LeetCodeSessionManager::refreshSession |
+| LeetCodeClient::validationFinished(AuthResult) | LeetCodeSessionManager 内部 | onValidationFinished（状态迁移 + 信号分发） |
+| LeetCodeSessionManager::stateChanged(LoginState) | Application | LoginWidget::setLoginState |
+| LeetCodeSessionManager::userInfoChanged(用户名) | Application | LoginWidget::setUsername + MainWindow::setSessionStatus |
+| LeetCodeSessionManager::loginFailed / networkError(原因) | Application | LoginWidget::showError |
+| LeetCodeSessionManager::sessionExpired | Application | MainWindow::setSessionStatus + LoginWidget::setLoginState(SessionExpired) |
 
 ## 6.12.4 依赖注入约定
 
@@ -1105,9 +1163,14 @@ PRD 第 30 章 AC-01 ~ AC-09 全部纳入 Release 检查清单。
 
 | 错误码 | 含义 | 提示层级 |
 |---|---|---|
-| 0xE001 | Toolchain 损坏 | 全屏遮罩 |
-| 0xE002 | 网络失败 | 顶部横幅 + 状态栏 |
-| 0xE003 | Session 失效 | 模态对话框 |
-| 0xE004 | 提交失败 | 内联提示 |
-| 0xE005 | 磁盘空间不足 | 气泡通知 |
-| 0xE006 | 判题超时 | 内联提示 |
+| 0xE001 | BadArgument（参数非法） | 内联提示 |
+| 0xE002 | Unsupported（暂不支持） | 内联提示 |
+| 0xE003 | IoFailure（文件/磁盘 IO） | 气泡通知 |
+| 0xE004 | Internal（未预期内部错误） | 日志 + 模态 |
+| 0xE005 | Network（网络不可达 / 超时） | 顶部横幅 + 状态栏 |
+| 0xE006 | SessionExpired（会话失效） | 模态对话框 |
+| 0xE007 | LoginNotCompleted（网页登录未完成） | LoginWidget 内联 |
+| 0xE008 | AuthenticationFailed（Cookie 存在但未认证） | LoginWidget 内联 |
+| 0xE009 | LeetCodeUnavailable（429 / 5xx / 风控） | LoginWidget 内联 + Retry |
+| 0xE00A | InvalidResponse（响应无法解析） | LoginWidget 内联 |
+| 0xE00B | CookieError（Cookie 转换/注入异常） | LoginWidget 内联 |
