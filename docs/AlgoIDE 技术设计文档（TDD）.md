@@ -1,6 +1,6 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V0.3（草案）  
+**文档版本：** V0.5（草案）  
 **关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.0（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
@@ -12,6 +12,8 @@
 | V0.1 | 2026-08-11 | 初稿：模块级设计 |
 | V0.2 | 2026-08-11 | 回填评审结论：Run/Test 双模式协议（6.4.2 / 6.7 / 9.3）、类级设计（6.12）、LeetCode 接口基线契约与联调工作包（6.2.1 / 6.2.2）、登录回调安全基线（6.1 / 6.1.1） |
 | V0.3 | 2026-08-11 | M0 落地：技术基线 Qt 改为 6.8 LTS（本机 6.8.2 mingw_64）；开发编译器改为与 Qt ABI 匹配的自带 MinGW 13.1 |
+| V0.4 | 2026-08-12 | M1 设计补充：UI 列表类统一采用 Qt Model/View/Delegate（6.12.5）、新增 ProblemListModel/ProblemFilterModel/ProblemItemDelegate 与 M2 的 ErrorListModel/TestResultListModel、联调工具 leetcode_probe（6.2.2 落地） |
+| V0.5 | 2026-08-12 | M1 基础设施落地：SqliteStore/ProblemCache（8.2）、SecureStorage/SessionManager/CallbackServer/SessionImport（6.1）、SessionDialog/ErrorBanner 与组合根接线；problem_cache 增补 translated_content / code_snippets_json 列以支持离线完整展示详情；common/json_util 未引入（JSON 容错解析收敛在 DTO 与缓存层，6.12.1 同步删除） |
 
 ---
 
@@ -632,7 +634,6 @@ src/common/
   submission.h         # Submission / SubmissionResult / JudgeStatus
   session.h            # Session
   error_codes.h        # 0xE001 ~ 0xE006
-  json_util.h/.cpp     # JSON 容错读写
 src/infra/
   sqlite_store.h/.cpp        # 建表 / 迁移 / 访问封装
   secure_storage.h/.cpp      # DPAPI（CryptProtectData，CurrentUser）
@@ -650,6 +651,9 @@ src/providers/leetcode/
 src/ui/
   main_window.h/.cpp  problems_panel.h/.cpp  problem_detail_panel.h/.cpp
   session_dialog.h/.cpp  error_banner.h/.cpp
+  problem_list_model.h/.cpp      # QAbstractListModel：题目列表数据源（MVD，见 6.12.5）
+  problem_filter_model.h/.cpp    # QSortFilterProxyModel：搜索/难度/标签过滤
+  problem_item_delegate.h/.cpp   # QStyledItemDelegate：题号/难度色块/标题绘制
 src/app/
   application.h/.cpp         # 组合根：装配服务与全部信号连接
 ```
@@ -674,6 +678,8 @@ src/resources/
   lc_support.h                 # 随安装包分发的运行时头（parse / print / CaseReader）
 src/ui/
   code_editor_view.h/.cpp  output_panel.h/.cpp  toolchain_overlay.h/.cpp  status_bar.h/.cpp
+  error_list_model.h/.cpp      # QAbstractListModel：编译错误列表（MVD）
+  test_result_list_model.h/.cpp  # QAbstractListModel：测试结果列表（MVD）
 ```
 
 ## 6.12.2 类清单
@@ -701,6 +707,11 @@ src/ui/
 | ProcessEngine | infra/process_engine | 基础设施 | 进程启停、超时杀进程树 | start()/stop()/kill() | 无 | Application 持有 |
 | TaskExecutor | infra/task_executor | 基础设施 | 后台任务调度 | run(fn) → QFuture | 无 | Application 持有 |
 | Application | app/application | 组合根 | 装配对象图与信号连接 | run() | 全部服务 | main 持有 |
+| ProblemListModel | ui/problem_list_model | UI | 题目列表数据源（Model） | setProblems()/reset(); 角色 ProblemId/Difficulty/Title/Tags | ProblemService（数据） | ProblemsPanel 持有 |
+| ProblemFilterModel | ui/problem_filter_model | UI | 搜索/难度/标签过滤（Proxy） | setKeyword()/setDifficulty()/setTags() | ProblemListModel | ProblemsPanel 持有 |
+| ProblemItemDelegate | ui/problem_item_delegate | UI | 题号/难度色块/标题绘制（Delegate） | paint()/sizeHint() | 无 | ProblemsPanel 持有 |
+| ErrorListModel | ui/error_list_model | UI | 编译错误列表（M2） | setErrors() | CompilerService | OutputPanel 持有 |
+| TestResultListModel | ui/test_result_list_model | UI | 测试结果列表（M2） | setResults() | TestEngine | TestPanel 持有 |
 
 UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / OutputPanel / TestPanel / SessionDialog / ToolchainOverlay / ErrorBanner / StatusBar）：生命周期归 MainWindow，依赖按 6.12.3 连接，不直接构造核心服务。
 
@@ -709,6 +720,9 @@ UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / Outp
 | 信号 | 连接位置 | 接收槽 / 接收方 |
 |---|---|---|
 | ProblemsPanel::problemSelected(titleSlug) | Application | ProblemService::openProblem |
+| ProblemService::listReady(ProblemListPage) | ProblemsPanel 内部 | ProblemListModel::setProblems |
+| ProblemListModel::dataChanged / layoutChanged | QSortFilterProxyModel 自动 | ProblemFilterModel → QListView |
+| ProblemsPanel::filterChanged(关键词/难度/标签) | ProblemsPanel 内部 | ProblemFilterModel::setKeyword/setDifficulty/setTags |
 | ProblemService::detailReady(ProblemDetail) | Application | ProblemDetailPanel::showDetail |
 | ProblemService::workspaceReady(Workspace) | Application | CodeEditorView::loadWorkspace、TestPanel::reloadCases |
 | CodeEditorView::textEdited | Application | WorkspaceManager::scheduleAutosave |
@@ -729,6 +743,37 @@ UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / Outp
 - 服务所有权归 Application（QObject parent），UI 所有权归 MainWindow；跨层调用只经构造注入的接口；
 - 编译 / 运行 / 网络等异步结果一律经 Qt 信号回 UI 线程（QueuedConnection），Core 不依赖 Qt Widgets；
 - `lc_support.h` 与 TestDriverGenerator 的契约（运行模式、marker、用例格式、内存所有权）见 6.4.2 / 6.4.4。
+
+## 6.12.5 UI 列表统一采用 Model/View/Delegate（MVD）
+
+背景：PRD 34 章要求体现 Qt Model/View 能力；列表类 UI（题目列表、编译错误、测试结果）数据形态各异，用 MVD 可统一"数据源 + 过滤 + 绘制"三层职责，便于单测与复用。
+
+规则（M1/M2 所有列表一律遵循，禁止直接向 QListWidget/QTableWidget 塞数据）：
+
+- **Model 层**：`QAbstractListModel`（/`QAbstractTableModel`）子类，只持有数据与 Qt::UserRole 角色定义，不依赖具体 View；数据由服务层经 setter 一次性/增量注入；
+- **Proxy 层**：过滤需求用 `QSortFilterProxyModel` 子类（搜索、难度、标签过滤）在 Model 与 View 之间串联，UI 输入只改 Proxy 的过滤状态，不碰 Model；
+- **Delegate 层**：自绘需求用 `QStyledItemDelegate` 子类，View 仅做选择/滚动/信号转发，样式收敛在 Delegate；
+- **角色命名**：每个 Model 用 `enum Roles { ... }` 声明从 `Qt::UserRole + 1` 起的角色，见 ProblemListModel；展示文本统一由 Delegate 从角色取值渲染，Model 不拼接展示字符串；
+- **连接**：服务异步结果 → Model setter → Proxy 自动反映到 View，全程无需 View 感知数据变化细节（见 6.12.3）；
+- **测试**：Model 逻辑（set/filter/角色取值）用 QAbstractItemModel 自带的 rowCount/data/index 断言单测，不依赖 QListView 实例。
+
+问题列表数据流（M1）：
+
+```text
+ProblemService::listReady(ProblemListPage)
+        │ setProblems()（合并缓存 + 远端增量）
+        ▼
+ProblemListModel（QAbstractListModel，行 = 题目，角色：FrontendId/Difficulty/Title/Tags/TitleSlug）
+        │ dataChanged
+        ▼
+ProblemFilterModel（QSortFilterProxyModel：keyword 匹配题号/标题，difficulty/tags 过滤）
+        │ layoutChanged / rowsInserted
+        ▼
+QListView + ProblemItemDelegate（题号左对齐、难度色块、标题、标签）
+        │ clicked → ProblemsPanel::problemSelected(titleSlug)
+        ▼
+ProblemService::openProblem（新建/复用 Workspace，见 6.5）
+```
 
 ---
 
@@ -810,16 +855,18 @@ CREATE TABLE IF NOT EXISTS session (
 );
 
 CREATE TABLE IF NOT EXISTS problem_cache (
-    id            TEXT PRIMARY KEY,      -- 题号
-    title         TEXT NOT NULL,
-    title_slug    TEXT NOT NULL,
-    difficulty    TEXT,
-    tags_json     TEXT,
-    description   TEXT,
-    starter_code  TEXT,
-    meta_json     TEXT,               -- LeetCode 题目元数据
-    examples_json TEXT,                  -- 示例用例
-    fetched_at    TEXT NOT NULL
+    id                   TEXT PRIMARY KEY,   -- 题号
+    title                TEXT NOT NULL,
+    title_slug           TEXT NOT NULL,
+    difficulty           TEXT,
+    tags_json            TEXT,
+    description          TEXT,
+    translated_content   TEXT,               -- 离线展示中文描述（V0.5 增补）
+    starter_code         TEXT,
+    code_snippets_json   TEXT,               -- 离线展示代码模板（V0.5 增补）
+    meta_json            TEXT,               -- LeetCode 题目元数据
+    examples_json        TEXT,               -- 示例用例
+    fetched_at           TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS workspace (

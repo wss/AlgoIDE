@@ -22,6 +22,10 @@ cmake_install.cmake
 logs/
 *.log
 
+# leetcode_probe 联调产物
+probe-out/
+*.cookie
+
 # OS
 Thumbs.db
 .DS_Store

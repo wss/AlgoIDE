@@ -1,0 +1,125 @@
+#include <QCoreApplication>
+#include <QEventLoop>
+#include <QFuture>
+#include <QFutureWatcher>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QTcpServer>
+#include <QTcpSocket>
+
+#include <gtest/gtest.h>
+
+#include "infra/network_client.h"
+
+namespace {
+
+using alg::HttpResponse;
+using alg::NetworkClient;
+using alg::err::Code;
+
+// 极简本地 HTTP 服务（纯异步，不阻塞主线程）：回显请求体，可配置状态码。
+// 收到的完整请求记录在 lastRequest_。
+class HttpServer {
+ public:
+  HttpServer() {
+    server_ = new QTcpServer;
+    QObject::connect(server_, &QTcpServer::newConnection, server_, [this]() {
+      auto* socket = server_->nextPendingConnection();
+      socket->setParent(server_);
+      // 逐块累积请求，直到收到 \r\n\r\n
+      auto* buffer = new QByteArray;
+      QObject::connect(socket, &QTcpSocket::readyRead, socket, [this, socket, buffer]() {
+        buffer->append(socket->readAll());
+        const int headerEnd = buffer->indexOf("\r\n\r\n");
+        if (headerEnd < 0) return;
+        const QByteArray request = *buffer;
+        const QByteArray body = request.mid(headerEnd + 4);
+
+        QByteArray response = "HTTP/1.1 " + statusText_ +
+                              "\r\n"
+                              "Content-Type: application/json\r\n"
+                              "Content-Length: " +
+                              QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" +
+                              body;
+        socket->write(response);
+        socket->flush();
+        socket->disconnectFromHost();
+        socket->deleteLater();
+        buffer->clear();
+
+        lastRequest_ = request;
+        requestCount_++;
+      });
+    });
+  }
+
+  bool listen() { return server_->listen(QHostAddress::LocalHost, 0); }
+
+  int port() const { return server_->serverPort(); }
+  int requestCount() const { return requestCount_; }
+  QByteArray lastRequest() const { return lastRequest_; }
+  void setStatusText(const QByteArray& text) { statusText_ = text; }
+
+ private:
+  QTcpServer* server_ = nullptr;
+  QByteArray statusText_ = "200 OK";
+  QByteArray lastRequest_;
+  int requestCount_ = 0;
+};
+
+// 跑事件循环直到 future 完成（QFutureWatcher + QEventLoop）。
+template <typename T>
+T waitFor(QFuture<T> future) {
+  QFutureWatcher<T> watcher;
+  watcher.setFuture(future);
+  QEventLoop loop;
+  QObject::connect(&watcher, &QFutureWatcher<T>::finished, &loop, &QEventLoop::quit);
+  loop.exec();
+  return future.result();
+}
+
+TEST(NetworkClientTest, PostsJsonAndReceivesEcho) {
+  HttpServer srv;
+  ASSERT_TRUE(srv.listen());
+
+  NetworkClient client;
+  const QJsonObject body{{"hello", "world"}};
+  const auto r = waitFor(client.postJson(
+      QStringLiteral("http://127.0.0.1:%1/graphql/").arg(srv.port()), QJsonDocument(body)));
+
+  EXPECT_EQ(r.errorCode, Code::Ok);
+  EXPECT_EQ(r.httpStatus, 200);
+  EXPECT_EQ(r.error, QString());
+
+  const QJsonDocument echoed = QJsonDocument::fromJson(r.body);
+  EXPECT_EQ(echoed.object().value("hello").toString(), "world");
+  EXPECT_TRUE(srv.lastRequest().startsWith("POST /graphql/"));
+  // Qt 会把请求头名小写化（content-type），用大小写不敏感断言
+  EXPECT_TRUE(QString::fromUtf8(srv.lastRequest())
+                  .contains("Content-Type: application/json", Qt::CaseInsensitive));
+}
+
+TEST(NetworkClientTest, GetWorks) {
+  HttpServer srv;
+  ASSERT_TRUE(srv.listen());
+
+  NetworkClient client;
+  const auto r =
+      waitFor(client.get(QStringLiteral("http://127.0.0.1:%1/check/abc").arg(srv.port())));
+  EXPECT_EQ(r.httpStatus, 200);
+  EXPECT_TRUE(srv.lastRequest().startsWith("GET /check/abc"));
+}
+
+TEST(NetworkClientTest, ClassifiesHttpErrors) {
+  HttpServer srv;
+  ASSERT_TRUE(srv.listen());
+  srv.setStatusText("401 Unauthorized");
+
+  NetworkClient client;
+  const auto r =
+      waitFor(client.get(QStringLiteral("http://127.0.0.1:%1/graphql/").arg(srv.port())));
+  EXPECT_EQ(r.httpStatus, 401);
+  EXPECT_EQ(r.errorCode, Code::SessionExpired);
+}
+
+}  // namespace

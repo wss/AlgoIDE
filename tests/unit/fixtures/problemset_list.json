@@ -1,0 +1,39 @@
+{
+  "data": {
+    "problemsetQuestionList": {
+      "totalNum": 3488,
+      "questions": [
+        {
+          "questionFrontendId": "1",
+          "title": "Two Sum",
+          "titleSlug": "two-sum",
+          "difficulty": "Easy",
+          "topicTags": [
+            { "slug": "array", "name": "Array" },
+            { "slug": "hash-table", "name": "Hash Table" }
+          ]
+        },
+        {
+          "questionFrontendId": "2",
+          "title": "Add Two Numbers",
+          "titleSlug": "add-two-numbers",
+          "difficulty": "Medium",
+          "topicTags": [
+            { "slug": "linked-list", "name": "Linked List" },
+            { "slug": "math", "name": "Math" }
+          ]
+        },
+        {
+          "questionFrontendId": "4",
+          "title": "Median of Two Sorted Arrays",
+          "titleSlug": "median-of-two-sorted-arrays",
+          "difficulty": "Hard",
+          "topicTags": [
+            { "slug": "array", "name": "Array" },
+            { "slug": "binary-search", "name": "Binary Search" }
+          ]
+        }
+      ]
+    }
+  }
+}

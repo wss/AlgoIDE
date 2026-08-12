@@ -19,21 +19,63 @@ endif()
 
 option(ALGOIDE_BUILD_TESTS "构建单元测试" ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Sql Concurrent Test)
 include(cmake/Spdlog.cmake)
 
 # ================= algoide_core：Core + Infrastructure（可独立测试） =================
 add_library(algoide_core STATIC
   src/infra/log_service.h
-  src/infra/log_service.cpp)
+  src/infra/log_service.cpp
+  src/infra/sqlite_store.h
+  src/infra/sqlite_store.cpp
+  src/infra/network_client.h
+  src/infra/network_client.cpp
+  src/infra/secure_storage.h
+  src/infra/secure_storage.cpp
+  src/infra/callback_server.h
+  src/infra/callback_server.cpp
+  src/core/problem_provider.h
+  src/core/problem_cache.h
+  src/core/problem_cache.cpp
+  src/core/session_manager.h
+  src/core/session_manager.cpp
+  src/core/session_import.h
+  src/core/session_import.cpp
+  src/core/problem_service.h
+  src/core/problem_service.cpp
+  src/providers/leetcode/leetcode_dto.h
+  src/providers/leetcode/leetcode_dto.cpp
+  src/providers/leetcode/leetcode_provider.h
+  src/providers/leetcode/leetcode_provider.cpp)
 target_include_directories(algoide_core PUBLIC src)
-target_link_libraries(algoide_core PUBLIC Qt6::Core spdlog::spdlog_header_only)
+target_link_libraries(algoide_core PUBLIC Qt6::Core Qt6::Network Qt6::Concurrent Qt6::Sql spdlog::spdlog_header_only)
 target_compile_definitions(algoide_core PUBLIC SPDLOG_HEADER_ONLY)
+
+if(WIN32)
+  # SecureStorage 使用 Windows DPAPI（CryptProtectData，TDD 6.1）
+  target_link_libraries(algoide_core PRIVATE crypt32)
+endif()
 
 # ================= algoide_ui：UI 层 =================
 add_library(algoide_ui STATIC
   src/ui/main_window.h
-  src/ui/main_window.cpp)
+  src/ui/main_window.cpp
+  src/ui/theme_palette.h
+  src/ui/problem_list_model.h
+  src/ui/problem_list_model.cpp
+  src/ui/problem_filter_model.h
+  src/ui/problem_filter_model.cpp
+  src/ui/problem_item_delegate.h
+  src/ui/problem_item_delegate.cpp
+  src/ui/problems_panel.h
+  src/ui/problems_panel.cpp
+  src/ui/problem_detail_panel.h
+  src/ui/problem_detail_panel.cpp
+  src/ui/session_dialog.h
+  src/ui/session_dialog.cpp
+  src/ui/error_banner.h
+  src/ui/error_banner.cpp
+  src/resources/resources.qrc)
 target_include_directories(algoide_ui PUBLIC src)
 target_link_libraries(algoide_ui PUBLIC algoide_core Qt6::Widgets)
 
@@ -44,14 +86,49 @@ add_executable(algoide WIN32
   src/app/application.cpp)
 target_link_libraries(algoide PRIVATE algoide_ui)
 
+# 构建后自动部署 Qt 运行库到 exe 目录（windeployqt），保证双击即可运行
+if(WIN32 AND TARGET Qt6::windeployqt)
+  add_custom_command(TARGET algoide POST_BUILD
+    COMMAND Qt6::windeployqt
+            --no-translations
+            --no-system-d3d-compiler
+            "$<TARGET_FILE:algoide>"
+    COMMENT "windeployqt: 部署 Qt 运行库到 exe 目录")
+endif()
+
 # ================= algoide_tests：单元测试 =================
 if(ALGOIDE_BUILD_TESTS)
   include(cmake/GoogleTest.cmake)
   enable_testing()
   add_executable(algoide_tests
     tests/unit/test_main.cpp
-    tests/unit/test_log_service.cpp)
+    tests/unit/test_log_service.cpp
+    tests/unit/test_sqlite_store.cpp
+    tests/unit/test_problem_cache.cpp
+    tests/unit/test_secure_storage.cpp
+    tests/unit/test_session_manager.cpp
+    tests/unit/test_callback_server.cpp
+    tests/unit/test_session_import.cpp
+    tests/unit/test_leetcode_dto.cpp
+    tests/unit/test_problem_models.cpp
+    tests/unit/test_network_client.cpp
+    tests/unit/test_leetcode_provider.cpp
+    tests/unit/test_problem_service.cpp)
   target_include_directories(algoide_tests PRIVATE src)
-  target_link_libraries(algoide_tests PRIVATE algoide_core GTest::gtest_main)
+  target_link_libraries(algoide_tests PRIVATE algoide_core algoide_ui GTest::gtest_main Qt6::Test Qt6::Network)
   add_test(NAME algoide_tests COMMAND algoide_tests)
+endif()
+
+# ================= algoide-probe：LeetCode 接口联调探测工具（TDD 6.2.2 工作包） =================
+add_executable(algoide-probe
+  tools/leetcode_probe/main.cpp)
+target_link_libraries(algoide-probe PRIVATE Qt6::Core Qt6::Network)
+
+if(WIN32 AND TARGET Qt6::windeployqt)
+  add_custom_command(TARGET algoide-probe POST_BUILD
+    COMMAND Qt6::windeployqt
+            --no-translations
+            --no-system-d3d-compiler
+            "$<TARGET_FILE:algoide-probe>"
+    COMMENT "windeployqt: 部署 Qt 运行库到 probe exe 目录")
 endif()

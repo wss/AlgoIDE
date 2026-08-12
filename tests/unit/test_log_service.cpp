@@ -16,8 +16,7 @@ TEST(LogServiceTest, WritesRotatingLogFile) {
   LOG_INFO("test message {}", 42);
 
   const QString log_path = dir.filePath("algoide.log");
-  ASSERT_TRUE(QFileInfo::exists(log_path))
-      << "log file should exist at " << log_path.toStdString();
+  ASSERT_TRUE(QFileInfo::exists(log_path)) << "log file should exist at " << log_path.toStdString();
   EXPECT_GT(QFileInfo(log_path).size(), 0) << "log content should be flushed";
 
   QFile file(log_path);

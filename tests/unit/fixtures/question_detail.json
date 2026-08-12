@@ -1,0 +1,32 @@
+{
+  "data": {
+    "question": {
+      "questionId": "1",
+      "questionFrontendId": "1",
+      "title": "Two Sum",
+      "titleSlug": "two-sum",
+      "translatedTitle": "两数之和",
+      "difficulty": "Easy",
+      "content": "<p>Given an array of integers <code>nums</code>...</p>",
+      "translatedContent": "<p>给定一个整数数组 <code>nums</code>...</p>",
+      "sampleTestCase": "[2,7,11,15]\n9",
+      "metaData": "{\"name\":\"twoSum\",\"params\":[{\"name\":\"nums\",\"type\":\"integer[]\"},{\"name\":\"target\",\"type\":\"integer\"}],\"return\":{\"type\":\"integer[]\"}}",
+      "codeSnippets": [
+        {
+          "lang": "C++",
+          "langSlug": "cpp",
+          "code": "class Solution {\npublic:\n    vector<int> twoSum(vector<int>& nums, int target) {\n        \n    }\n};"
+        },
+        {
+          "lang": "Python3",
+          "langSlug": "python3",
+          "code": "class Solution:\n    def twoSum(self, nums: List[int], target: int) -> List[int]:\n        pass"
+        }
+      ],
+      "topicTags": [
+        { "slug": "array", "name": "Array", "translatedName": "数组" },
+        { "slug": "hash-table", "name": "Hash Table", "translatedName": "哈希表" }
+      ]
+    }
+  }
+}

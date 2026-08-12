@@ -19,8 +19,7 @@ void LogService::init(const QString& log_dir) {
   auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
       QDir(log_dir).filePath("algoide.log").toStdString(), 5 * 1024 * 1024, 3);
 
-  auto logger = std::make_shared<spdlog::logger>(
-      "algoide", spdlog::sinks_init_list{console, file});
+  auto logger = std::make_shared<spdlog::logger>("algoide", spdlog::sinks_init_list{console, file});
   logger->set_pattern(kPattern);
   logger->set_level(spdlog::level::info);
   logger->flush_on(spdlog::level::info);

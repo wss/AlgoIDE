@@ -1,0 +1,13 @@
+{
+  "state": "SUCCESS",
+  "status_msg": "Accepted",
+  "status_code": 10,
+  "total_correct": 63,
+  "total_testcases": 63,
+  "status_runtime": "51 ms",
+  "memory": "6.2 MB",
+  "code_output": "",
+  "code_answer": "",
+  "runtime_error": "",
+  "compile_error": ""
+}
