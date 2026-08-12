@@ -1,0 +1,54 @@
+#pragma once
+
+#include <QByteArray>
+#include <QFuture>
+#include <QObject>
+#include <QString>
+#include <QStringList>
+
+#include <memory>
+
+namespace alg {
+
+// 进程请求（TDD 6.7 infra/process_engine）：程序、参数、工作目录、stdin、超时。
+struct ProcessRequest {
+  QString programPath;
+  QString workingDirectory;
+  QStringList args;
+  QByteArray stdinData;
+  int timeoutMs = 15000;
+};
+
+struct ProcessResult {
+  int exitCode = -1;
+  QByteArray stdoutData;
+  QByteArray stderrData;
+  bool started = false;
+  bool timedOut = false;
+  QString error;
+};
+
+// 进程引擎（TDD 6.7 infra/process_engine）：封装 QProcess 的 start/stop/kill、
+// stdin/stdout/stderr、超时与退出码。Windows 下通过 Job Object
+// （KILL_ON_JOB_CLOSE + TerminateJobObject）整树终止，避免子进程逃逸。
+// 全部异步返回 QFuture；超时后 kill 并返回 timedOut=true。
+class ProcessEngine : public QObject {
+  Q_OBJECT
+
+ public:
+  explicit ProcessEngine(QObject* parent = nullptr);
+
+  QFuture<ProcessResult> run(const ProcessRequest& request);
+
+ private:
+  struct RunState {
+    QByteArray stdoutBuffer;
+    QByteArray stderrBuffer;
+    bool timedOut = false;
+#ifdef Q_OS_WIN
+    void* jobHandle = nullptr;
+#endif
+  };
+};
+
+}  // namespace alg

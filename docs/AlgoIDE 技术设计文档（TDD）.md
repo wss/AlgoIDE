@@ -1,6 +1,6 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V0.5（草案）  
+**文档版本：** V0.6（草案）  
 **关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.0（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
@@ -14,6 +14,7 @@
 | V0.3 | 2026-08-11 | M0 落地：技术基线 Qt 改为 6.8 LTS（本机 6.8.2 mingw_64）；开发编译器改为与 Qt ABI 匹配的自带 MinGW 13.1 |
 | V0.4 | 2026-08-12 | M1 设计补充：UI 列表类统一采用 Qt Model/View/Delegate（6.12.5）、新增 ProblemListModel/ProblemFilterModel/ProblemItemDelegate 与 M2 的 ErrorListModel/TestResultListModel、联调工具 leetcode_probe（6.2.2 落地） |
 | V0.5 | 2026-08-12 | M1 基础设施落地：SqliteStore/ProblemCache（8.2）、SecureStorage/SessionManager/CallbackServer/SessionImport（6.1）、SessionDialog/ErrorBanner 与组合根接线；problem_cache 增补 translated_content / code_snippets_json 列以支持离线完整展示详情；common/json_util 未引入（JSON 容错解析收敛在 DTO 与缓存层，6.12.1 同步删除） |
+| V0.6 | 2026-08-12 | M2 基础落地：ProcessEngine（Windows Job Object 整树终止，6.7）、TaskExecutor（仅头文件，6.12.1 文件清单保留 .h）、ToolchainManager（g++ 检测与 Ready/Missing/Broken，6.5）、WorkspaceManager（6.4.1 布局 + metadata.json + workspace 表，8.3）；metadata.json 增加 mode 字段（auto/manual，6.4.5 标记）；新增测试辅助子进程 algoide_proc_child |
 
 ---
 
@@ -916,6 +917,7 @@ CREATE TABLE IF NOT EXISTS submission (
   "provider": "leetcode-cn",
   "language": "cpp",
   "templateVersion": 1,
+  "mode": "auto",
   "generatedAt": "2026-08-11T12:00:00+08:00"
 }
 ```

@@ -34,9 +34,16 @@ add_library(algoide_core STATIC
   src/infra/secure_storage.cpp
   src/infra/callback_server.h
   src/infra/callback_server.cpp
+  src/infra/process_engine.h
+  src/infra/process_engine.cpp
+  src/infra/task_executor.h
   src/core/problem_provider.h
   src/core/problem_cache.h
   src/core/problem_cache.cpp
+  src/core/workspace_manager.h
+  src/core/workspace_manager.cpp
+  src/core/toolchain_manager.h
+  src/core/toolchain_manager.cpp
   src/core/session_manager.h
   src/core/session_manager.cpp
   src/core/session_import.h
@@ -109,6 +116,9 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_session_manager.cpp
     tests/unit/test_callback_server.cpp
     tests/unit/test_session_import.cpp
+    tests/unit/test_process_engine.cpp
+    tests/unit/test_toolchain_manager.cpp
+    tests/unit/test_workspace_manager.cpp
     tests/unit/test_leetcode_dto.cpp
     tests/unit/test_problem_models.cpp
     tests/unit/test_network_client.cpp
@@ -117,6 +127,16 @@ if(ALGOIDE_BUILD_TESTS)
   target_include_directories(algoide_tests PRIVATE src)
   target_link_libraries(algoide_tests PRIVATE algoide_core algoide_ui GTest::gtest_main Qt6::Test Qt6::Network)
   add_test(NAME algoide_tests COMMAND algoide_tests)
+endif()
+
+# ================= algoide_proc_child：ProcessEngine 测试辅助子进程 =================
+add_executable(algoide_proc_child
+  tests/unit/helpers/process_child_main.cpp)
+target_link_libraries(algoide_proc_child PRIVATE Qt6::Core)
+
+if(TARGET algoide_tests)
+  target_compile_definitions(algoide_tests PRIVATE
+    ALGOIDE_PROC_CHILD_PATH="$<TARGET_FILE:algoide_proc_child>")
 endif()
 
 # ================= algoide-probe：LeetCode 接口联调探测工具（TDD 6.2.2 工作包） =================
