@@ -23,10 +23,10 @@ An install-and-go native Windows IDE for algorithm practice: pick a problem, wri
 ```powershell
 # 1. 准备好 Qt 6.8 msvc2022_64（含 WebEngine 模块）与 spdlog
 # 2. 进入 VS2022 x64 开发环境后配置（WebEngine 仅 MSVC 可用）
-cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S . -B build-msvc -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=`"E:/CPPLibs/Qt/6.8.2/msvc2022_64;E:/CPPLibs/spdlog/release`" -DALGOIDE_BUILD_TESTS=ON"
+cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=`"E:/CPPLibs/Qt/6.8.2/msvc2022_64;E:/CPPLibs/spdlog/release`" -DALGOIDE_BUILD_TESTS=ON"
 
-cmake --build build-msvc     # 构建 algoide.exe
-ctest --test-dir build-msvc --output-on-failure   # 运行单元测试（需把 Qt bin 加入 PATH）
+cmake --build build     # 构建 algoide.exe
+ctest --test-dir build --output-on-failure   # 运行单元测试（需把 Qt bin 加入 PATH）
 ```
 
 ## 目录结构

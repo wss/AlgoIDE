@@ -18,15 +18,15 @@
 - 必须用与 Qt 预编译库 ABI 匹配的 MSVC 2022（Qt kit 为 `E:/CPPLibs/Qt/6.8.2/msvc2022_64`）。Qt WebEngine 在 Windows 只发行 MSVC 预编译库，MinGW kit 无 WebEngine，因此不要再切回 MinGW 构建。
 - 配置命令（先进入 VS2022 x64 开发环境）：
   ```powershell
-  cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S . -B build-msvc -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=`"E:/CPPLibs/Qt/6.8.2/msvc2022_64;E:/CPPLibs/spdlog/release`" -DALGOIDE_BUILD_TESTS=ON"
-  cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake --build build-msvc"
+  cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=`"E:/CPPLibs/Qt/6.8.2/msvc2022_64;E:/CPPLibs/spdlog/release`" -DALGOIDE_BUILD_TESTS=ON"
+  cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake --build build"
   ```
 - 运行产物（algoide.exe / algoide_tests.exe）前需把 Qt 的 bin 加入 PATH，否则报 0xc0000135（DLL 缺失）：
   ```powershell
-  cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && set `"PATH=E:/CPPLibs/Qt/6.8.2/msvc2022_64/bin;%PATH%`" && ctest --test-dir build-msvc --output-on-failure"
+  cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && set `"PATH=E:/CPPLibs/Qt/6.8.2/msvc2022_64/bin;%PATH%`" && ctest --test-dir build --output-on-failure"
   ```
 - 依赖说明（cmake/Spdlog.cmake 已处理，勿"修复"掉）：本机预编译 spdlog 是 MSVC 构建的，MSVC 下可直接使用；其中 `WIN32 AND MINGW` 专属的选项清理与 `-USPDLOG_FWRITE_UNLOCKED` 仅对 MinGW 生效，MSVC 构建会自动跳过。
-- 历史 MinGW 构建目录 `build/` 保留可删，不代表当前构建基线；当前基线目录为 `build-msvc/`。
+- 构建目录统一为 `build/`（MSVC 基线，原 build-msvc 重命名）；历史 MinGW 构建目录已删除。
 
 ## 文档更新约定
 - 改 PRD/TDD 后同步版本号并追加"修订记录"表行（两文档头部均有该表）；新增技术决策按 TDD 15.4 记入 ADR 或 TDD。
