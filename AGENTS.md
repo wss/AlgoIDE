@@ -1,16 +1,16 @@
 # AGENTS.md
 
 ## 仓库现状
-- M0/M1/M2 主体已落地：Qt 6.8.2（MSVC 2022 kit）+ CMake/Ninja、GoogleTest、spdlog、GitHub Actions CI、GPL-3.0；题目列表/详情/缓存、Run/Test 双模式、工具链/编译/运行引擎、本地桥 + 粘贴 Cookie 登录（DPAPI 会话存储）均已实现，详见 TDD 修订记录。
-- WebEngine 登录 PoC（TDD 6.1.2，通道 C）已落地：`algoide_leetcode` 静态库（LeetCodeCookie / LeetCodeClient / LeetCodeSessionManager）+ `LoginWidget` 五态 UI；应用构建必须用 MSVC（Windows 的 Qt WebEngine 只发行 MSVC 预编译库）。
+- M0/M1/M2 主体已落地：Qt 6.8.2（MSVC 2022 kit）+ CMake/Ninja、GoogleTest、spdlog、GitHub Actions CI、GPL-3.0；题目列表/详情/缓存、Run/Test 双模式、工具链/编译/运行引擎均已实现，详见 TDD 修订记录。
+- 登录为 WebEngine 唯一主通道（TDD 6.1）：`algoide_leetcode` 静态库（LeetCodeCookie / LeetCodeClient / LeetCodeSessionManager / LeetCodeSessionStore）+ `LoginWidget` 五态 UI；会话经 DPAPI 加密持久化（session 表），启动 restore + 异步 userStatus 校验；旧"本地桥页面 + 粘贴 Cookie"通道（SessionDialog / SessionImport / CallbackServer / 旧 SessionManager）已删除。应用构建必须用 MSVC（Windows 的 Qt WebEngine 只发行 MSVC 预编译库）。
 - 文档为中文、UTF-8，文件名含全角字符与空格（`AlgoIDE 产品需求文档（PRD）.md` 等）：用 Read/Edit/Write 工具操作，不要用 PowerShell 的 Get-Content/Set-Content 读写（会乱码/破坏编码）。
 
 ## 文档即真相（动手前先读对应章节）
-- `docs/AlgoIDE 产品需求文档（PRD）.md`（V1.0，已评审定稿）：范围与优先级、验收标准（第 30 章 AC-01~09）、关键决策（第 40 章 ADR）。
-- `docs/AlgoIDE 技术设计文档（TDD）.md`（V0.3，草案）：实现设计。文件级设计在 6.12（M1/M2 类清单、信号/槽表、DI 约定）。
+- `docs/AlgoIDE 产品需求文档（PRD）.md`（V1.1，已评审定稿）：范围与优先级、验收标准（第 30 章 AC-01~09）、关键决策（第 40 章 ADR）。
+- `docs/AlgoIDE 技术设计文档（TDD）.md`（V1.2，草案）：实现设计。文件级设计在 6.12（M1/M2 类清单、信号/槽表、DI 约定）。
 - 涉及设计的改动先查证再讨论，勿推翻已定决策，特别是：
   - Run/Test 双模式：驱动默认批量扫 `tests/*.in`，`--case` 从 stdin 读单用例（6.4.2 / 6.7）；
-- 登录主通道为"本地桥页面 + 粘贴 Cookie"（6.1.1），WebEngine 内嵌登录为 PoC 新增通道 C（6.1.2）；自动回跳（自定义协议）为 P1；
+  - 登录唯一主通道为应用内 WebEngine 内嵌登录（6.1 / 6.1.2）：登录成功落库（DPAPI），启动 restore + 异步校验（AC-02 重启自动恢复）；401/403 → handleSessionExpired 全清；Cookie 注入按请求 URL 从 WebEngine 会话筛选；
   - LeetCode 接口 6.2.1 为"基线契约"，尚未联调回填；M1 第一张任务卡是 `tools/leetcode_probe` 联调工作包（6.2.2）；
   - 用户代码 C++17、应用 C++20、Qt 6.8 LTS；V0.1 无 Debugger；Session 用 DPAPI。
 

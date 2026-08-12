@@ -37,7 +37,7 @@ src/
   ui/        Qt Widgets 界面
   core/      业务服务与接口
   infra/     Process / SQLite / 日志 / 安全存储
-  providers/ LeetCodeProvider、WebEngine 登录（Cookie/Client/SessionManager）
+  providers/ LeetCodeProvider、WebEngine 登录（Cookie/Client/SessionManager/加密持久化）
   common/    数据结构、错误码、常量
 tests/unit   单元测试（GoogleTest）
 docs/        产品需求（PRD）与技术设计（TDD）文档
@@ -46,7 +46,7 @@ docs/        产品需求（PRD）与技术设计（TDD）文档
 ## 里程碑
 
 - M0 脚手架（本里程碑）：CMake 骨架、CI、测试框架、日志、空窗口
-- M1 题目与登录：LeetCodeProvider、Session 导入与加密存储、题目列表/详情/缓存
+- M1 题目与登录：LeetCodeProvider、WebEngine 内嵌登录（DPAPI 加密持久化，重启自动恢复）、题目列表/详情/缓存
 - M2 编辑器与本地编译运行：QScintilla、Workspace、Toolchain、编译/运行引擎
 - M3 本地测试与提交：测试驱动、结果比对、提交与判题轮询
 - M4 打磨与发布：错误处理、性能测量、NSIS 安装包
