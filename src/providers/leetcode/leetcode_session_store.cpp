@@ -75,8 +75,7 @@ void LeetCodeSessionStore::clear() {
   QSqlQuery query(store_->database());
   query.prepare(QStringLiteral("DELETE FROM session WHERE provider_id = ?"));
   query.addBindValue(providerId_);
-  if (!query.exec())
-    LOG_WARN("session delete failed: {}", query.lastError().text().toStdString());
+  if (!query.exec()) LOG_WARN("session delete failed: {}", query.lastError().text().toStdString());
 }
 
 }  // namespace alg::lc

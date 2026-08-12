@@ -211,8 +211,7 @@ TEST(LeetCodeSessionManager, LoginPersistsCookiesToStore) {
   manager.refreshSession();
 
   EXPECT_TRUE(manager.isLoggedIn());
-  const QList<LeetCodeCookie> persisted =
-      LeetCodeSessionStore(&env.storage, &env.store).load();
+  const QList<LeetCodeCookie> persisted = LeetCodeSessionStore(&env.storage, &env.store).load();
   ASSERT_EQ(persisted.size(), 1);
   EXPECT_EQ(persisted[0].name, QStringLiteral("LEETCODE_SESSION"));
 }
@@ -230,8 +229,8 @@ TEST(LeetCodeSessionManager, RestoreLoadsCookiesAndValidatesAsync) {
   manager.restore();
   EXPECT_EQ(manager.cookies().size(), 1);  // 内存立即恢复
   EXPECT_TRUE(manager.isRestoring());
-  EXPECT_EQ(client.validateCalls, 0);      // 去抖期内不立即请求
-  QTest::qWait(1200);                      // 去抖到期自动认证
+  EXPECT_EQ(client.validateCalls, 0);  // 去抖期内不立即请求
+  QTest::qWait(1200);                  // 去抖到期自动认证
 
   EXPECT_EQ(client.validateCalls, 1);
   EXPECT_TRUE(manager.isLoggedIn());

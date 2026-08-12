@@ -108,8 +108,7 @@ QByteArray serializeCookies(const QList<LeetCodeCookie>& cookies) {
     obj.insert(QStringLiteral("httpOnly"), cookie.httpOnly);
     obj.insert(QStringLiteral("hostOnly"), cookie.hostOnly);
     if (cookie.expires.isValid())
-      obj.insert(QStringLiteral("expires"),
-                 cookie.expires.toString(Qt::ISODateWithMs));
+      obj.insert(QStringLiteral("expires"), cookie.expires.toString(Qt::ISODateWithMs));
     array.append(obj);
   }
   return QJsonDocument(array).toJson(QJsonDocument::Compact);
@@ -137,8 +136,7 @@ QList<LeetCodeCookie> deserializeCookies(const QByteArray& data) {
     cookie.httpOnly = obj.value(QStringLiteral("httpOnly")).toBool(false);
     cookie.hostOnly = obj.value(QStringLiteral("hostOnly")).toBool(false);
     const QString expires = obj.value(QStringLiteral("expires")).toString();
-    if (!expires.isEmpty())
-      cookie.expires = QDateTime::fromString(expires, Qt::ISODateWithMs);
+    if (!expires.isEmpty()) cookie.expires = QDateTime::fromString(expires, Qt::ISODateWithMs);
     result.append(cookie);
   }
   return result;

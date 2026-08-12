@@ -248,20 +248,18 @@ int Application::run(int argc, char* argv[]) {
   // 任一请求 401/403 → 会话失效：全清本地凭据（内存/WebEngine/Jar/加密存储）并提示重新登录。
   QObject::connect(&networkClient, &alg::NetworkClient::sessionExpiredDetected, &webSessionManager,
                    &alg::lc::LeetCodeSessionManager::handleSessionExpired);
-  QObject::connect(&window, &MainWindow::loginRequested, &app,
-                   [&window, &webSessionManager]() {
-                     // 失效/网络错误态打开时直接进入重新登录；未登录态等待用户点击连接
-                     if (webSessionManager.state() == alg::lc::LoginState::SessionExpired ||
-                         webSessionManager.state() == alg::lc::LoginState::NetworkError) {
-                       webSessionManager.startLogin();
-                     }
-                     window.loginWidget()->open();
-                   });
-  QObject::connect(&window, &MainWindow::logoutRequested, &app,
-                   [&window, &webSessionManager]() {
-                     webSessionManager.logout();
-                     window.setSessionStatus(QString());
-                   });
+  QObject::connect(&window, &MainWindow::loginRequested, &app, [&window, &webSessionManager]() {
+    // 失效/网络错误态打开时直接进入重新登录；未登录态等待用户点击连接
+    if (webSessionManager.state() == alg::lc::LoginState::SessionExpired ||
+        webSessionManager.state() == alg::lc::LoginState::NetworkError) {
+      webSessionManager.startLogin();
+    }
+    window.loginWidget()->open();
+  });
+  QObject::connect(&window, &MainWindow::logoutRequested, &app, [&window, &webSessionManager]() {
+    webSessionManager.logout();
+    window.setSessionStatus(QString());
+  });
   QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::connectRequested,
                    &webSessionManager, &alg::lc::LeetCodeSessionManager::startLogin);
   QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::logoutRequested, &app,
@@ -277,10 +275,9 @@ int Application::run(int argc, char* argv[]) {
                        webSessionManager.refreshSession();
                      }
                    });
-  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::stateChanged, &app,
-                   [&window](alg::lc::LoginState state) {
-                     window.loginWidget()->setLoginState(state);
-                   });
+  QObject::connect(
+      &webSessionManager, &alg::lc::LeetCodeSessionManager::stateChanged, &app,
+      [&window](alg::lc::LoginState state) { window.loginWidget()->setLoginState(state); });
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::userInfoChanged, &app,
                    [&window](const QString& username) {
                      window.loginWidget()->setUsername(username);

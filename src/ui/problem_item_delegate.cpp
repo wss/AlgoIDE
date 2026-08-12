@@ -16,8 +16,8 @@ constexpr int kRowHeight = 44;  // 瑞士式：统一行高，网格对齐
 constexpr int kLeftMargin = 14;
 constexpr int kDotSize = 8;  // 难度色块
 constexpr int kDotGap = 10;
-constexpr int kIdWidth = 40;    // 题号列宽
-constexpr int kAccentBar = 3;   // 选中竖条
+constexpr int kIdWidth = 40;   // 题号列宽
+constexpr int kAccentBar = 3;  // 选中竖条
 constexpr int kPaddingRight = 12;
 constexpr int kMaxTagWidth = 150;  // 标签列最大宽度（超出省略）
 }  // namespace
@@ -99,8 +99,7 @@ void ProblemItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& o
 }
 
 bool ProblemItemDelegate::helpEvent(QHelpEvent* event, QAbstractItemView* view,
-                                    const QStyleOptionViewItem& option,
-                                    const QModelIndex& index) {
+                                    const QStyleOptionViewItem& option, const QModelIndex& index) {
   // 截断的标题/标签在 tooltip 中显示完整内容（审计项：无 tooltip）
   if (event->type() == QEvent::ToolTip) {
     const QString title = index.data(ProblemListModel::TitleRole).toString();

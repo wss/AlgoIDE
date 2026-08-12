@@ -27,8 +27,7 @@ LoginWidget::LoginWidget(QWidget* parent) : QWidget(parent) {
       QStringLiteral("font-weight: 600; font-size: 15px; color: %1;").arg(theme::text0().name()));
   usernameLabel_ = new QLabel(this);
   usernameLabel_->setObjectName(QStringLiteral("loginUsernameLabel"));
-  usernameLabel_->setStyleSheet(
-      QStringLiteral("color: %1;").arg(theme::text1().name()));
+  usernameLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text1().name()));
   header->addWidget(stateLabel_);
   header->addStretch(1);
   header->addWidget(usernameLabel_);

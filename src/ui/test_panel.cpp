@@ -40,8 +40,7 @@ void TestPanel::setResults(QVector<TestResult> results) {
   for (const auto& r : results)
     if (r.passed) ++passed;
   summaryLabel_->setText(tr("%1 / %2 通过").arg(passed).arg(results.size()));
-  summaryLabel_->setToolTip(
-      tr("通过 %1 / 共 %2 个用例").arg(passed).arg(results.size()));
+  summaryLabel_->setToolTip(tr("通过 %1 / 共 %2 个用例").arg(passed).arg(results.size()));
 }
 
 void TestPanel::setCaseCount(int count) {

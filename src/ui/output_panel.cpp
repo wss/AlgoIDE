@@ -24,7 +24,7 @@ OutputPanel::OutputPanel(QWidget* parent) : QWidget(parent) {
   layout->addWidget(inputLabel);
 
   inputEdit_ = new QPlainTextEdit(this);
-  inputEdit_->setMinimumHeight(56);   // 内容多时可撑高，最多 200（不再固定 56 截断）
+  inputEdit_->setMinimumHeight(56);  // 内容多时可撑高，最多 200（不再固定 56 截断）
   inputEdit_->setMaximumHeight(200);
   inputEdit_->setFont(QFont(QStringLiteral("Consolas"), 10));
   inputEdit_->setPlaceholderText(tr("nums = [2,7,11,15]\ntarget = 9"));

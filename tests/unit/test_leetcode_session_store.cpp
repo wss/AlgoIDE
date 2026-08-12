@@ -80,12 +80,11 @@ TEST(LeetCodeSessionStore, LegacyPlainCookieRowIsRejectedAndCleared) {
   StoreEnv env;
   // 模拟旧版（桥页面 + 粘贴）明文 "k=v; k2=v2" 落库，用当前 DPAPI 加密写入
   QSqlQuery insert(env.store.database());
-  insert.prepare(QStringLiteral(
-      "INSERT INTO session(provider_id, encrypted_data, expires_at, created_at)"
-      " VALUES(?, ?, NULL, ?)"));
+  insert.prepare(
+      QStringLiteral("INSERT INTO session(provider_id, encrypted_data, expires_at, created_at)"
+                     " VALUES(?, ?, NULL, ?)"));
   insert.addBindValue(QStringLiteral("leetcode-cn"));
-  insert.addBindValue(
-      env.storage.encrypt("LEETCODE_SESSION=abc; csrftoken=xyz"));
+  insert.addBindValue(env.storage.encrypt("LEETCODE_SESSION=abc; csrftoken=xyz"));
   insert.addBindValue(QStringLiteral("2026-01-01T00:00:00.000Z"));
   ASSERT_TRUE(insert.exec());
 
@@ -104,9 +103,9 @@ TEST(LeetCodeSessionStore, LegacyPlainCookieRowIsRejectedAndCleared) {
 TEST(LeetCodeSessionStore, CorruptBlobIsRejectedAndCleared) {
   StoreEnv env;
   QSqlQuery insert(env.store.database());
-  insert.prepare(QStringLiteral(
-      "INSERT INTO session(provider_id, encrypted_data, expires_at, created_at)"
-      " VALUES(?, ?, NULL, ?)"));
+  insert.prepare(
+      QStringLiteral("INSERT INTO session(provider_id, encrypted_data, expires_at, created_at)"
+                     " VALUES(?, ?, NULL, ?)"));
   insert.addBindValue(QStringLiteral("leetcode-cn"));
   insert.addBindValue(QByteArray::fromHex("deadbeef"));  // 非 DPAPI 密文
   insert.addBindValue(QStringLiteral("2026-01-01T00:00:00.000Z"));
