@@ -1,6 +1,6 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V0.6（草案）  
+**文档版本：** V0.7（草案）  
 **关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.0（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
@@ -15,6 +15,7 @@
 | V0.4 | 2026-08-12 | M1 设计补充：UI 列表类统一采用 Qt Model/View/Delegate（6.12.5）、新增 ProblemListModel/ProblemFilterModel/ProblemItemDelegate 与 M2 的 ErrorListModel/TestResultListModel、联调工具 leetcode_probe（6.2.2 落地） |
 | V0.5 | 2026-08-12 | M1 基础设施落地：SqliteStore/ProblemCache（8.2）、SecureStorage/SessionManager/CallbackServer/SessionImport（6.1）、SessionDialog/ErrorBanner 与组合根接线；problem_cache 增补 translated_content / code_snippets_json 列以支持离线完整展示详情；common/json_util 未引入（JSON 容错解析收敛在 DTO 与缓存层，6.12.1 同步删除） |
 | V0.6 | 2026-08-12 | M2 基础落地：ProcessEngine（Windows Job Object 整树终止，6.7）、TaskExecutor（仅头文件，6.12.1 文件清单保留 .h）、ToolchainManager（g++ 检测与 Ready/Missing/Broken，6.5）、WorkspaceManager（6.4.1 布局 + metadata.json + workspace 表，8.3）；metadata.json 增加 mode 字段（auto/manual，6.4.5 标记）；新增测试辅助子进程 algoide_proc_child |
+| V0.7 | 2026-08-12 | TestDriver 链路落地：SignatureParser / TypeCodecSpec / TestDriverGenerator / lc_support.h（6.4.2 ~ 6.4.5）；生成驱动经 std::optional 解引用取参（`c->value(name)`），CaseReader 增加参数名列表构造参数以支持位置模式；lc_support parse/print 采用 if constexpr 单模板分发；新增端到端测试（真实 g++ 编译运行 Two Sum，含命名/位置两种用例） |
 
 ---
 
@@ -312,11 +313,11 @@ workspaces/<provider>/<title-slug>/
 
 int main()
 {
-    lc::CaseReader cases("tests");
+    lc::CaseReader cases("tests", {"nums", "target"});
     int idx = 0;
     while (auto c = cases.next()) {
-        auto nums   = lc::parse<std::vector<int>>(c.value("nums"));
-        auto target = lc::parse<int>(c.value("target"));
+        auto nums   = lc::parse<std::vector<int>>(c->value("nums"));
+        auto target = lc::parse<int>(c->value("target"));
         Solution s;
         auto result = s.twoSum(nums, target);
         std::cout << "---CASE " << idx++ << "---\n";
@@ -434,7 +435,8 @@ namespace lc {
 
     class CaseReader {
     public:
-        explicit CaseReader(const std::string& dir);       // 批量模式：扫描 dir/*.in
+        explicit CaseReader(const std::string& dir,
+                            std::vector<std::string> paramNames = {});  // 扫描 dir/*.in；paramNames 支持位置模式
         std::optional<Case> next();                        // 单组用例；EOF 返回 nullopt
     };
 

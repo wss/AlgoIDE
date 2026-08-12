@@ -44,6 +44,13 @@ add_library(algoide_core STATIC
   src/core/workspace_manager.cpp
   src/core/toolchain_manager.h
   src/core/toolchain_manager.cpp
+  src/core/compile_error.h
+  src/core/test_driver/signature_parser.h
+  src/core/test_driver/signature_parser.cpp
+  src/core/test_driver/type_codec_spec.h
+  src/core/test_driver/type_codec_spec.cpp
+  src/core/test_driver/test_driver_generator.h
+  src/core/test_driver/test_driver_generator.cpp
   src/core/session_manager.h
   src/core/session_manager.cpp
   src/core/session_import.h
@@ -119,6 +126,10 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_process_engine.cpp
     tests/unit/test_toolchain_manager.cpp
     tests/unit/test_workspace_manager.cpp
+    tests/unit/test_signature_parser.cpp
+    tests/unit/test_driver_generator.cpp
+    tests/unit/test_lc_support.cpp
+    tests/unit/test_driver_integration.cpp
     tests/unit/test_leetcode_dto.cpp
     tests/unit/test_problem_models.cpp
     tests/unit/test_network_client.cpp
@@ -136,7 +147,8 @@ target_link_libraries(algoide_proc_child PRIVATE Qt6::Core)
 
 if(TARGET algoide_tests)
   target_compile_definitions(algoide_tests PRIVATE
-    ALGOIDE_PROC_CHILD_PATH="$<TARGET_FILE:algoide_proc_child>")
+    ALGOIDE_PROC_CHILD_PATH="$<TARGET_FILE:algoide_proc_child>"
+    ALGOIDE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 
 # ================= algoide-probe：LeetCode 接口联调探测工具（TDD 6.2.2 工作包） =================
