@@ -3,6 +3,7 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QWebEngineView>
 
 #include "infra/secure_storage.h"
 #include "infra/sqlite_store.h"
@@ -191,6 +192,11 @@ TEST(LeetCodeSessionManager, WebEngineStartLoginCreatesViewAndLoadsSite) {
   EXPECT_EQ(manager.state(), LoginState::LoggingIn);
   EXPECT_NE(manager.profile(), nullptr);
   EXPECT_NE(manager.webContainer(), nullptr);
+  // 回归断言：视图必须绑定自定义 OffTheRecord Profile，否则页面 Cookie 落入
+  // defaultProfile，cookieAdded 事件收不到（登录判定永远失败）
+  auto* view = manager.webContainer()->findChild<QWebEngineView*>();
+  ASSERT_NE(view, nullptr);
+  EXPECT_EQ(view->page()->profile(), manager.profile());
   ASSERT_EQ(stateSpy.count(), 1);
   EXPECT_EQ(stateSpy[0][0].value<LoginState>(), LoginState::LoggingIn);
 

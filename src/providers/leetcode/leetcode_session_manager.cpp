@@ -4,6 +4,7 @@
 #include <QTimer>
 #include <QUrl>
 #include <QWebEngineCookieStore>
+#include <QWebEnginePage>
 #include <QWebEngineProfile>
 #include <QWebEngineView>
 #include <QWidget>
@@ -63,7 +64,7 @@ LeetCodeSessionManager::~LeetCodeSessionManager() {
 
 QWebEngineProfile* LeetCodeSessionManager::ensureWebEngine() {
   if (profile_) return profile_;
-  // 无 storageName = OffTheRecord：Cookie 仅存内存，符合 PoC 第一阶段（不落盘）。
+  // 无 storageName = OffTheRecord：Cookie 仅存内存，符合"明文 Cookie 只允许存在于内存"
   profile_ = new QWebEngineProfile(this);
   profile_->setPersistentCookiesPolicy(QWebEngineProfile::NoPersistentCookies);
   QWebEngineCookieStore* store = profile_->cookieStore();
@@ -73,6 +74,9 @@ QWebEngineProfile* LeetCodeSessionManager::ensureWebEngine() {
 
   container_ = new QWidget;
   view_ = new QWebEngineView(container_);
+  // 关键：QWebEngineView 默认使用 defaultProfile（持久化），必须绑定自定义 Profile，
+  // 否则页面 Cookie 落入默认存储，cookieAdded 事件永远收不到（登录判定失效）
+  view_->setPage(new QWebEnginePage(profile_, view_));
   LOG_INFO("[LeetCode] WebEngine created (off-the-record profile)");
   return profile_;
 }
@@ -246,9 +250,11 @@ void LeetCodeSessionManager::onValidationFinished(const AuthResult& result) {
   }
 
   // isSignedIn=false：Cookie 存在但未认证
+  // 登录中（LoggingIn）静默：用户尚未完成网页登录，csrftoken 等 Cookie 到达即触发校验，
+  // 不应打扰登录页（与 LoginNotCompleted 的静默语义一致）
   if (wasLoggedIn || duringRestore) {
     expireSession();
-  } else {
+  } else if (state_ != LoginState::LoggingIn) {
     emit loginFailed(errorReason(err::Code::AuthenticationFailed));
   }
   restoring_ = false;
