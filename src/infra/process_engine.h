@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QElapsedTimer>
 #include <QFuture>
 #include <QObject>
 #include <QString>
@@ -23,6 +24,7 @@ struct ProcessResult {
   int exitCode = -1;
   QByteArray stdoutData;
   QByteArray stderrData;
+  double durationMs = 0;
   bool started = false;
   bool timedOut = false;
   QString error;
@@ -45,6 +47,7 @@ class ProcessEngine : public QObject {
     QByteArray stdoutBuffer;
     QByteArray stderrBuffer;
     bool timedOut = false;
+    QElapsedTimer timer;
 #ifdef Q_OS_WIN
     void* jobHandle = nullptr;
 #endif

@@ -51,6 +51,12 @@ add_library(algoide_core STATIC
   src/core/test_driver/type_codec_spec.cpp
   src/core/test_driver/test_driver_generator.h
   src/core/test_driver/test_driver_generator.cpp
+  src/core/compiler_service.h
+  src/core/compiler_service.cpp
+  src/core/runner_engine.h
+  src/core/runner_engine.cpp
+  src/core/test_engine.h
+  src/core/test_engine.cpp
   src/core/session_manager.h
   src/core/session_manager.cpp
   src/core/session_import.h
@@ -130,6 +136,9 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_driver_generator.cpp
     tests/unit/test_lc_support.cpp
     tests/unit/test_driver_integration.cpp
+    tests/unit/test_compiler_service.cpp
+    tests/unit/test_runner_engine.cpp
+    tests/unit/test_test_engine.cpp
     tests/unit/test_leetcode_dto.cpp
     tests/unit/test_problem_models.cpp
     tests/unit/test_network_client.cpp

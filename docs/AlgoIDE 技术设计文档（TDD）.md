@@ -1,6 +1,6 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V0.7（草案）  
+**文档版本：** V0.8（草案）  
 **关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.0（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
@@ -16,6 +16,7 @@
 | V0.5 | 2026-08-12 | M1 基础设施落地：SqliteStore/ProblemCache（8.2）、SecureStorage/SessionManager/CallbackServer/SessionImport（6.1）、SessionDialog/ErrorBanner 与组合根接线；problem_cache 增补 translated_content / code_snippets_json 列以支持离线完整展示详情；common/json_util 未引入（JSON 容错解析收敛在 DTO 与缓存层，6.12.1 同步删除） |
 | V0.6 | 2026-08-12 | M2 基础落地：ProcessEngine（Windows Job Object 整树终止，6.7）、TaskExecutor（仅头文件，6.12.1 文件清单保留 .h）、ToolchainManager（g++ 检测与 Ready/Missing/Broken，6.5）、WorkspaceManager（6.4.1 布局 + metadata.json + workspace 表，8.3）；metadata.json 增加 mode 字段（auto/manual，6.4.5 标记）；新增测试辅助子进程 algoide_proc_child |
 | V0.7 | 2026-08-12 | TestDriver 链路落地：SignatureParser / TypeCodecSpec / TestDriverGenerator / lc_support.h（6.4.2 ~ 6.4.5）；生成驱动经 std::optional 解引用取参（`c->value(name)`），CaseReader 增加参数名列表构造参数以支持位置模式；lc_support parse/print 采用 if constexpr 单模板分发；新增端到端测试（真实 g++ 编译运行 Two Sum，含命名/位置两种用例） |
+| V0.8 | 2026-08-12 | 编译运行主链路落地：CompilerService（6.6，TaskExecutor 后台解析错误）、RunnerEngine（6.7，Run/Test/Manual 参数分发，增加 extraArgs 透传）、TestEngine（6.8，---CASE--- 切分与按行比对）；ProcessResult 增加 durationMs；6.12.1 文件清单补 core/test_engine.h/.cpp |
 
 ---
 
@@ -670,6 +671,7 @@ src/core/
   compile_error.h              # CompileErrorItem
   compiler_service.h/.cpp      # 后台编译 + 错误解析
   runner_engine.h/.cpp         # Run / Test 执行编排（模式分发、超时）
+  test_engine.h/.cpp           # ---CASE--- 切分与用例比对（6.8）
   test_driver/
     signature_parser.h/.cpp    # metaData JSON → ProblemSignature
     type_codec_spec.h          # LeetCode 类型 ↔ C++ 类型注册表（含 parse/print 代码片段）
@@ -704,6 +706,7 @@ src/ui/
 | ToolchainManager | core/toolchain_manager | 核心服务 | Health Check、状态机 | detect()；信号 statusChanged | ProcessEngine | Application 持有 |
 | CompilerService | core/compiler_service | 核心服务 | 后台编译、错误解析 | build()；信号 compileFinished | TaskExecutor、ProcessEngine、ToolchainManager | Application 持有 |
 | RunnerEngine | core/runner_engine | 核心服务 | Run/Test 执行编排 | run()/test()；信号 runFinished | ProcessEngine、TaskExecutor | Application 持有 |
+| TestEngine | core/test_engine | 核心服务 | ---CASE--- 切分与用例比对 | runAll()；信号 finished | RunnerEngine | Application 持有 |
 | SignatureParser | core/test_driver | 核心服务 | metaData → ProblemSignature | parse(json) → ProblemSignature | JsonUtil | 无状态 |
 | TypeCodecSpec | core/test_driver | 核心服务 | 类型注册表（含代码片段） | lookup(type) | 无（静态表） | 无状态 |
 | TestDriverGenerator | core/test_driver | 核心服务 | 生成 main.cpp / 占位 | generate(signature) → 文本 | SignatureParser、TypeCodecSpec | 无状态 |

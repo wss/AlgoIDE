@@ -27,6 +27,7 @@ QFuture<ProcessResult> ProcessEngine::run(const ProcessRequest& request) {
   auto* process = new QProcess(this);
   process->setProcessChannelMode(QProcess::SeparateChannels);
   if (!request.workingDirectory.isEmpty()) process->setWorkingDirectory(request.workingDirectory);
+  state->timer.start();
 
 #ifdef Q_OS_WIN
   state->jobHandle = CreateJobObjectW(nullptr, nullptr);
@@ -52,6 +53,7 @@ QFuture<ProcessResult> ProcessEngine::run(const ProcessRequest& request) {
         state->jobHandle = nullptr;
       }
 #endif
+      result.durationMs = state->timer.nsecsElapsed() / 1e6;
       promise->addResult(result);
       promise->finish();
     });

@@ -9,7 +9,7 @@
 #endif
 
 // 测试辅助子进程：供 ProcessEngine 单测使用。
-//   --echo      把 stdin 原样回显到 stdout
+//   --echo      把 stdin 原样回显到 stdout（默认行为）
 //   --fail      以退出码 3 退出
 //   --sleep N   睡眠 N 毫秒后退出（测超时杀进程树）
 int main(int argc, char* argv[]) {
@@ -39,7 +39,8 @@ int main(int argc, char* argv[]) {
     timer.start(parser.value("sleep").toInt());
     return app.exec();
   }
-  out << "hello from child\n";
+  QTextStream in(stdin);
+  out << in.readAll();
   out.flush();
   return 0;
 }

@@ -1,0 +1,38 @@
+#pragma once
+
+#include <QObject>
+#include <QString>
+#include <QVector>
+
+#include "core/runner_engine.h"
+
+namespace alg {
+
+// 单条用例比对结果（TDD 6.8）：UI 显示 Pass/Fail、期望/实际输出。
+struct TestResult {
+  int caseIndex = -1;
+  bool passed = false;
+  QString expected;
+  QString actual;
+};
+
+// 测试引擎（TDD 6.8 / 6.12.2 core/test_engine）：
+// 解析 ---CASE n--- 标记切分运行输出，与期望输出按行比较（忽略行首尾空白）。
+// V0.1 全部用例结果完整展示，比对规则后续提供精确比较选项。
+class TestEngine : public QObject {
+  Q_OBJECT
+
+ public:
+  explicit TestEngine(QObject* parent = nullptr);
+
+  void runAll(const RunResult& run, const QVector<QString>& expectedOutputs);
+
+ signals:
+  void finished(QVector<alg::TestResult> results);
+
+ private:
+  static QVector<QString> splitCases(const QByteArray& stdoutData);
+  static bool linesEqual(const QString& expected, const QString& actual);
+};
+
+}  // namespace alg
