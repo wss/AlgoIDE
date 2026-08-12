@@ -41,4 +41,13 @@ QString cookieKey(const LeetCodeCookie& cookie);
 // 筛选适用于目标 URL 的 Cookie 列表
 QList<LeetCodeCookie> cookiesForUrl(const QList<LeetCodeCookie>& cookies, const QUrl& url);
 
+// 序列化 Cookie 列表为 JSON（供 DPAPI 加密落库；明文只允许存在于内存）。
+// 解析失败（含旧格式明文 Cookie 串）返回空列表，由上层决定清除旧会话。
+QByteArray serializeCookies(const QList<LeetCodeCookie>& cookies);
+QList<LeetCodeCookie> deserializeCookies(const QByteArray& data);
+
+// 拼接 "k=v; k2=v2" Cookie 请求头（仅含适用于 url 的 Cookie），供 NetworkClient 注入。
+// 日志红线：value 不落日志，调用方使用 redactedDescription()。
+QByteArray cookieHeader(const QList<LeetCodeCookie>& cookies, const QUrl& url);
+
 }  // namespace alg::lc

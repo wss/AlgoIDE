@@ -43,8 +43,9 @@ QString errorReason(err::Code code) {
 
 }  // namespace
 
-LeetCodeSessionManager::LeetCodeSessionManager(LeetCodeClient* client, QObject* parent)
-    : QObject(parent), client_(client) {
+LeetCodeSessionManager::LeetCodeSessionManager(LeetCodeClient* client, SecureStorage* storage,
+                                               SqliteStore* store, QObject* parent)
+    : QObject(parent), client_(client), store_(storage, store) {
   debounceTimer_ = new QTimer(this);
   debounceTimer_->setSingleShot(true);
   debounceTimer_->setInterval(kValidationDebounceMs);
@@ -97,11 +98,24 @@ void LeetCodeSessionManager::logout() {
   cookies_.clear();
   username_.clear();
   validationInFlight_ = false;
-  updateClientCookies();
-  if (client_) client_->clearSession();
   debounceTimer_->stop();
+  store_.clear();
+  if (client_) client_->clearSession();
   setState(LoginState::NotLoggedIn);
-  LOG_INFO("[LeetCode] Session cleared (webengine + memory + qnam)");
+  LOG_INFO("[LeetCode] Session cleared (webengine + memory + qnam + storage)");
+}
+
+void LeetCodeSessionManager::restore() {
+  if (!store_.isEnabled()) return;
+  const QList<LeetCodeCookie> restored = store_.load();
+  if (restored.isEmpty()) return;
+  restoring_ = true;
+  LOG_INFO("[LeetCode] Restored {} cookies from secure storage", restored.size());
+  updateCookies(restored);
+}
+
+void LeetCodeSessionManager::handleSessionExpired() {
+  expireSession();
 }
 
 void LeetCodeSessionManager::refreshSession() {
@@ -163,10 +177,8 @@ void LeetCodeSessionManager::runValidation() {
   updateClientCookies();
 
   if (cookiesForUrl(cookies_, siteUrl()).isEmpty()) {
-    if (state_ == LoginState::LoggedIn) {
-      username_.clear();
-      setState(LoginState::SessionExpired);
-      emit sessionExpired();
+    if (state_ == LoginState::LoggedIn || restoring_) {
+      expireSession();
       LOG_WARN("[LeetCode] Session cookies removed unexpectedly");
     }
     return;
@@ -180,30 +192,40 @@ void LeetCodeSessionManager::runValidation() {
 void LeetCodeSessionManager::onValidationFinished(const AuthResult& result) {
   validationInFlight_ = false;
   const bool wasLoggedIn = (state_ == LoginState::LoggedIn);
+  const bool duringRestore = restoring_;
 
   if (result.errorCode != err::Code::Ok) {
     if (result.errorCode == err::Code::Network) {
+      if (duringRestore) {
+        // 网络不可达：保留本地登录态（AC-02 会话过期除外），不打扰用户
+        restoring_ = false;
+        LOG_WARN("[LeetCode] Startup validation: network unreachable, keeping local state");
+        return;
+      }
       setState(LoginState::NetworkError);
       emit networkError(errorReason(err::Code::Network));
       return;
     }
     if (result.errorCode == err::Code::SessionExpired) {
-      if (wasLoggedIn) {
+      if (wasLoggedIn || duringRestore) {
         expireSession();
       } else {
         emit loginFailed(errorReason(err::Code::SessionExpired));
       }
+      restoring_ = false;
       return;
     }
     if (result.errorCode == err::Code::LoginNotCompleted) {
-      if (wasLoggedIn) expireSession();
+      if (wasLoggedIn || duringRestore) expireSession();
+      restoring_ = false;
       return;  // 登录中保持 LoggingIn，不打扰用户
     }
-    if (wasLoggedIn) {
+    if (wasLoggedIn || duringRestore) {
       expireSession();
-      return;
+    } else {
+      emit loginFailed(errorReason(result.errorCode));
     }
-    emit loginFailed(errorReason(result.errorCode));
+    restoring_ = false;
     return;
   }
 
@@ -217,23 +239,42 @@ void LeetCodeSessionManager::onValidationFinished(const AuthResult& result) {
       emit stateChanged(LoginState::LoggedIn);
     }
     emit userInfoChanged(username_);
+    if (!duringRestore) persist();  // 登录/刷新成功即落库；恢复路径数据未变不重写
+    restoring_ = false;
     LOG_INFO("[LeetCode] Authentication succeeded (username={})", username_.toStdString());
     return;
   }
 
   // isSignedIn=false：Cookie 存在但未认证
-  if (wasLoggedIn) {
+  if (wasLoggedIn || duringRestore) {
     expireSession();
   } else {
     emit loginFailed(errorReason(err::Code::AuthenticationFailed));
   }
+  restoring_ = false;
 }
 
 void LeetCodeSessionManager::expireSession() {
+  // 全清：WebEngine Cookie + 内存 + QNAM Jar + 加密存储（401/403 或校验判废）
+  if (profile_ && profile_->cookieStore()) profile_->cookieStore()->deleteAllCookies();
+  cookies_.clear();
   username_.clear();
+  validationInFlight_ = false;
+  debounceTimer_->stop();
+  store_.clear();
+  if (client_) client_->clearSession();
   setState(LoginState::SessionExpired);
   emit sessionExpired();
-  LOG_WARN("[LeetCode] Session expired");
+  LOG_WARN("[LeetCode] Session expired, credentials cleared");
+}
+
+void LeetCodeSessionManager::persist() {
+  if (!store_.isEnabled() || cookies_.isEmpty()) return;
+  if (!store_.save(cookies_)) {
+    // 序列化/加密/写库失败：本次会话仍有效，但重启后需重新登录
+    LOG_WARN("[LeetCode] Session persist failed");
+    emit loginFailed(errorReason(err::Code::CookieError));
+  }
 }
 
 void LeetCodeSessionManager::setState(LoginState state) {

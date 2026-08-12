@@ -13,6 +13,7 @@ LoginWidget::LoginWidget(QWidget* parent) : QWidget(parent) {
   setWindowFlag(Qt::Window);
   setWindowTitle(tr("登录 LeetCode"));
   resize(1000, 720);
+  setMinimumSize(880, 600);
 
   auto* root = new QVBoxLayout(this);
   root->setContentsMargins(16, 12, 16, 12);
@@ -20,20 +21,27 @@ LoginWidget::LoginWidget(QWidget* parent) : QWidget(parent) {
 
   auto* header = new QHBoxLayout;
   stateLabel_ = new QLabel(this);
-  stateLabel_->setStyleSheet(QStringLiteral("font-weight: bold; font-size: 15px;"));
+  stateLabel_->setObjectName(QStringLiteral("loginStateLabel"));
+  stateLabel_->setStyleSheet(
+      QStringLiteral("font-weight: 600; font-size: 15px; color: %1;").arg(theme::text0().name()));
   usernameLabel_ = new QLabel(this);
+  usernameLabel_->setObjectName(QStringLiteral("loginUsernameLabel"));
+  usernameLabel_->setStyleSheet(
+      QStringLiteral("color: %1;").arg(theme::text1().name()));
   header->addWidget(stateLabel_);
   header->addStretch(1);
   header->addWidget(usernameLabel_);
   root->addLayout(header);
 
   webContainer_ = new QWidget(this);
+  webContainer_->setObjectName(QStringLiteral("loginWebContainer"));
   webLayout_ = new QVBoxLayout(webContainer_);
   webLayout_->setContentsMargins(0, 0, 0, 0);
   webContainer_->hide();
   root->addWidget(webContainer_, 1);
 
   errorLabel_ = new QLabel(this);
+  errorLabel_->setObjectName(QStringLiteral("loginErrorLabel"));
   errorLabel_->setWordWrap(true);
   errorLabel_->setStyleSheet(QStringLiteral("color: %1; padding: 6px;").arg(theme::hard().name()));
   errorLabel_->hide();
@@ -41,9 +49,12 @@ LoginWidget::LoginWidget(QWidget* parent) : QWidget(parent) {
 
   auto* buttons = new QHBoxLayout;
   buttons->addStretch(1);
-  connectButton_ = new QPushButton(tr("Connect LeetCode"), this);
-  retryButton_ = new QPushButton(tr("Retry"), this);
-  logoutButton_ = new QPushButton(tr("Logout"), this);
+  connectButton_ = new QPushButton(tr("连接 LeetCode"), this);
+  connectButton_->setObjectName(QStringLiteral("loginConnectButton"));
+  retryButton_ = new QPushButton(tr("重新登录"), this);
+  retryButton_->setObjectName(QStringLiteral("loginRetryButton"));
+  logoutButton_ = new QPushButton(tr("退出登录"), this);
+  logoutButton_->setObjectName(QStringLiteral("loginLogoutButton"));
   buttons->addWidget(connectButton_);
   buttons->addWidget(retryButton_);
   buttons->addWidget(logoutButton_);
@@ -61,6 +72,7 @@ void LoginWidget::attachWebView(QWidget* webView) {
 }
 
 void LoginWidget::setLoginState(alg::lc::LoginState state) {
+  if (state_ != state) error_.clear();  // 状态切换即丢弃过期错误（错误随产生它的状态一起消失）
   state_ = state;
   updateUi();
 }

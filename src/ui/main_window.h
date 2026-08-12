@@ -10,7 +10,6 @@ class ProblemDetailPanel;
 class CodeEditorView;
 class OutputPanel;
 class TestPanel;
-class SessionDialog;
 class ErrorBanner;
 class ToolchainOverlay;
 class StatusBar;
@@ -33,7 +32,6 @@ class MainWindow : public QMainWindow {
   alg::CodeEditorView* editor() const;
   alg::OutputPanel* outputPanel() const;
   alg::TestPanel* testPanel() const;
-  alg::SessionDialog* sessionDialog() const;
   alg::ui::LoginWidget* loginWidget() const;
   alg::ErrorBanner* errorBanner() const;
   alg::ToolchainOverlay* toolchainOverlay() const;
@@ -44,7 +42,6 @@ class MainWindow : public QMainWindow {
 
  signals:
   void loginRequested();
-  void webLoginRequested();
   void logoutRequested();
   void runRequested(const QString& customInput);
   void testRequested();
@@ -57,12 +54,10 @@ class MainWindow : public QMainWindow {
   alg::CodeEditorView* editor_ = nullptr;
   alg::OutputPanel* outputPanel_ = nullptr;
   alg::TestPanel* testPanel_ = nullptr;
-  alg::SessionDialog* sessionDialog_ = nullptr;
   alg::ui::LoginWidget* loginWidget_ = nullptr;
   alg::ErrorBanner* errorBanner_ = nullptr;
   alg::ToolchainOverlay* toolchainOverlay_ = nullptr;
   alg::StatusBar* statusBar_ = nullptr;
   QAction* loginAction_ = nullptr;
-  QAction* webLoginAction_ = nullptr;
   QAction* logoutAction_ = nullptr;
 };

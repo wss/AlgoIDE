@@ -16,7 +16,6 @@
 #include "ui/output_panel.h"
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
-#include "ui/session_dialog.h"
 #include "ui/status_bar.h"
 #include "ui/test_panel.h"
 #include "ui/theme_palette.h"
@@ -31,7 +30,6 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
 void MainWindow::buildUi() {
   errorBanner_ = new alg::ErrorBanner(this);
-  sessionDialog_ = new alg::SessionDialog(this);
   loginWidget_ = new alg::ui::LoginWidget(this);
   toolchainOverlay_ = new alg::ToolchainOverlay(this);
   problemsPanel_ = new alg::ProblemsPanel(this);
@@ -82,14 +80,12 @@ void MainWindow::buildUi() {
           [this]() { emit runRequested(outputPanel_->customInput()); });
   connect(testAction, &QAction::triggered, this, [this]() { emit testRequested(); });
 
-  // 菜单：账号（登录 / 退出登录）
+  // 菜单：账号（登录 / 退出登录）——登录唯一入口为 WebEngine 登录（LoginWidget）
   auto* accountMenu = menuBar()->addMenu(tr("账号(&A)"));
   loginAction_ = accountMenu->addAction(tr("登录…(&L)"));
-  webLoginAction_ = accountMenu->addAction(tr("内嵌浏览器登录（WebEngine）…(&W)"));
   logoutAction_ = accountMenu->addAction(tr("退出登录(&O)"));
   logoutAction_->setEnabled(false);
   connect(loginAction_, &QAction::triggered, this, [this]() { emit loginRequested(); });
-  connect(webLoginAction_, &QAction::triggered, this, [this]() { emit webLoginRequested(); });
   connect(logoutAction_, &QAction::triggered, this, [this]() { emit logoutRequested(); });
 
   statusBar_ = new alg::StatusBar(this);
@@ -116,10 +112,6 @@ alg::TestPanel* MainWindow::testPanel() const {
   return testPanel_;
 }
 
-alg::SessionDialog* MainWindow::sessionDialog() const {
-  return sessionDialog_;
-}
-
 alg::ui::LoginWidget* MainWindow::loginWidget() const {
   return loginWidget_;
 }
@@ -135,7 +127,6 @@ alg::ToolchainOverlay* MainWindow::toolchainOverlay() const {
 void MainWindow::setSessionStatus(const QString& username) {
   statusBar_->setSessionStatus(username);
   loginAction_->setEnabled(username.isEmpty());
-  webLoginAction_->setEnabled(username.isEmpty());
   logoutAction_->setEnabled(!username.isEmpty());
 }
 

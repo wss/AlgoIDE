@@ -1,5 +1,9 @@
 #include "providers/leetcode/leetcode_cookie.h"
 
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QNetworkCookie>
 
 namespace alg::lc {
@@ -90,6 +94,64 @@ QList<LeetCodeCookie> cookiesForUrl(const QList<LeetCodeCookie>& cookies, const 
     if (cookie.appliesTo(url)) result.append(cookie);
   }
   return result;
+}
+
+QByteArray serializeCookies(const QList<LeetCodeCookie>& cookies) {
+  QJsonArray array;
+  for (const LeetCodeCookie& cookie : cookies) {
+    QJsonObject obj;
+    obj.insert(QStringLiteral("name"), cookie.name);
+    obj.insert(QStringLiteral("value"), cookie.value);
+    obj.insert(QStringLiteral("domain"), cookie.domain);
+    obj.insert(QStringLiteral("path"), cookie.path);
+    obj.insert(QStringLiteral("secure"), cookie.secure);
+    obj.insert(QStringLiteral("httpOnly"), cookie.httpOnly);
+    obj.insert(QStringLiteral("hostOnly"), cookie.hostOnly);
+    if (cookie.expires.isValid())
+      obj.insert(QStringLiteral("expires"),
+                 cookie.expires.toString(Qt::ISODateWithMs));
+    array.append(obj);
+  }
+  return QJsonDocument(array).toJson(QJsonDocument::Compact);
+}
+
+QList<LeetCodeCookie> deserializeCookies(const QByteArray& data) {
+  QList<LeetCodeCookie> result;
+  QJsonParseError parseError;
+  const QJsonDocument doc = QJsonDocument::fromJson(data, &parseError);
+  if (parseError.error != QJsonParseError::NoError || !doc.isArray()) return result;
+
+  const QJsonArray array = doc.array();
+  result.reserve(array.size());
+  for (const QJsonValue& value : array) {
+    const QJsonObject obj = value.toObject();
+    const QString name = obj.value(QStringLiteral("name")).toString();
+    if (name.isEmpty()) continue;
+    LeetCodeCookie cookie;
+    cookie.name = name;
+    cookie.value = obj.value(QStringLiteral("value")).toString();
+    cookie.domain = obj.value(QStringLiteral("domain")).toString();
+    cookie.path = obj.value(QStringLiteral("path")).toString();
+    if (cookie.path.isEmpty()) cookie.path = QStringLiteral("/");
+    cookie.secure = obj.value(QStringLiteral("secure")).toBool(false);
+    cookie.httpOnly = obj.value(QStringLiteral("httpOnly")).toBool(false);
+    cookie.hostOnly = obj.value(QStringLiteral("hostOnly")).toBool(false);
+    const QString expires = obj.value(QStringLiteral("expires")).toString();
+    if (!expires.isEmpty())
+      cookie.expires = QDateTime::fromString(expires, Qt::ISODateWithMs);
+    result.append(cookie);
+  }
+  return result;
+}
+
+QByteArray cookieHeader(const QList<LeetCodeCookie>& cookies, const QUrl& url) {
+  QStringList pairs;
+  const QList<LeetCodeCookie> applicable = cookiesForUrl(cookies, url);
+  pairs.reserve(applicable.size());
+  for (const LeetCodeCookie& cookie : applicable) {
+    pairs << cookie.name + QLatin1Char('=') + cookie.value;
+  }
+  return pairs.join(QStringLiteral("; ")).toUtf8();
 }
 
 }  // namespace alg::lc

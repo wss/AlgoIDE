@@ -7,6 +7,7 @@
 
 #include "providers/leetcode/leetcode_api_spec.h"
 #include "providers/leetcode/leetcode_cookie.h"
+#include "providers/leetcode/leetcode_session_store.h"
 #include "providers/leetcode/leetcode_session_types.h"
 
 class QNetworkCookie;
@@ -16,29 +17,40 @@ class QWebEngineCookieStore;
 class QWebEngineProfile;
 class QWebEngineView;
 
-// WebEngine 登录会话管理器（WebEngine 登录 PoC，TDD 6.1.2）。
+namespace alg {
+
+class SecureStorage;
+class SqliteStore;
+
+namespace lc {
+
+class LeetCodeClient;
+
+// WebEngine 登录会话管理器（TDD 6.1，唯一主通道）。
 //
 // 职责边界：
 // - 拥有 QWebEngineProfile（应用生命周期内保持，防止 Cookie 随 Profile 销毁失效）；
 // - 监听 QWebEngineCookieStore 的 cookieAdded / cookieRemoved，维护 QList<LeetCodeCookie>；
 // - 登录态判定 = 存在适用于站点的 Cookie + LeetCodeClient 认证请求成功；
+// - 会话持久化（Phase 8）：登录成功经 LeetCodeSessionStore（DPAPI 加密）落库，
+//   启动时 restore() 恢复并异步 userStatus 校验（AC-02 重启自动恢复）；
+// - 401/403（NetworkClient 探测）→ handleSessionExpired() 全清并广播 sessionExpired；
 // - 不负责题目 API，不直接读写其他浏览器 Cookie，不保存密码。
-
-namespace alg::lc {
-
-class LeetCodeClient;
 
 class LeetCodeSessionManager : public QObject {
   Q_OBJECT
 
  public:
-  explicit LeetCodeSessionManager(LeetCodeClient* client, QObject* parent = nullptr);
+  // storage/store 缺省为 nullptr：持久化未启用（测试或纯内存场景）。
+  explicit LeetCodeSessionManager(LeetCodeClient* client, SecureStorage* storage = nullptr,
+                                  SqliteStore* store = nullptr, QObject* parent = nullptr);
   ~LeetCodeSessionManager() override;
 
   bool isLoggedIn() const { return state_ == LoginState::LoggedIn; }
   LoginState state() const { return state_; }
   QString username() const { return username_; }
   Site site() const { return site_; }
+  bool isRestoring() const { return restoring_; }
 
   // WebEngine 视图容器（QWidget），供 LoginWidget 嵌入；生命周期归本管理器。
   // 首次调用会惰性创建 Profile/View（允许 Application 启动时直接挂载）。
@@ -49,12 +61,19 @@ class LeetCodeSessionManager : public QObject {
 
   // 打开/复用 WebEngine 并加载 LeetCode 站点，进入 LoggingIn。
   void startLogin();
-  // 清 WebEngine Profile Cookie + 内存列表 + QNAM Jar，回到 NotLoggedIn。
+  // 清 WebEngine Profile Cookie + 内存列表 + QNAM Jar + 加密存储，回到 NotLoggedIn。
   void logout();
   // 用当前 Cookie 重新执行认证请求。
   void refreshSession();
 
-  // 覆盖式更新 Cookie 列表（CookieStore 事件与未来持久化恢复共用），触发去抖校验。
+  // 启动恢复：从加密存储加载 Cookie 并异步 userStatus 校验（去抖后自动执行）。
+  // 有效 → LoggedIn 回填用户名；失效/未认证 → 全清 + SessionExpired；
+  // 网络不可达 → 保留本地状态（不清存储、不提示）。
+  void restore();
+  // NetworkClient 401/403 探测入口：全清并广播 sessionExpired。
+  void handleSessionExpired();
+
+  // 覆盖式更新 Cookie 列表（CookieStore 事件与持久化恢复共用），触发去抖校验。
   void updateCookies(const QList<LeetCodeCookie>& cookies);
   QList<LeetCodeCookie> cookies() const { return cookies_; }
 
@@ -76,10 +95,12 @@ class LeetCodeSessionManager : public QObject {
   void runValidation();
   void onValidationFinished(const AuthResult& result);
   void expireSession();
+  void persist();
   void setState(LoginState state);
   void updateClientCookies();
 
   LeetCodeClient* client_ = nullptr;
+  LeetCodeSessionStore store_;
   QWebEngineProfile* profile_ = nullptr;
   QPointer<QWebEngineView> view_;
   QPointer<QWidget> container_;
@@ -89,6 +110,8 @@ class LeetCodeSessionManager : public QObject {
   QString username_;
   Site site_ = Site::Cn;
   bool validationInFlight_ = false;
+  bool restoring_ = false;  // 启动恢复校验进行中（sessionExpired 时用于区分来源）
 };
 
-}  // namespace alg::lc
+}  // namespace lc
+}  // namespace alg

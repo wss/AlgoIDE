@@ -35,7 +35,7 @@ NetworkClient::NetworkClient(QObject* parent) : QObject(parent) {
 
 NetworkClient::~NetworkClient() = default;
 
-void NetworkClient::setCookieProvider(std::function<QByteArray()> provider) {
+void NetworkClient::setCookieProvider(std::function<QByteArray(const QUrl&)> provider) {
   cookieProvider_ = std::move(provider);
 }
 
@@ -43,7 +43,7 @@ void NetworkClient::configureRequest(QNetworkRequest& req) const {
   req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   req.setRawHeader("User-Agent", kUserAgent);
   if (cookieProvider_) {
-    const QByteArray cookie = cookieProvider_();
+    const QByteArray cookie = cookieProvider_(req.url());
     if (!cookie.isEmpty()) req.setRawHeader("Cookie", cookie);
   }
 }

@@ -2,27 +2,21 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
-#include <QDesktopServices>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
-#include <QFutureWatcher>
 #include <QStandardPaths>
 
 #include <memory>
 
 #include "common/error_codes.h"
-#include "common/session.h"
 #include "core/compiler_service.h"
 #include "core/problem_cache.h"
 #include "core/problem_service.h"
 #include "core/runner_engine.h"
-#include "core/session_import.h"
-#include "core/session_manager.h"
 #include "core/test_engine.h"
 #include "core/toolchain_manager.h"
 #include "core/workspace_manager.h"
-#include "infra/callback_server.h"
 #include "infra/log_service.h"
 #include "infra/network_client.h"
 #include "infra/process_engine.h"
@@ -31,6 +25,7 @@
 #include "infra/task_executor.h"
 #include "providers/leetcode/leetcode_api_spec.h"
 #include "providers/leetcode/leetcode_client.h"
+#include "providers/leetcode/leetcode_cookie.h"
 #include "providers/leetcode/leetcode_provider.h"
 #include "providers/leetcode/leetcode_session_manager.h"
 #include "ui/code_editor_view.h"
@@ -40,7 +35,6 @@
 #include "ui/output_panel.h"
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
-#include "ui/session_dialog.h"
 #include "ui/test_panel.h"
 #include "ui/toolchain_overlay.h"
 
@@ -66,27 +60,24 @@ int Application::run(int argc, char* argv[]) {
     LOG_WARN("theme.qss 未找到，使用默认样式");
 
   // ===== 组合根装配（TDD 6.12.4 顺序）=====
-  // SqliteStore → SecureStorage → SessionManager → NetworkClient →
-  // LeetCodeProvider → ProblemCache → ProblemService → CallbackServer/SessionImport
+  // SqliteStore → SecureStorage → NetworkClient → LeetCodeSessionManager(WebEngine) →
+  // LeetCodeProvider → ProblemCache → ProblemService → 编译/运行/测试引擎
   alg::SqliteStore store;
   if (!store.open(alg::SqliteStore::defaultPath()))
     LOG_WARN("数据库不可用：题目缓存与会话持久化将失效");
 
   alg::SecureStorage secureStorage;
-  alg::SessionManager sessionManager(&secureStorage, &store);
-  if (!sessionManager.restore()) LOG_INFO("未恢复已保存会话（首次启动或会话已清除）");
-
   alg::NetworkClient networkClient;
-  networkClient.setCookieProvider([&sessionManager]() { return sessionManager.sessionCookie(); });
+  // WebEngine 登录（TDD 6.1 唯一主通道）：状态机 + DPAPI 持久化（Phase 8）+
+  // NetworkClient Cookie 注入源（按请求 URL 筛选适用 Cookie）
+  alg::lc::LeetCodeClient webClient;
+  alg::lc::LeetCodeSessionManager webSessionManager(&webClient, &secureStorage, &store);
+  networkClient.setCookieProvider([&webSessionManager](const QUrl& url) {
+    return alg::lc::cookieHeader(webSessionManager.cookies(), url);
+  });
   alg::lc::LeetCodeProvider provider(&networkClient, alg::lc::Site::Cn);
   alg::ProblemCache problemCache(&store);
   alg::ProblemService problemService(&provider, &problemCache);
-  alg::CallbackServer callbackServer;
-  alg::SessionImport sessionImport(&callbackServer, &sessionManager, &provider);
-
-  // WebEngine 登录 PoC（TDD 6.1.2）：独立 QNAM 环境 + 内嵌浏览器登录
-  alg::lc::LeetCodeClient webClient;
-  alg::lc::LeetCodeSessionManager webSessionManager(&webClient);
 
   // M2：工具链 → 工作区 → 编译/运行/测试
   alg::ToolchainManager toolchainManager;
@@ -104,7 +95,7 @@ int Application::run(int argc, char* argv[]) {
   // 挂载 WebEngine 视图容器（惰性创建 Profile/View），供 LoginWidget 展示登录页
   window.loginWidget()->attachWebView(webSessionManager.webContainer());
   window.show();
-  window.setSessionStatus(sessionManager.username());
+  window.setSessionStatus(webSessionManager.username());
 
   // 信号连接（TDD 6.12.3）
   QObject::connect(&problemService, &alg::ProblemService::listReady, window.problemsPanel(),
@@ -213,97 +204,67 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(window.outputPanel(), &alg::OutputPanel::errorClicked, window.editor(),
                    &alg::CodeEditorView::locateError);
 
-  // 登录链路（TDD 6.1 / 6.12.3）
-  // 任一请求 401/403 → 会话失效：清本地登录态并弹窗重新登录。
-  QObject::connect(&networkClient, &alg::NetworkClient::sessionExpiredDetected, &sessionManager,
-                   &alg::SessionManager::markSessionExpired);
-  QObject::connect(&window, &MainWindow::loginRequested, window.sessionDialog(), &QDialog::open);
+  // 登录链路（TDD 6.1，唯一主通道：WebEngine 内嵌登录）
+  // 任一请求 401/403 → 会话失效：全清本地凭据（内存/WebEngine/Jar/加密存储）并提示重新登录。
+  QObject::connect(&networkClient, &alg::NetworkClient::sessionExpiredDetected, &webSessionManager,
+                   &alg::lc::LeetCodeSessionManager::handleSessionExpired);
+  QObject::connect(&window, &MainWindow::loginRequested, &app,
+                   [&window, &webSessionManager]() {
+                     // 失效/网络错误态打开时直接进入重新登录；未登录态等待用户点击连接
+                     if (webSessionManager.state() == alg::lc::LoginState::SessionExpired ||
+                         webSessionManager.state() == alg::lc::LoginState::NetworkError) {
+                       webSessionManager.startLogin();
+                     }
+                     window.loginWidget()->open();
+                   });
   QObject::connect(&window, &MainWindow::logoutRequested, &app,
-                   [&window, &sessionManager, &webSessionManager]() {
-                     sessionManager.clearSession();
+                   [&window, &webSessionManager]() {
                      webSessionManager.logout();
                      window.setSessionStatus(QString());
                    });
-  QObject::connect(window.sessionDialog(), &alg::SessionDialog::browserImportRequested,
-                   &sessionImport, &alg::SessionImport::start);
-  QObject::connect(window.sessionDialog(), &alg::SessionDialog::rawImportRequested, &sessionImport,
-                   &alg::SessionImport::importRaw);
-  QObject::connect(window.sessionDialog(), &alg::SessionDialog::cancelRequested, &sessionImport,
-                   &alg::SessionImport::cancel);
-  QObject::connect(&sessionImport, &alg::SessionImport::browserRequested,
-                   [](const QUrl& url) { QDesktopServices::openUrl(url); });
-  QObject::connect(window.sessionDialog(), &alg::SessionDialog::openSiteRequested, []() {
-    QDesktopServices::openUrl(QUrl(QStringLiteral("https://leetcode.cn")));
-  });
-  QObject::connect(&sessionImport, &alg::SessionImport::finished,
-                   [&window, &sessionManager, &problemService](bool ok, const QString& error) {
-                     window.sessionDialog()->onImportFinished(ok, error);
-                     if (ok) {
-                       window.setSessionStatus(sessionManager.username());
-                       problemService.refreshList();
-                     }
-                   });
-  QObject::connect(&sessionManager, &alg::SessionManager::sessionExpired, [&window]() {
-    window.setSessionStatus(QString());
-    window.errorBanner()->showError(MainWindow::tr("登录已过期，请重新登录"));
-    window.sessionDialog()->open();
-  });
-
-  // WebEngine 登录 PoC 装配（登录 → Cookie → 认证请求 → 状态/错误 → LoginWidget）
-  QObject::connect(&window, &MainWindow::webLoginRequested, &app, [&window, &webSessionManager]() {
-    webSessionManager.startLogin();
-    window.loginWidget()->open();
-  });
   QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::connectRequested,
                    &webSessionManager, &alg::lc::LeetCodeSessionManager::startLogin);
   QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::logoutRequested, &app,
-                   [&window, &sessionManager, &webSessionManager]() {
-                     sessionManager.clearSession();
+                   [&window, &webSessionManager]() {
                      webSessionManager.logout();
                      window.setSessionStatus(QString());
                    });
-  QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::retryRequested, &webSessionManager,
-                   &alg::lc::LeetCodeSessionManager::refreshSession);
-  QObject::connect(
-      &webSessionManager, &alg::lc::LeetCodeSessionManager::stateChanged, &app,
-      [&window](alg::lc::LoginState state) { window.loginWidget()->setLoginState(state); });
+  QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::retryRequested, &app,
+                   [&webSessionManager]() {
+                     if (webSessionManager.cookies().isEmpty()) {
+                       webSessionManager.startLogin();  // 凭据已全清 → 重新走网页登录
+                     } else {
+                       webSessionManager.refreshSession();
+                     }
+                   });
+  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::stateChanged, &app,
+                   [&window](alg::lc::LoginState state) {
+                     window.loginWidget()->setLoginState(state);
+                   });
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::userInfoChanged, &app,
                    [&window](const QString& username) {
                      window.loginWidget()->setUsername(username);
                      window.setSessionStatus(username);
                    });
+  // 登录成功 → 刷新题目列表（旧链路行为等价迁移）
+  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::loginSucceeded,
+                   &problemService, &alg::ProblemService::refreshList);
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::loginFailed,
                    window.loginWidget(), &alg::ui::LoginWidget::showError);
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::networkError,
                    window.loginWidget(), &alg::ui::LoginWidget::showError);
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::sessionExpired, &app,
-                   [&window]() {
+                   [&window, &webSessionManager]() {
                      window.setSessionStatus(QString());
-                     window.loginWidget()->setLoginState(alg::lc::LoginState::SessionExpired);
+                     window.errorBanner()->showError(MainWindow::tr("登录已过期，请重新登录"));
+                     // 启动恢复校验判废时不弹窗打扰；运行期 401/403 则自动打开重新登录
+                     if (!webSessionManager.isRestoring()) window.loginWidget()->open();
                    });
 
-  // 启动时异步校验恢复的会话（等价 vscode-leetcode 的 getLoginStatus）：
-  // 有效 → 回填用户名；401/403 → 清除并提示；网络不可达 → 保留本地登录态。
-  if (sessionManager.hasValidSession()) {
-    auto* validationWatcher = new QFutureWatcher<alg::Session>(&app);
-    QObject::connect(validationWatcher, &QFutureWatcher<alg::Session>::finished, &app,
-                     [&window, &sessionManager, validationWatcher]() {
-                       const alg::Session session = validationWatcher->result();
-                       validationWatcher->deleteLater();
-                       if (session.valid) {
-                         if (!session.username.isEmpty()) window.setSessionStatus(session.username);
-                         return;
-                       }
-                       if (session.errorCode == static_cast<int>(alg::err::Code::Network)) {
-                         LOG_WARN("启动会话校验失败：网络不可达，保留本地登录态");
-                         return;
-                       }
-                       sessionManager.clearSession();
-                       window.setSessionStatus(QString());
-                       window.errorBanner()->showError(MainWindow::tr("登录已过期，请重新登录"));
-                     });
-    validationWatcher->setFuture(provider.validateSession());
-  }
+  // 启动恢复持久化会话（Phase 8，PRD AC-02 重启自动恢复）：
+  // 管理器加载加密 Cookie 后去抖执行异步 userStatus 校验（有效回填用户名 /
+  // 失效清除 / 网络不可达保留本地状态）
+  webSessionManager.restore();
 
   // 启动拉取
   problemService.refreshList();

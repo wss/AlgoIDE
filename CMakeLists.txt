@@ -32,8 +32,6 @@ add_library(algoide_core STATIC
   src/infra/network_client.cpp
   src/infra/secure_storage.h
   src/infra/secure_storage.cpp
-  src/infra/callback_server.h
-  src/infra/callback_server.cpp
   src/infra/process_engine.h
   src/infra/process_engine.cpp
   src/infra/task_executor.h
@@ -57,10 +55,6 @@ add_library(algoide_core STATIC
   src/core/runner_engine.cpp
   src/core/test_engine.h
   src/core/test_engine.cpp
-  src/core/session_manager.h
-  src/core/session_manager.cpp
-  src/core/session_import.h
-  src/core/session_import.cpp
   src/core/problem_service.h
   src/core/problem_service.cpp
   src/providers/leetcode/leetcode_dto.h
@@ -76,9 +70,10 @@ if(WIN32)
   target_link_libraries(algoide_core PRIVATE crypt32)
 endif()
 
-# ================= algoide_leetcode：WebEngine 登录 PoC（TDD 6.1.2） =================
+# ================= algoide_leetcode：WebEngine 登录（TDD 6.1 唯一主通道） =================
 # 注意：Qt WebEngine 在 Windows 只提供 MSVC 预编译库（官方不发行 MinGW 版），
 # 因此本目标及其调用方必须以 MSVC（Qt msvc2022_64）构建。
+# 会话持久化（Phase 8）复用 algoide_core 的 SecureStorage（DPAPI）/ SqliteStore。
 add_library(algoide_leetcode STATIC
   src/providers/leetcode/leetcode_session_types.h
   src/providers/leetcode/leetcode_cookie.h
@@ -86,9 +81,12 @@ add_library(algoide_leetcode STATIC
   src/providers/leetcode/leetcode_client.h
   src/providers/leetcode/leetcode_client.cpp
   src/providers/leetcode/leetcode_session_manager.h
-  src/providers/leetcode/leetcode_session_manager.cpp)
+  src/providers/leetcode/leetcode_session_manager.cpp
+  src/providers/leetcode/leetcode_session_store.h
+  src/providers/leetcode/leetcode_session_store.cpp)
 target_include_directories(algoide_leetcode PUBLIC src)
-target_link_libraries(algoide_leetcode PUBLIC Qt6::Core Qt6::Network Qt6::WebEngineWidgets
+target_link_libraries(algoide_leetcode PUBLIC algoide_core Qt6::Core Qt6::Network
+                                                Qt6::WebEngineWidgets
                                                 spdlog::spdlog_header_only)
 target_compile_definitions(algoide_leetcode PUBLIC SPDLOG_HEADER_ONLY)
 
@@ -107,8 +105,6 @@ add_library(algoide_ui STATIC
   src/ui/problems_panel.cpp
   src/ui/problem_detail_panel.h
   src/ui/problem_detail_panel.cpp
-  src/ui/session_dialog.h
-  src/ui/session_dialog.cpp
   src/ui/error_banner.h
   src/ui/error_banner.cpp
   src/ui/code_editor_view.h
@@ -158,9 +154,6 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_sqlite_store.cpp
     tests/unit/test_problem_cache.cpp
     tests/unit/test_secure_storage.cpp
-    tests/unit/test_session_manager.cpp
-    tests/unit/test_callback_server.cpp
-    tests/unit/test_session_import.cpp
     tests/unit/test_process_engine.cpp
     tests/unit/test_toolchain_manager.cpp
     tests/unit/test_workspace_manager.cpp
@@ -178,7 +171,9 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_leetcode_provider.cpp
     tests/unit/test_problem_service.cpp
     tests/unit/test_leetcode_cookie.cpp
-    tests/unit/test_leetcode_session_manager.cpp)
+    tests/unit/test_leetcode_session_manager.cpp
+    tests/unit/test_leetcode_session_store.cpp
+    tests/unit/test_login_widget.cpp)
   target_include_directories(algoide_tests PRIVATE src)
   target_link_libraries(algoide_tests PRIVATE algoide_core algoide_ui algoide_leetcode
                         GTest::gtest_main Qt6::Test Qt6::Network)
