@@ -22,6 +22,7 @@ class SessionDialog : public QDialog {
   void browserImportRequested();
   void rawImportRequested(const QString& rawCookie);
   void cancelRequested();
+  void openSiteRequested();
 
  private:
   void setImporting(bool importing);

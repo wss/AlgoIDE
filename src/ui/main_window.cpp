@@ -1,42 +1,64 @@
 #include "ui/main_window.h"
 
 #include <QAction>
-#include <QLabel>
+#include <QKeySequence>
 #include <QMenu>
 #include <QMenuBar>
 #include <QSplitter>
-#include <QStatusBar>
+#include <QTabWidget>
+#include <QToolBar>
 #include <QVBoxLayout>
 
 #include "infra/log_service.h"
+#include "ui/code_editor_view.h"
 #include "ui/error_banner.h"
+#include "ui/output_panel.h"
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
 #include "ui/session_dialog.h"
+#include "ui/status_bar.h"
+#include "ui/test_panel.h"
 #include "ui/theme_palette.h"
+#include "ui/toolchain_overlay.h"
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   setWindowTitle(tr("AlgoIDE"));
-  resize(1200, 800);
+  resize(1360, 860);
   buildUi();
-  statusBar()->showMessage(tr("Ready — C++17 | MinGW"));
   LOG_INFO("MainWindow created");
 }
 
 void MainWindow::buildUi() {
   errorBanner_ = new alg::ErrorBanner(this);
   sessionDialog_ = new alg::SessionDialog(this);
+  toolchainOverlay_ = new alg::ToolchainOverlay(this);
   problemsPanel_ = new alg::ProblemsPanel(this);
+  editor_ = new alg::CodeEditorView(this);
   detailPanel_ = new alg::ProblemDetailPanel(this);
+  outputPanel_ = new alg::OutputPanel(this);
+  testPanel_ = new alg::TestPanel(this);
 
-  auto* splitter = new QSplitter(Qt::Horizontal, this);
-  splitter->addWidget(problemsPanel_);
-  splitter->addWidget(detailPanel_);
-  splitter->setStretchFactor(0, 0);  // 左栏固定宽度优先
-  splitter->setStretchFactor(1, 1);
-  splitter->setSizes({320, 880});
-  splitter->setHandleWidth(1);
-  splitter->setStyleSheet(
+  auto* topSplitter = new QSplitter(Qt::Horizontal, this);
+  topSplitter->addWidget(problemsPanel_);
+  topSplitter->addWidget(editor_);
+  topSplitter->addWidget(detailPanel_);
+  topSplitter->setStretchFactor(0, 0);
+  topSplitter->setStretchFactor(1, 1);
+  topSplitter->setStretchFactor(2, 0);
+  topSplitter->setSizes({280, 620, 360});
+
+  auto* bottomTabs = new QTabWidget(this);
+  bottomTabs->addTab(outputPanel_, tr("输出"));
+  bottomTabs->addTab(testPanel_, tr("测试"));
+
+  auto* verticalSplitter = new QSplitter(Qt::Vertical, this);
+  verticalSplitter->addWidget(topSplitter);
+  verticalSplitter->addWidget(bottomTabs);
+  verticalSplitter->setStretchFactor(0, 3);
+  verticalSplitter->setStretchFactor(1, 1);
+  verticalSplitter->setSizes({560, 260});
+  verticalSplitter->setHandleWidth(1);
+  verticalSplitter->setStyleSheet(
       QStringLiteral("QSplitter::handle { background: %1; }").arg(alg::theme::bg3().name()));
 
   auto* central = new QWidget(this);
@@ -44,10 +66,21 @@ void MainWindow::buildUi() {
   centralLayout->setContentsMargins(0, 0, 0, 0);
   centralLayout->setSpacing(0);
   centralLayout->addWidget(errorBanner_);
-  centralLayout->addWidget(splitter, 1);
+  centralLayout->addWidget(verticalSplitter, 1);
   setCentralWidget(central);
 
-  // 顶部菜单：账号（登录 / 退出登录）
+  // 工具栏：运行 / 测试
+  auto* toolbar = addToolBar(tr("运行"));
+  toolbar->setMovable(false);
+  auto* runAction = toolbar->addAction(tr("运行 (F5)"));
+  auto* testAction = toolbar->addAction(tr("测试 (F6)"));
+  runAction->setShortcut(QKeySequence(Qt::Key_F5));
+  testAction->setShortcut(QKeySequence(Qt::Key_F6));
+  connect(runAction, &QAction::triggered, this,
+          [this]() { emit runRequested(outputPanel_->customInput()); });
+  connect(testAction, &QAction::triggered, this, [this]() { emit testRequested(); });
+
+  // 菜单：账号（登录 / 退出登录）
   auto* accountMenu = menuBar()->addMenu(tr("账号(&A)"));
   loginAction_ = accountMenu->addAction(tr("登录…(&L)"));
   logoutAction_ = accountMenu->addAction(tr("退出登录(&O)"));
@@ -55,10 +88,8 @@ void MainWindow::buildUi() {
   connect(loginAction_, &QAction::triggered, this, [this]() { emit loginRequested(); });
   connect(logoutAction_, &QAction::triggered, this, [this]() { emit logoutRequested(); });
 
-  sessionStatusLabel_ = new QLabel(tr("未登录"), this);
-  sessionStatusLabel_->setStyleSheet(
-      QStringLiteral("color: %1; padding: 0 8px;").arg(alg::theme::text1().name()));
-  statusBar()->addPermanentWidget(sessionStatusLabel_, 0);
+  statusBar_ = new alg::StatusBar(this);
+  setStatusBar(statusBar_);
 }
 
 alg::ProblemsPanel* MainWindow::problemsPanel() const {
@@ -69,6 +100,18 @@ alg::ProblemDetailPanel* MainWindow::detailPanel() const {
   return detailPanel_;
 }
 
+alg::CodeEditorView* MainWindow::editor() const {
+  return editor_;
+}
+
+alg::OutputPanel* MainWindow::outputPanel() const {
+  return outputPanel_;
+}
+
+alg::TestPanel* MainWindow::testPanel() const {
+  return testPanel_;
+}
+
 alg::SessionDialog* MainWindow::sessionDialog() const {
   return sessionDialog_;
 }
@@ -77,9 +120,16 @@ alg::ErrorBanner* MainWindow::errorBanner() const {
   return errorBanner_;
 }
 
+alg::ToolchainOverlay* MainWindow::toolchainOverlay() const {
+  return toolchainOverlay_;
+}
+
 void MainWindow::setSessionStatus(const QString& username) {
-  const bool loggedIn = !username.isEmpty();
-  sessionStatusLabel_->setText(loggedIn ? tr("已登录：%1").arg(username) : tr("未登录"));
-  loginAction_->setEnabled(!loggedIn);
-  logoutAction_->setEnabled(loggedIn);
+  statusBar_->setSessionStatus(username);
+  loginAction_->setEnabled(username.isEmpty());
+  logoutAction_->setEnabled(!username.isEmpty());
+}
+
+void MainWindow::setToolchainStatus(const QString& text) {
+  statusBar_->setToolchainStatus(text);
 }

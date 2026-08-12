@@ -3,16 +3,20 @@
 #include <QMainWindow>
 
 class QAction;
-class QLabel;
 
 namespace alg {
 class ProblemsPanel;
 class ProblemDetailPanel;
+class CodeEditorView;
+class OutputPanel;
+class TestPanel;
 class SessionDialog;
 class ErrorBanner;
+class ToolchainOverlay;
+class StatusBar;
 }  // namespace alg
 
-// 主窗口（TDD 7.1）：布局 = QSplitter[ ProblemsPanel | ProblemDetailPanel ]。
+// 主窗口（TDD 7.1）：QSplitter[ 题目 | 编辑器 | 详情 ] + 底部 QTabWidget[ 输出 | 测试 ]。
 // 数据由 Application 经信号注入（TDD 6.12.3），本类不直接持有核心服务。
 class MainWindow : public QMainWindow {
   Q_OBJECT
@@ -22,24 +26,35 @@ class MainWindow : public QMainWindow {
 
   alg::ProblemsPanel* problemsPanel() const;
   alg::ProblemDetailPanel* detailPanel() const;
+  alg::CodeEditorView* editor() const;
+  alg::OutputPanel* outputPanel() const;
+  alg::TestPanel* testPanel() const;
   alg::SessionDialog* sessionDialog() const;
   alg::ErrorBanner* errorBanner() const;
+  alg::ToolchainOverlay* toolchainOverlay() const;
 
  public slots:
   void setSessionStatus(const QString& username);
+  void setToolchainStatus(const QString& text);
 
  signals:
   void loginRequested();
   void logoutRequested();
+  void runRequested(const QString& customInput);
+  void testRequested();
 
  private:
   void buildUi();
 
   alg::ProblemsPanel* problemsPanel_ = nullptr;
   alg::ProblemDetailPanel* detailPanel_ = nullptr;
+  alg::CodeEditorView* editor_ = nullptr;
+  alg::OutputPanel* outputPanel_ = nullptr;
+  alg::TestPanel* testPanel_ = nullptr;
   alg::SessionDialog* sessionDialog_ = nullptr;
   alg::ErrorBanner* errorBanner_ = nullptr;
-  QLabel* sessionStatusLabel_ = nullptr;
+  alg::ToolchainOverlay* toolchainOverlay_ = nullptr;
+  alg::StatusBar* statusBar_ = nullptr;
   QAction* loginAction_ = nullptr;
   QAction* logoutAction_ = nullptr;
 };

@@ -27,6 +27,12 @@ SessionDialog::SessionDialog(QWidget* parent) : QDialog(parent) {
                                     .arg(theme::bg3().name(), theme::accent().name()));
   layout->addWidget(browserButton_);
 
+  auto* siteButton = new QPushButton(tr("打开 LeetCode 官网（leetcode.cn）"), this);
+  siteButton->setFlat(true);
+  siteButton->setStyleSheet(
+      QStringLiteral("color: %1; text-align: left;").arg(theme::accent().name()));
+  layout->addWidget(siteButton);
+
   auto* hint = new QLabel(tr("或手动粘贴 Cookie（浏览器 DevTools → Application → Cookies，当前站点 "
                              "leetcode.cn）："),
                           this);
@@ -55,6 +61,7 @@ SessionDialog::SessionDialog(QWidget* parent) : QDialog(parent) {
     setImporting(true);
     emit browserImportRequested();
   });
+  connect(siteButton, &QPushButton::clicked, this, [this]() { emit openSiteRequested(); });
   connect(importButton_, &QPushButton::clicked, this, [this]() {
     const QString raw = cookieEdit_->toPlainText().trimmed();
     if (raw.isEmpty()) return;

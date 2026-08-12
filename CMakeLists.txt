@@ -95,6 +95,20 @@ add_library(algoide_ui STATIC
   src/ui/session_dialog.cpp
   src/ui/error_banner.h
   src/ui/error_banner.cpp
+  src/ui/code_editor_view.h
+  src/ui/code_editor_view.cpp
+  src/ui/error_list_model.h
+  src/ui/error_list_model.cpp
+  src/ui/test_result_list_model.h
+  src/ui/test_result_list_model.cpp
+  src/ui/output_panel.h
+  src/ui/output_panel.cpp
+  src/ui/test_panel.h
+  src/ui/test_panel.cpp
+  src/ui/status_bar.h
+  src/ui/status_bar.cpp
+  src/ui/toolchain_overlay.h
+  src/ui/toolchain_overlay.cpp
   src/resources/resources.qrc)
 target_include_directories(algoide_ui PUBLIC src)
 target_link_libraries(algoide_ui PUBLIC algoide_core Qt6::Widgets)
@@ -136,6 +150,7 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_driver_generator.cpp
     tests/unit/test_lc_support.cpp
     tests/unit/test_driver_integration.cpp
+    tests/unit/test_m2_models.cpp
     tests/unit/test_compiler_service.cpp
     tests/unit/test_runner_engine.cpp
     tests/unit/test_test_engine.cpp

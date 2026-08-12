@@ -66,6 +66,7 @@ TEST(CallbackServerTest, StartsAndServesBridgePage) {
   const HttpReply reply = sendRequest(server.port(), "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
   EXPECT_EQ(reply.status, 200);
   EXPECT_TRUE(reply.body.contains("AlgoIDE"));
+  EXPECT_TRUE(reply.body.contains("leetcode.cn"));
 
   server.stop();
   EXPECT_FALSE(server.isRunning());
