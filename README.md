@@ -13,23 +13,20 @@ An install-and-go native Windows IDE for algorithm practice: pick a problem, wri
 |---|---|
 | 语言 / GUI | C++20 / Qt 6.8 LTS (Widgets) |
 | 构建 | CMake ≥ 3.20 + Ninja |
-| 编译器 | MinGW-w64（与 Qt 预编译库 ABI 匹配，本机为 Qt 自带 mingw1310_64） |
+| 编译器（应用） | MSVC 2022（Qt WebEngine 在 Windows 仅提供 MSVC 预编译库） |
+| 编译器（用户代码） | 内置 MinGW-w64 / GCC |
 | 测试 | GoogleTest |
 | 日志 | spdlog |
 
 ## 本机构建
 
 ```powershell
-# 1. 准备好 Qt 6.8 mingw_64 与 spdlog（预编译或源码）
-# 2. 配置（关键：编译器必须与 Qt 预编译库同一 MinGW）
-cmake -S . -B build -G Ninja `
-  -DCMAKE_BUILD_TYPE=Debug `
-  -DCMAKE_PREFIX_PATH="E:/CPPLibs/Qt/6.8.2/mingw_64;E:/CPPLibs/spdlog/release" `
-  -DCMAKE_C_COMPILER="E:/CPPLibs/Qt/Tools/mingw1310_64/bin/gcc.exe" `
-  -DCMAKE_CXX_COMPILER="E:/CPPLibs/Qt/Tools/mingw1310_64/bin/g++.exe"
+# 1. 准备好 Qt 6.8 msvc2022_64（含 WebEngine 模块）与 spdlog
+# 2. 进入 VS2022 x64 开发环境后配置（WebEngine 仅 MSVC 可用）
+cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S . -B build-msvc -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=`"E:/CPPLibs/Qt/6.8.2/msvc2022_64;E:/CPPLibs/spdlog/release`" -DALGOIDE_BUILD_TESTS=ON"
 
-cmake --build build          # 构建 algoide.exe
-ctest --test-dir build --output-on-failure   # 运行单元测试
+cmake --build build-msvc     # 构建 algoide.exe
+ctest --test-dir build-msvc --output-on-failure   # 运行单元测试（需把 Qt bin 加入 PATH）
 ```
 
 ## 目录结构
@@ -40,7 +37,7 @@ src/
   ui/        Qt Widgets 界面
   core/      业务服务与接口
   infra/     Process / SQLite / 日志 / 安全存储
-  providers/ LeetCodeProvider 等外部实现
+  providers/ LeetCodeProvider、WebEngine 登录（Cookie/Client/SessionManager）
   common/    数据结构、错误码、常量
 tests/unit   单元测试（GoogleTest）
 docs/        产品需求（PRD）与技术设计（TDD）文档
