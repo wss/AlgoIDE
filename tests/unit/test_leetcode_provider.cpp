@@ -40,6 +40,7 @@ struct FakeNetworkClient : alg::INetworkClient {
   QList<QJsonDocument> bodies;
   QByteArray listResponsesBody;  // 为空时按 lc_{name} 规则匹配 fixture
   QByteArray detailResponsesBody;
+  int forcedStatus = 0;  // 非 0 时强制返回该状态码（模拟 401/403）
 
   QFuture<HttpResponse> get(const QString& url, int timeoutMs) override {
     urls << url;
@@ -54,6 +55,9 @@ struct FakeNetworkClient : alg::INetworkClient {
     urls << url;
     bodies << body;
 
+    if (forcedStatus != 0)
+      return completed({forcedStatus, QByteArray(), QString(), alg::err::Code::SessionExpired});
+
     QString fixture;
     if (url.contains("/graphql/")) {
       const QString op = body.object().value("operationName").toString();
@@ -61,6 +65,8 @@ struct FakeNetworkClient : alg::INetworkClient {
         fixture = "problemset_list.json";
       else if (op == "questionData")
         fixture = "question_detail.json";
+      else if (op == "userStatus")
+        fixture = "user_status.json";
     } else if (url.contains("/submit/")) {
       fixture = "submit_result.json";
     }
@@ -153,6 +159,38 @@ TEST(LeetCodeProviderTest, SubmitAndPollUseContractEndpoints) {
 
   EXPECT_TRUE(net.urls.at(0).contains("leetcode.com/problems/two-sum/submit/"));
   EXPECT_TRUE(net.urls.at(1).contains("leetcode.com/submissions/detail/590314708/check/"));
+}
+
+TEST(LeetCodeProviderTest, ValidateSessionParsesUserStatus) {
+  FakeNetworkClient net;
+  alg::lc::LeetCodeProvider provider(&net, alg::lc::Site::Cn);
+
+  QFutureWatcher<alg::Session> watcher;
+  QEventLoop loop;
+  QObject::connect(&watcher, &QFutureWatcher<alg::Session>::finished, &loop, &QEventLoop::quit);
+  watcher.setFuture(provider.validateSession());
+  loop.exec();
+
+  const auto session = watcher.result();
+  EXPECT_TRUE(session.valid);
+  EXPECT_EQ(session.username, "algoide-test-user");
+  EXPECT_EQ(session.errorCode, static_cast<int>(alg::err::Code::Ok));
+}
+
+TEST(LeetCodeProviderTest, ValidateSessionMaps401ToExpired) {
+  FakeNetworkClient net;
+  net.forcedStatus = 401;
+  alg::lc::LeetCodeProvider provider(&net, alg::lc::Site::Cn);
+
+  QFutureWatcher<alg::Session> watcher;
+  QEventLoop loop;
+  QObject::connect(&watcher, &QFutureWatcher<alg::Session>::finished, &loop, &QEventLoop::quit);
+  watcher.setFuture(provider.validateSession());
+  loop.exec();
+
+  const auto session = watcher.result();
+  EXPECT_FALSE(session.valid);
+  EXPECT_EQ(session.errorCode, static_cast<int>(alg::err::Code::SessionExpired));
 }
 
 }  // namespace

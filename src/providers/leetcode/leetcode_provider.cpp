@@ -110,6 +110,7 @@ QFuture<Session> LeetCodeProvider::validateSession() {
     s.username = dto.username;
     s.rawCookie = {};  // Cookie 由 SessionManager 持有
     s.valid = dto.isSignedIn;
+    s.errorCode = static_cast<int>(r.errorCode);
     return s;
   });
 }

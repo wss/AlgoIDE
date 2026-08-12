@@ -83,7 +83,7 @@ QFuture<HttpResponse> NetworkClient::send(const QString& url, const QJsonDocumen
   auto* timer = new QTimer(reply);
   timer->setSingleShot(true);
 
-  QObject::connect(reply, &QNetworkReply::finished, this, [reply, done, resolve]() {
+  QObject::connect(reply, &QNetworkReply::finished, this, [this, reply, done, resolve]() {
     if (done->exchange(true)) return;
     HttpResponse r;
     if (reply->error() == QNetworkReply::OperationCanceledError) {
@@ -94,6 +94,7 @@ QFuture<HttpResponse> NetworkClient::send(const QString& url, const QJsonDocumen
       r.body = reply->readAll();
       r.error = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
       r.errorCode = classifyError(r.httpStatus, reply->error());
+      if (r.errorCode == err::Code::SessionExpired) emit sessionExpiredDetected();
     }
     resolve(r);
   });

@@ -4,8 +4,10 @@
 #include <QFutureWatcher>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QTcpServer>
 #include <QTcpSocket>
+#include <QTest>
 
 #include <gtest/gtest.h>
 
@@ -120,6 +122,20 @@ TEST(NetworkClientTest, ClassifiesHttpErrors) {
       waitFor(client.get(QStringLiteral("http://127.0.0.1:%1/graphql/").arg(srv.port())));
   EXPECT_EQ(r.httpStatus, 401);
   EXPECT_EQ(r.errorCode, Code::SessionExpired);
+}
+
+TEST(NetworkClientTest, EmitsSessionExpiredSignalOn401) {
+  HttpServer srv;
+  ASSERT_TRUE(srv.listen());
+  srv.setStatusText("401 Unauthorized");
+
+  NetworkClient client;
+  QSignalSpy spy(&client, &alg::NetworkClient::sessionExpiredDetected);
+  const auto r =
+      waitFor(client.get(QStringLiteral("http://127.0.0.1:%1/graphql/").arg(srv.port())));
+  EXPECT_EQ(r.errorCode, Code::SessionExpired);
+  QTest::qWait(50);
+  EXPECT_EQ(spy.count(), 1);
 }
 
 }  // namespace

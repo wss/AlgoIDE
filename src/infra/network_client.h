@@ -48,6 +48,10 @@ class NetworkClient : public QObject, public INetworkClient {
   QFuture<HttpResponse> postJson(const QString& url, const QJsonDocument& body,
                                  int timeoutMs = 20000) override;
 
+ signals:
+  // 任一请求收到 401/403（会话失效）时发出；由 Application 接 SessionManager。
+  void sessionExpiredDetected();
+
  private:
   QFuture<HttpResponse> send(const QString& url, const QJsonDocument& jsonBody, bool isPost,
                              int timeoutMs);

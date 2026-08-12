@@ -24,9 +24,13 @@ class SessionDialog : public QDialog {
   void cancelRequested();
 
  private:
+  void setImporting(bool importing);
+
   QTextEdit* cookieEdit_ = nullptr;
   QLabel* statusLabel_ = nullptr;
+  QPushButton* browserButton_ = nullptr;
   QPushButton* importButton_ = nullptr;
+  bool importing_ = false;
 };
 
 }  // namespace alg

@@ -13,7 +13,7 @@ namespace alg {
 SessionDialog::SessionDialog(QWidget* parent) : QDialog(parent) {
   setWindowTitle(tr("登录 AlgoIDE"));
   setModal(true);
-  resize(460, 320);
+  resize(460, 340);
 
   auto* layout = new QVBoxLayout(this);
   auto* intro =
@@ -21,14 +21,15 @@ SessionDialog::SessionDialog(QWidget* parent) : QDialog(parent) {
   intro->setWordWrap(true);
   layout->addWidget(intro);
 
-  auto* browserButton = new QPushButton(tr("打开浏览器导入（推荐）"), this);
-  browserButton->setStyleSheet(QStringLiteral("QPushButton { background: %1; color: %2; "
-                                              "padding: 6px 12px; font-weight: 600; }")
-                                   .arg(theme::bg3().name(), theme::accent().name()));
-  layout->addWidget(browserButton);
+  browserButton_ = new QPushButton(tr("打开浏览器导入（推荐）"), this);
+  browserButton_->setStyleSheet(QStringLiteral("QPushButton { background: %1; color: %2; "
+                                               "padding: 6px 12px; font-weight: 600; }")
+                                    .arg(theme::bg3().name(), theme::accent().name()));
+  layout->addWidget(browserButton_);
 
-  auto* hint =
-      new QLabel(tr("或手动粘贴 Cookie（浏览器 DevTools → Application → Cookies）："), this);
+  auto* hint = new QLabel(tr("或手动粘贴 Cookie（浏览器 DevTools → Application → Cookies，当前站点 "
+                             "leetcode.cn）："),
+                          this);
   hint->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text1().name()));
   layout->addWidget(hint);
 
@@ -50,18 +51,25 @@ SessionDialog::SessionDialog(QWidget* parent) : QDialog(parent) {
   statusLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::hard().name()));
   layout->addWidget(statusLabel_);
 
-  connect(browserButton, &QPushButton::clicked, this, [this]() { emit browserImportRequested(); });
+  connect(browserButton_, &QPushButton::clicked, this, [this]() {
+    setImporting(true);
+    emit browserImportRequested();
+  });
   connect(importButton_, &QPushButton::clicked, this, [this]() {
     const QString raw = cookieEdit_->toPlainText().trimmed();
-    if (!raw.isEmpty()) emit rawImportRequested(raw);
+    if (raw.isEmpty()) return;
+    setImporting(true);
+    emit rawImportRequested(raw);
   });
   connect(cancelButton, &QPushButton::clicked, this, [this]() {
+    setImporting(false);
     emit cancelRequested();
     reject();
   });
 }
 
 void SessionDialog::onImportFinished(bool ok, const QString& error) {
+  setImporting(false);
   if (ok) {
     statusLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::easy().name()));
     statusLabel_->setText(tr("登录成功"));
@@ -69,6 +77,17 @@ void SessionDialog::onImportFinished(bool ok, const QString& error) {
   } else {
     statusLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::hard().name()));
     statusLabel_->setText(tr("导入失败：%1").arg(error));
+  }
+}
+
+void SessionDialog::setImporting(bool importing) {
+  importing_ = importing;
+  browserButton_->setEnabled(!importing);
+  importButton_->setEnabled(!importing);
+  cookieEdit_->setReadOnly(importing);
+  if (importing) {
+    statusLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::accent().name()));
+    statusLabel_->setText(tr("正在校验登录态，请稍候…"));
   }
 }
 

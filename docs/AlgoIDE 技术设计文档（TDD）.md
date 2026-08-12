@@ -16,6 +16,7 @@
 | V0.5 | 2026-08-12 | M1 基础设施落地：SqliteStore/ProblemCache（8.2）、SecureStorage/SessionManager/CallbackServer/SessionImport（6.1）、SessionDialog/ErrorBanner 与组合根接线；problem_cache 增补 translated_content / code_snippets_json 列以支持离线完整展示详情；common/json_util 未引入（JSON 容错解析收敛在 DTO 与缓存层，6.12.1 同步删除） |
 | V0.6 | 2026-08-12 | M2 基础落地：ProcessEngine（Windows Job Object 整树终止，6.7）、TaskExecutor（仅头文件，6.12.1 文件清单保留 .h）、ToolchainManager（g++ 检测与 Ready/Missing/Broken，6.5）、WorkspaceManager（6.4.1 布局 + metadata.json + workspace 表，8.3）；metadata.json 增加 mode 字段（auto/manual，6.4.5 标记）；新增测试辅助子进程 algoide_proc_child |
 | V0.7 | 2026-08-12 | TestDriver 链路落地：SignatureParser / TypeCodecSpec / TestDriverGenerator / lc_support.h（6.4.2 ~ 6.4.5）；生成驱动经 std::optional 解引用取参（`c->value(name)`），CaseReader 增加参数名列表构造参数以支持位置模式；lc_support parse/print 采用 if constexpr 单模板分发；新增端到端测试（真实 g++ 编译运行 Two Sum，含命名/位置两种用例） |
+| V0.8 | 2026-08-12 | 登录功能完善：NetworkClient 新增 sessionExpiredDetected 信号（401/403 端到端触发 SessionManager::markSessionExpired，6.12.3 增行）；启动时异步校验恢复的会话（有效回填用户名 / 401 清除提示 / 网络不可达保留）；Session 增加 errorCode 字段以区分离线与失效；SessionDialog 校验中忙碌态；本地桥页面分步引导与安全说明 |
 | V0.8 | 2026-08-12 | 编译运行主链路落地：CompilerService（6.6，TaskExecutor 后台解析错误）、RunnerEngine（6.7，Run/Test/Manual 参数分发，增加 extraArgs 透传）、TestEngine（6.8，---CASE--- 切分与按行比对）；ProcessResult 增加 durationMs；6.12.1 文件清单补 core/test_engine.h/.cpp |
 
 ---
@@ -739,6 +740,7 @@ UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / Outp
 | TestEngine::finished(QVector\<TestResult\>) | Application | TestPanel::showResults |
 | SessionManager::sessionExpired | Application | ErrorRecovery::onSessionExpired → SessionDialog |
 | SessionImport::finished(ok, error) | Application | SessionDialog::onImportFinished、MainWindow::恢复草稿 |
+| NetworkClient::sessionExpiredDetected | Application | SessionManager::markSessionExpired（401/403 → 清会话 + 弹窗重新登录） |
 | ToolchainManager::statusChanged(ToolchainStatus) | Application | StatusBar、ToolchainOverlay |
 | ProblemService::networkFailed(错误码) | Application | ErrorRecovery::onNetworkFailed → ErrorBanner |
 | CallbackServer::callbackReceived(Cookie 文本) | SessionImport 内部 | importSession |

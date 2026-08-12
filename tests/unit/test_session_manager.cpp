@@ -1,3 +1,4 @@
+#include <QSignalSpy>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QVariant>
@@ -71,4 +72,18 @@ TEST(SessionManagerTest, DiscardPendingKeepsActiveSession) {
   EXPECT_EQ(manager.sessionCookie(), "LEETCODE_SESSION=new");
   manager.discardPending();
   EXPECT_EQ(manager.sessionCookie(), "LEETCODE_SESSION=old");
+}
+
+TEST(SessionManagerTest, MarkExpiredClearsAndEmits) {
+  SessionFixture fx;
+  ASSERT_TRUE(fx.init());
+  alg::SessionManager manager(&fx.storage, &fx.store);
+  ASSERT_TRUE(manager.importSession("LEETCODE_SESSION=abc", nullptr));
+
+  QSignalSpy spy(&manager, &alg::SessionManager::sessionExpired);
+  manager.markSessionExpired();
+
+  EXPECT_FALSE(manager.hasValidSession());
+  EXPECT_TRUE(manager.sessionCookie().isEmpty());
+  EXPECT_EQ(spy.count(), 1);
 }

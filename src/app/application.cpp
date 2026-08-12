@@ -5,8 +5,10 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QFile>
+#include <QFutureWatcher>
 
 #include "common/error_codes.h"
+#include "common/session.h"
 #include "core/problem_cache.h"
 #include "core/problem_service.h"
 #include "core/session_import.h"
@@ -92,6 +94,9 @@ int Application::run(int argc, char* argv[]) {
                    &alg::ProblemService::refreshList);
 
   // 登录链路（TDD 6.1 / 6.12.3）
+  // 任一请求 401/403 → 会话失效：清本地登录态并弹窗重新登录。
+  QObject::connect(&networkClient, &alg::NetworkClient::sessionExpiredDetected, &sessionManager,
+                   &alg::SessionManager::markSessionExpired);
   QObject::connect(&window, &MainWindow::loginRequested, window.sessionDialog(), &QDialog::open);
   QObject::connect(&window, &MainWindow::logoutRequested, &sessionManager,
                    [&window, &sessionManager]() {
@@ -119,6 +124,29 @@ int Application::run(int argc, char* argv[]) {
     window.errorBanner()->showError(MainWindow::tr("登录已过期，请重新登录"));
     window.sessionDialog()->open();
   });
+
+  // 启动时异步校验恢复的会话（等价 vscode-leetcode 的 getLoginStatus）：
+  // 有效 → 回填用户名；401/403 → 清除并提示；网络不可达 → 保留本地登录态。
+  if (sessionManager.hasValidSession()) {
+    auto* validationWatcher = new QFutureWatcher<alg::Session>(&app);
+    QObject::connect(validationWatcher, &QFutureWatcher<alg::Session>::finished, &app,
+                     [&window, &sessionManager, validationWatcher]() {
+                       const alg::Session session = validationWatcher->result();
+                       validationWatcher->deleteLater();
+                       if (session.valid) {
+                         if (!session.username.isEmpty()) window.setSessionStatus(session.username);
+                         return;
+                       }
+                       if (session.errorCode == static_cast<int>(alg::err::Code::Network)) {
+                         LOG_WARN("启动会话校验失败：网络不可达，保留本地登录态");
+                         return;
+                       }
+                       sessionManager.clearSession();
+                       window.setSessionStatus(QString());
+                       window.errorBanner()->showError(MainWindow::tr("登录已过期，请重新登录"));
+                     });
+    validationWatcher->setFuture(provider.validateSession());
+  }
 
   // 启动拉取
   problemService.refreshList();
