@@ -12,6 +12,7 @@
 #include "infra/log_service.h"
 #include "ui/code_editor_view.h"
 #include "ui/error_banner.h"
+#include "ui/login_widget.h"
 #include "ui/output_panel.h"
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
@@ -31,6 +32,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 void MainWindow::buildUi() {
   errorBanner_ = new alg::ErrorBanner(this);
   sessionDialog_ = new alg::SessionDialog(this);
+  loginWidget_ = new alg::ui::LoginWidget(this);
   toolchainOverlay_ = new alg::ToolchainOverlay(this);
   problemsPanel_ = new alg::ProblemsPanel(this);
   editor_ = new alg::CodeEditorView(this);
@@ -83,9 +85,11 @@ void MainWindow::buildUi() {
   // 菜单：账号（登录 / 退出登录）
   auto* accountMenu = menuBar()->addMenu(tr("账号(&A)"));
   loginAction_ = accountMenu->addAction(tr("登录…(&L)"));
+  webLoginAction_ = accountMenu->addAction(tr("内嵌浏览器登录（WebEngine）…(&W)"));
   logoutAction_ = accountMenu->addAction(tr("退出登录(&O)"));
   logoutAction_->setEnabled(false);
   connect(loginAction_, &QAction::triggered, this, [this]() { emit loginRequested(); });
+  connect(webLoginAction_, &QAction::triggered, this, [this]() { emit webLoginRequested(); });
   connect(logoutAction_, &QAction::triggered, this, [this]() { emit logoutRequested(); });
 
   statusBar_ = new alg::StatusBar(this);
@@ -116,6 +120,10 @@ alg::SessionDialog* MainWindow::sessionDialog() const {
   return sessionDialog_;
 }
 
+alg::ui::LoginWidget* MainWindow::loginWidget() const {
+  return loginWidget_;
+}
+
 alg::ErrorBanner* MainWindow::errorBanner() const {
   return errorBanner_;
 }
@@ -127,6 +135,7 @@ alg::ToolchainOverlay* MainWindow::toolchainOverlay() const {
 void MainWindow::setSessionStatus(const QString& username) {
   statusBar_->setSessionStatus(username);
   loginAction_->setEnabled(username.isEmpty());
+  webLoginAction_->setEnabled(username.isEmpty());
   logoutAction_->setEnabled(!username.isEmpty());
 }
 

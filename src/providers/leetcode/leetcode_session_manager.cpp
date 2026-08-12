@@ -1,0 +1,249 @@
+#include "providers/leetcode/leetcode_session_manager.h"
+
+#include <QNetworkCookie>
+#include <QTimer>
+#include <QUrl>
+#include <QWebEngineCookieStore>
+#include <QWebEngineProfile>
+#include <QWebEngineView>
+#include <QWidget>
+
+#include <algorithm>
+
+#include "infra/log_service.h"
+#include "providers/leetcode/leetcode_client.h"
+#include "providers/leetcode/leetcode_cookie.h"
+
+namespace alg::lc {
+
+namespace {
+
+constexpr int kValidationDebounceMs = 800;
+
+QString errorReason(err::Code code) {
+  switch (code) {
+    case err::Code::LoginNotCompleted:
+      return QStringLiteral("LOGIN_NOT_COMPLETED：网页登录尚未完成或未检测到会话 Cookie");
+    case err::Code::AuthenticationFailed:
+      return QStringLiteral("AUTHENTICATION_FAILED：携带 Cookie 但 LeetCode 未认证当前会话");
+    case err::Code::SessionExpired:
+      return QStringLiteral("SESSION_EXPIRED：登录已过期，请重新登录");
+    case err::Code::Network:
+      return QStringLiteral("NETWORK_ERROR：无法连接 LeetCode，请检查网络后重试");
+    case err::Code::LeetCodeUnavailable:
+      return QStringLiteral("LEETCODE_UNAVAILABLE：LeetCode 服务暂不可用，请稍后重试");
+    case err::Code::InvalidResponse:
+      return QStringLiteral("INVALID_RESPONSE：LeetCode 返回了无法解析的响应");
+    case err::Code::CookieError:
+      return QStringLiteral("COOKIE_ERROR：会话 Cookie 转换或注入失败");
+    default:
+      return QStringLiteral("UNKNOWN_ERROR");
+  }
+}
+
+}  // namespace
+
+LeetCodeSessionManager::LeetCodeSessionManager(LeetCodeClient* client, QObject* parent)
+    : QObject(parent), client_(client) {
+  debounceTimer_ = new QTimer(this);
+  debounceTimer_->setSingleShot(true);
+  debounceTimer_->setInterval(kValidationDebounceMs);
+  connect(debounceTimer_, &QTimer::timeout, this, &LeetCodeSessionManager::runValidation);
+  if (client_) {
+    connect(client_, &LeetCodeClient::validationFinished, this,
+            &LeetCodeSessionManager::onValidationFinished);
+  }
+}
+
+LeetCodeSessionManager::~LeetCodeSessionManager() {
+  // 容器未被 UI 接管时兜底释放；已嵌入 UI 时由 UI 父对象负责销毁。
+  if (container_ && !container_->parent()) delete container_;
+}
+
+QWebEngineProfile* LeetCodeSessionManager::ensureWebEngine() {
+  if (profile_) return profile_;
+  // 无 storageName = OffTheRecord：Cookie 仅存内存，符合 PoC 第一阶段（不落盘）。
+  profile_ = new QWebEngineProfile(this);
+  profile_->setPersistentCookiesPolicy(QWebEngineProfile::NoPersistentCookies);
+  QWebEngineCookieStore* store = profile_->cookieStore();
+  connect(store, &QWebEngineCookieStore::cookieAdded, this, &LeetCodeSessionManager::onCookieAdded);
+  connect(store, &QWebEngineCookieStore::cookieRemoved, this,
+          &LeetCodeSessionManager::onCookieRemoved);
+
+  container_ = new QWidget;
+  view_ = new QWebEngineView(container_);
+  LOG_INFO("[LeetCode] WebEngine created (off-the-record profile)");
+  return profile_;
+}
+
+QWidget* LeetCodeSessionManager::webContainer() {
+  if (!container_) ensureWebEngine();
+  return container_;
+}
+
+QUrl LeetCodeSessionManager::siteUrl() const {
+  return QUrl(siteBaseUrl(site_));
+}
+
+void LeetCodeSessionManager::startLogin() {
+  ensureWebEngine();
+  setState(LoginState::LoggingIn);
+  LOG_INFO("[LeetCode] Loading login page: {}", siteBaseUrl(site_).toStdString());
+  view_->load(siteUrl());
+}
+
+void LeetCodeSessionManager::logout() {
+  if (profile_ && profile_->cookieStore()) profile_->cookieStore()->deleteAllCookies();
+  cookies_.clear();
+  username_.clear();
+  validationInFlight_ = false;
+  updateClientCookies();
+  if (client_) client_->clearSession();
+  debounceTimer_->stop();
+  setState(LoginState::NotLoggedIn);
+  LOG_INFO("[LeetCode] Session cleared (webengine + memory + qnam)");
+}
+
+void LeetCodeSessionManager::refreshSession() {
+  if (cookiesForUrl(cookies_, siteUrl()).isEmpty()) {
+    emit loginFailed(errorReason(err::Code::LoginNotCompleted));
+    return;
+  }
+  runValidation();
+}
+
+void LeetCodeSessionManager::updateCookies(const QList<LeetCodeCookie>& cookies) {
+  cookies_ = cookies;
+  updateClientCookies();
+  scheduleValidation();
+}
+
+void LeetCodeSessionManager::onCookieAdded(const QNetworkCookie& cookie) {
+  LeetCodeCookie converted = LeetCodeCookie::fromNetworkCookie(cookie);
+  if (converted.domain.isEmpty()) converted.domain = siteUrl().host();
+  if (converted.name.isEmpty() || !converted.appliesTo(siteUrl())) return;
+
+  QList<LeetCodeCookie> updated = cookies_;
+  updated.erase(std::remove_if(updated.begin(), updated.end(),
+                               [&](const LeetCodeCookie& existing) {
+                                 return cookieKey(existing) == cookieKey(converted);
+                               }),
+                updated.end());
+  updated.append(converted);
+  LOG_INFO("[LeetCode] Cookie changed: {}", converted.redactedDescription().toStdString());
+  updateCookies(updated);
+}
+
+void LeetCodeSessionManager::onCookieRemoved(const QNetworkCookie& cookie) {
+  LeetCodeCookie converted = LeetCodeCookie::fromNetworkCookie(cookie);
+  if (converted.domain.isEmpty()) converted.domain = siteUrl().host();
+  if (converted.name.isEmpty()) return;
+
+  QList<LeetCodeCookie> updated = cookies_;
+  updated.erase(std::remove_if(updated.begin(), updated.end(),
+                               [&](const LeetCodeCookie& existing) {
+                                 return cookieKey(existing) == cookieKey(converted);
+                               }),
+                updated.end());
+  LOG_INFO("[LeetCode] Cookie removed: {}", converted.redactedDescription().toStdString());
+  updateCookies(updated);
+}
+
+void LeetCodeSessionManager::scheduleValidation() {
+  if (cookiesForUrl(cookies_, siteUrl()).isEmpty()) {
+    // Cookie 清空也可能触发校验，用于把“外部删 Cookie”收敛为会话失效。
+    debounceTimer_->start();
+    return;
+  }
+  debounceTimer_->start();
+}
+
+void LeetCodeSessionManager::runValidation() {
+  if (validationInFlight_ || !client_) return;
+  updateClientCookies();
+
+  if (cookiesForUrl(cookies_, siteUrl()).isEmpty()) {
+    if (state_ == LoginState::LoggedIn) {
+      username_.clear();
+      setState(LoginState::SessionExpired);
+      emit sessionExpired();
+      LOG_WARN("[LeetCode] Session cookies removed unexpectedly");
+    }
+    return;
+  }
+
+  validationInFlight_ = true;
+  LOG_INFO("[LeetCode] Authentication request started");
+  client_->validateSession();
+}
+
+void LeetCodeSessionManager::onValidationFinished(const AuthResult& result) {
+  validationInFlight_ = false;
+  const bool wasLoggedIn = (state_ == LoginState::LoggedIn);
+
+  if (result.errorCode != err::Code::Ok) {
+    if (result.errorCode == err::Code::Network) {
+      setState(LoginState::NetworkError);
+      emit networkError(errorReason(err::Code::Network));
+      return;
+    }
+    if (result.errorCode == err::Code::SessionExpired) {
+      if (wasLoggedIn) {
+        expireSession();
+      } else {
+        emit loginFailed(errorReason(err::Code::SessionExpired));
+      }
+      return;
+    }
+    if (result.errorCode == err::Code::LoginNotCompleted) {
+      if (wasLoggedIn) expireSession();
+      return;  // 登录中保持 LoggingIn，不打扰用户
+    }
+    if (wasLoggedIn) {
+      expireSession();
+      return;
+    }
+    emit loginFailed(errorReason(result.errorCode));
+    return;
+  }
+
+  if (result.signedIn) {
+    username_ = result.username;
+    const bool firstSuccess = !wasLoggedIn;
+    if (firstSuccess) {
+      setState(LoginState::LoggedIn);
+      emit loginSucceeded();
+    } else {
+      emit stateChanged(LoginState::LoggedIn);
+    }
+    emit userInfoChanged(username_);
+    LOG_INFO("[LeetCode] Authentication succeeded (username={})", username_.toStdString());
+    return;
+  }
+
+  // isSignedIn=false：Cookie 存在但未认证
+  if (wasLoggedIn) {
+    expireSession();
+  } else {
+    emit loginFailed(errorReason(err::Code::AuthenticationFailed));
+  }
+}
+
+void LeetCodeSessionManager::expireSession() {
+  username_.clear();
+  setState(LoginState::SessionExpired);
+  emit sessionExpired();
+  LOG_WARN("[LeetCode] Session expired");
+}
+
+void LeetCodeSessionManager::setState(LoginState state) {
+  state_ = state;
+  emit stateChanged(state_);
+  emit loginStateChanged(state_ == LoginState::LoggedIn);
+}
+
+void LeetCodeSessionManager::updateClientCookies() {
+  if (client_) client_->applyCookies(cookiesForUrl(cookies_, siteUrl()));
+}
+
+}  // namespace alg::lc

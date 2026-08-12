@@ -14,6 +14,10 @@ class SessionDialog;
 class ErrorBanner;
 class ToolchainOverlay;
 class StatusBar;
+
+namespace ui {
+class LoginWidget;
+}
 }  // namespace alg
 
 // 主窗口（TDD 7.1）：QSplitter[ 题目 | 编辑器 | 详情 ] + 底部 QTabWidget[ 输出 | 测试 ]。
@@ -30,6 +34,7 @@ class MainWindow : public QMainWindow {
   alg::OutputPanel* outputPanel() const;
   alg::TestPanel* testPanel() const;
   alg::SessionDialog* sessionDialog() const;
+  alg::ui::LoginWidget* loginWidget() const;
   alg::ErrorBanner* errorBanner() const;
   alg::ToolchainOverlay* toolchainOverlay() const;
 
@@ -39,6 +44,7 @@ class MainWindow : public QMainWindow {
 
  signals:
   void loginRequested();
+  void webLoginRequested();
   void logoutRequested();
   void runRequested(const QString& customInput);
   void testRequested();
@@ -52,9 +58,11 @@ class MainWindow : public QMainWindow {
   alg::OutputPanel* outputPanel_ = nullptr;
   alg::TestPanel* testPanel_ = nullptr;
   alg::SessionDialog* sessionDialog_ = nullptr;
+  alg::ui::LoginWidget* loginWidget_ = nullptr;
   alg::ErrorBanner* errorBanner_ = nullptr;
   alg::ToolchainOverlay* toolchainOverlay_ = nullptr;
   alg::StatusBar* statusBar_ = nullptr;
   QAction* loginAction_ = nullptr;
+  QAction* webLoginAction_ = nullptr;
   QAction* logoutAction_ = nullptr;
 };

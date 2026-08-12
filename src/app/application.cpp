@@ -30,9 +30,12 @@
 #include "infra/sqlite_store.h"
 #include "infra/task_executor.h"
 #include "providers/leetcode/leetcode_api_spec.h"
+#include "providers/leetcode/leetcode_client.h"
 #include "providers/leetcode/leetcode_provider.h"
+#include "providers/leetcode/leetcode_session_manager.h"
 #include "ui/code_editor_view.h"
 #include "ui/error_banner.h"
+#include "ui/login_widget.h"
 #include "ui/main_window.h"
 #include "ui/output_panel.h"
 #include "ui/problem_detail_panel.h"
@@ -81,6 +84,10 @@ int Application::run(int argc, char* argv[]) {
   alg::CallbackServer callbackServer;
   alg::SessionImport sessionImport(&callbackServer, &sessionManager, &provider);
 
+  // WebEngine 登录 PoC（TDD 6.1.2）：独立 QNAM 环境 + 内嵌浏览器登录
+  alg::lc::LeetCodeClient webClient;
+  alg::lc::LeetCodeSessionManager webSessionManager(&webClient);
+
   // M2：工具链 → 工作区 → 编译/运行/测试
   alg::ToolchainManager toolchainManager;
   alg::ProcessEngine processEngine;
@@ -94,6 +101,8 @@ int Application::run(int argc, char* argv[]) {
   alg::TestEngine testEngine;
 
   MainWindow window;
+  // 挂载 WebEngine 视图容器（惰性创建 Profile/View），供 LoginWidget 展示登录页
+  window.loginWidget()->attachWebView(webSessionManager.webContainer());
   window.show();
   window.setSessionStatus(sessionManager.username());
 
@@ -209,9 +218,10 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(&networkClient, &alg::NetworkClient::sessionExpiredDetected, &sessionManager,
                    &alg::SessionManager::markSessionExpired);
   QObject::connect(&window, &MainWindow::loginRequested, window.sessionDialog(), &QDialog::open);
-  QObject::connect(&window, &MainWindow::logoutRequested, &sessionManager,
-                   [&window, &sessionManager]() {
+  QObject::connect(&window, &MainWindow::logoutRequested, &app,
+                   [&window, &sessionManager, &webSessionManager]() {
                      sessionManager.clearSession();
+                     webSessionManager.logout();
                      window.setSessionStatus(QString());
                    });
   QObject::connect(window.sessionDialog(), &alg::SessionDialog::browserImportRequested,
@@ -238,6 +248,39 @@ int Application::run(int argc, char* argv[]) {
     window.errorBanner()->showError(MainWindow::tr("登录已过期，请重新登录"));
     window.sessionDialog()->open();
   });
+
+  // WebEngine 登录 PoC 装配（登录 → Cookie → 认证请求 → 状态/错误 → LoginWidget）
+  QObject::connect(&window, &MainWindow::webLoginRequested, &app, [&window, &webSessionManager]() {
+    webSessionManager.startLogin();
+    window.loginWidget()->open();
+  });
+  QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::connectRequested,
+                   &webSessionManager, &alg::lc::LeetCodeSessionManager::startLogin);
+  QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::logoutRequested, &app,
+                   [&window, &sessionManager, &webSessionManager]() {
+                     sessionManager.clearSession();
+                     webSessionManager.logout();
+                     window.setSessionStatus(QString());
+                   });
+  QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::retryRequested, &webSessionManager,
+                   &alg::lc::LeetCodeSessionManager::refreshSession);
+  QObject::connect(
+      &webSessionManager, &alg::lc::LeetCodeSessionManager::stateChanged, &app,
+      [&window](alg::lc::LoginState state) { window.loginWidget()->setLoginState(state); });
+  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::userInfoChanged, &app,
+                   [&window](const QString& username) {
+                     window.loginWidget()->setUsername(username);
+                     window.setSessionStatus(username);
+                   });
+  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::loginFailed,
+                   window.loginWidget(), &alg::ui::LoginWidget::showError);
+  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::networkError,
+                   window.loginWidget(), &alg::ui::LoginWidget::showError);
+  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::sessionExpired, &app,
+                   [&window]() {
+                     window.setSessionStatus(QString());
+                     window.loginWidget()->setLoginState(alg::lc::LoginState::SessionExpired);
+                   });
 
   // 启动时异步校验恢复的会话（等价 vscode-leetcode 的 getLoginStatus）：
   // 有效 → 回填用户名；401/403 → 清除并提示；网络不可达 → 保留本地登录态。

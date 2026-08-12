@@ -19,7 +19,7 @@ endif()
 
 option(ALGOIDE_BUILD_TESTS "构建单元测试" ON)
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Sql Concurrent Test)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Sql Concurrent Test WebEngineWidgets)
 include(cmake/Spdlog.cmake)
 
 # ================= algoide_core：Core + Infrastructure（可独立测试） =================
@@ -76,6 +76,22 @@ if(WIN32)
   target_link_libraries(algoide_core PRIVATE crypt32)
 endif()
 
+# ================= algoide_leetcode：WebEngine 登录 PoC（TDD 6.1.2） =================
+# 注意：Qt WebEngine 在 Windows 只提供 MSVC 预编译库（官方不发行 MinGW 版），
+# 因此本目标及其调用方必须以 MSVC（Qt msvc2022_64）构建。
+add_library(algoide_leetcode STATIC
+  src/providers/leetcode/leetcode_session_types.h
+  src/providers/leetcode/leetcode_cookie.h
+  src/providers/leetcode/leetcode_cookie.cpp
+  src/providers/leetcode/leetcode_client.h
+  src/providers/leetcode/leetcode_client.cpp
+  src/providers/leetcode/leetcode_session_manager.h
+  src/providers/leetcode/leetcode_session_manager.cpp)
+target_include_directories(algoide_leetcode PUBLIC src)
+target_link_libraries(algoide_leetcode PUBLIC Qt6::Core Qt6::Network Qt6::WebEngineWidgets
+                                                spdlog::spdlog_header_only)
+target_compile_definitions(algoide_leetcode PUBLIC SPDLOG_HEADER_ONLY)
+
 # ================= algoide_ui：UI 层 =================
 add_library(algoide_ui STATIC
   src/ui/main_window.h
@@ -109,9 +125,11 @@ add_library(algoide_ui STATIC
   src/ui/status_bar.cpp
   src/ui/toolchain_overlay.h
   src/ui/toolchain_overlay.cpp
+  src/ui/login_widget.h
+  src/ui/login_widget.cpp
   src/resources/resources.qrc)
 target_include_directories(algoide_ui PUBLIC src)
-target_link_libraries(algoide_ui PUBLIC algoide_core Qt6::Widgets)
+target_link_libraries(algoide_ui PUBLIC algoide_core algoide_leetcode Qt6::Widgets)
 
 # ================= algoide：可执行程序 =================
 add_executable(algoide WIN32
@@ -158,9 +176,12 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_problem_models.cpp
     tests/unit/test_network_client.cpp
     tests/unit/test_leetcode_provider.cpp
-    tests/unit/test_problem_service.cpp)
+    tests/unit/test_problem_service.cpp
+    tests/unit/test_leetcode_cookie.cpp
+    tests/unit/test_leetcode_session_manager.cpp)
   target_include_directories(algoide_tests PRIVATE src)
-  target_link_libraries(algoide_tests PRIVATE algoide_core algoide_ui GTest::gtest_main Qt6::Test Qt6::Network)
+  target_link_libraries(algoide_tests PRIVATE algoide_core algoide_ui algoide_leetcode
+                        GTest::gtest_main Qt6::Test Qt6::Network)
   add_test(NAME algoide_tests COMMAND algoide_tests)
 endif()
 
