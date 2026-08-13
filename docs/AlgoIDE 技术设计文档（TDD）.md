@@ -1,6 +1,6 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V1.2（草案）  
+**文档版本：** V1.3（草案）  
 **关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.1（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
@@ -22,6 +22,7 @@
 | V0.8 | 2026-08-12 | 编译运行主链路落地：CompilerService（6.6，TaskExecutor 后台解析错误）、RunnerEngine（6.7，Run/Test/Manual 参数分发，增加 extraArgs 透传）、TestEngine（6.8，---CASE--- 切分与按行比对）；ProcessResult 增加 durationMs；6.12.1 文件清单补 core/test_engine.h/.cpp |
 | V1.1 | 2026-08-12 | WebEngine 登录 PoC 落地（6.1.2，通道 C）：应用构建切 MSVC 2022（Qt 6.8.2 msvc2022_64，Windows 的 WebEngine 仅发行 MSVC 预编译库）；新增 LeetCodeCookie/LeetCodeClient/LeetCodeSessionManager/LoginWidget 与 algoide_leetcode 静态库；错误码扩展 0xE007~0xE00B；CI 同步 msvc arch + qtwebengine 模块 |
 | V1.2 | 2026-08-12 | WebEngine 登录成为唯一主通道（6.1/6.1.1/6.1.2 重写）：移除本地桥页面 + 粘贴旧通道（CallbackServer/SessionImport/SessionDialog/旧 SessionManager 及单测）；Phase 8 持久化落地（LeetCodeSessionStore：DPAPI + session 表，启动 restore + 异步校验）；NetworkClient Cookie 注入改接 WebEngine 会话（按请求 URL 筛选）；401/403 → handleSessionExpired 全清；6.12 类/文件/信号表同步；界面美化（theme.qss/palette 补全、统一调色板、委托省略号、状态栏网络态、splitter 复位等） |
+| V1.3 | 2026-08-13 | M3 落地：① submit/check 真实联调回填（submission_id 为 JSON 数字、memory 为字节数字且文案在 status_memory、exampleTestcaseList + content <pre> 解析期望输出、请求头需 x-csrftoken/Origin/Referer，6.2.1）；② SubmissionService 状态机（2s 快轮询 + 60s×5 兜底，6.9）+ submission 表读写；③ SubmitPanel/SubmitListModel（当前状态 + 历史 MVD）；④ 自定义用例管理（WorkspaceManager CRUD + tests 文件权威 + test_case 表索引/file_name 列迁移 + CaseListModel/CaseEditDialog/TestPanel 扩展）；⑤ NetworkClient 增补 Origin/Referer/x-csrftoken；⑥ leetcode_cookie/leetcode_session_store 移入 algoide_core（probe 复用应用 DPAPI 会话，--use-app-session/--code-file/--check）；⑦ Workspace metadata 增 questionId（提交用）；6.12.1 文件清单补 M3 |
 
 ---
 
@@ -302,9 +303,9 @@ LeetCodeProvider 实现说明：
 |---|---|---|---|---|
 | GraphQL 入口 | POST `/graphql/` | Cookie（LEETCODE_SESSION、csrftoken）、浏览器 UA | `{query, variables}` | 见各 operation |
 | 题目列表 | 同上，operation `problemsetQuestionList` | 可匿名 | `variables: {categorySlug:"", skip, limit, filters}` | `data.problemsetQuestionList.{total, questions[]}`，问题含 `frontendQuestionId / title / titleSlug / difficulty / topicTags[]` |
-| 题目详情 | 同上，operation `questionData` | 可匿名 | `variables: {titleSlug}` | `data.question.{content, translatedContent, metaData(JSON 字符串), sampleTestCase, codeSnippets[], questionFrontendId}` |
-| 提交 | POST `/problems/{slug}/submit/` | Cookie、`x-csrftoken`、Referer `/problems/{slug}/submissions/`、Origin、浏览器 UA | JSON `{lang, question_id, typed_code}` | `{submission_id}` |
-| 轮询判题 | GET `/submissions/detail/{id}/check/` | Cookie | - | `{state, status_msg, status_code, total_correct, total_testcases, status_runtime, memory, code_output, code_answer, runtime_error, compile_error}` |
+| 题目详情 | 同上，operation `questionData` | 可匿名 | `variables: {titleSlug}` | `data.question.{content, translatedContent, metaData(JSON 字符串), sampleTestCase, exampleTestcaseList[], codeSnippets[], questionFrontendId}` |
+| 提交 | POST `/problems/{slug}/submit/` | Cookie、`x-csrftoken`、Referer `/problems/{slug}/submissions/`、Origin、浏览器 UA | JSON `{lang, question_id, typed_code}` | `{submission_id}`（实测 leetcode.cn 为 JSON 数字，非字符串） |
+| 轮询判题 | GET `/submissions/detail/{id}/check/` | Cookie | - | `{state, status_msg, status_code, total_correct, total_testcases, status_runtime, memory, status_memory, code_output, code_answer, runtime_error, compile_error}`（实测 leetcode.cn `memory` 为字节数字，人类可读文案在 `status_memory`） |
 | 登录态校验 | 同上 GraphQL，operation `userStatus` | Cookie | - | `data.userStatus.{isSignedIn, username, ...}` |
 
 status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer，12 = Memory Limit Exceeded，15 = Runtime Error，20 = Compile Error，30 = Time Limit Exceeded。
@@ -319,13 +320,21 @@ status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer�
 - `userStatus`：已验证，Cookie 有效时返回 `data.userStatus.{isSignedIn, username}`；
 - `questionData`：已验证，字段与基线一致（difficulty 为 `Easy`，DTO 统一转小写）；
 - `problemsetQuestionList`：已回填差异——真实 schema 为 `total` / `frontendQuestionId`，难度返回大写（`EASY`），无 `totalNum` / `questionFrontendId`（基线命名来自 leetcode.com）；
-- `submit` / `check`：未做真实提交，仍按基线契约待验证（见 6.2.2 工作包第 4 步）。
+- `submit` / `check`：2026-08-13 已真实联调（见下）。
+
+联调回填记录（2026-08-13，leetcode.cn 真实登录态 + 真实提交，tools/leetcode_probe `--use-app-session`）：
+
+- `questionData` 增补 `exampleTestcaseList`：已实测，字符串数组（Two Sum 3 组），与 `sampleTestCase`（首组）一致语义；**期望输出不在任何 GraphQL 字段中**，需从 `content` HTML 的 `<pre>` 块解析 `Output:` 行（probe 诊断确认规则；解析实现收敛在 `leetcode_dto.cpp`，fixture 化后单测覆盖）；
+- `submit`：已验证。请求头需 Cookie + `x-csrftoken`（值取 Cookie 中 `csrftoken`，二者一致才过 Cloudflare）+ `Origin` + `Referer` + 浏览器 UA；body `{lang:"cpp", question_id, typed_code}`；响应 `{submission_id}` **实测为 JSON 数字**（如 `742108287`），非基线假设的字符串——DTO 两种形态兼容（`parseSubmitResponse`），fixture 同步为真实响应；
+- `check`：已验证。判题秒级完成（实测提交后约 2s 内可查，`elapsed_time` 23ms 量级）；响应字段与基线一致（`state="SUCCESS"` 完成、`status_msg`、`status_code`、`total_correct/total_testcases`、`status_runtime`、`code_output/code_answer/compile_error/runtime_error` 在 AC 时为空串）；**差异**：`memory` 为字节数字（如 `15108000`），人类可读文案在 `status_memory`（"14.8 MB"）——DTO 取 `status_memory` 优先、数字 `memory` 换算 MB、字符串形态兼容；另有 `compare_result`（逐用例位图）、`finished`、`fast_submit`、`lang`、`pretty_lang`、`submission_id` 等字段；
+- `status_code` 映射：10 = Accepted 实测一致；其余码值（11 WA / 12 MLE / 15 RE / 20 CE / 30 TLE）沿用基线，待出现对应判题结果时复核；
+- 产品侧轮询策略按实测判题耗时回填为「2s 快轮询 + 60s×5 兜底」，见 6.9。
 
 ### 6.2.2 接口 DTO 与联调工作包
 
 - Provider 内部分层：`leetcode_api_spec.h`（端点 / operation 常量）→ `leetcode_dto.h/.cpp`（响应 DTO 与容错解析，字段可选，接口变化时只改此处）→ `leetcode_provider.h/.cpp`（业务流程）；
 - 联调工作包（M1 第一张任务卡）：
-  1. `tools/leetcode_probe`：独立命令行工具（或文档化 curl 脚本 + HAR 采集步骤），用真实登录态逐接口导出响应；
+  1. `tools/leetcode_probe`：独立命令行工具（或文档化 curl 脚本 + HAR 采集步骤），用真实登录态逐接口导出响应（M3 增补：`--use-app-session` 直接解密应用 DPAPI 会话、`--code-file` 指定提交代码、`--check <id>` 仅轮询已有提交）；
   2. 对照 6.2.1 契约表逐项回填"已验证 / 实测差异"；
   3. 回填的响应保存为测试 fixture，单元测试用 fixture 驱动，避免依赖真实网络；
   4. 真实 LeetCode 冒烟测试只进人工验收，不进 CI（与 12.2 一致）。
@@ -623,9 +632,9 @@ Idle
 Submitting
   │ 提交成功，进入轮询
   ▼
-Waiting（每 60s 轮询，最多 5 次）
+Waiting（提交后约 2s 首轮快轮询，未出结果则每 60s 轮询，最多 5 轮慢轮询）
   ├─ 判题完成 → Success / Failed（WA / TLE / MLE / RE / CE）
-  └─ 5 次无结果 → Timeout（停止轮询）
+  └─ 首轮 + 5 轮慢轮询无结果 → Timeout（停止轮询）
         │
         ▼
      本地保留提交记录，用户可手动 Resubmit → Submitting
@@ -634,9 +643,10 @@ Waiting（每 60s 轮询，最多 5 次）
 要点：
 
 - 提交内容只包含 `solution.cpp`，不包含 `main.cpp`；
-- 轮询由 QTimer 驱动，60s 间隔、最多 5 次；
+- 轮询由 QTimer 驱动，间隔可注入（Config：fastPollDelayMs / pollIntervalMs / maxPollRetries）；快轮询为 M3 联调回填（判题实测约 2s 内完成，见 6.2.1 回填记录），60s×5 兜底沿用 PRD 8.6 基线；
+- 提交成功即落库 `submission`（status=Pending），判题完成 / 超时 UPDATE（status / detail / judged_at）；提交失败不落库（TDD 6.10 提交失败策略：保留编辑器内容，可再次提交）；
 - 结果写入 `submission` 表，历史可在提交面板查看；
-- 判题超时按 25.5 的“判题超时”策略提示。
+- 判题超时按 25.5 的“判题超时”策略提示，本地保留记录可重提。
 
 ---
 
@@ -751,6 +761,24 @@ src/ui/
   test_result_list_model.h/.cpp  # QAbstractListModel：测试结果列表（MVD）
 ```
 
+### M3：本地测试完善与提交判题
+
+```text
+src/common/
+  test_case.h                   # TestCase（file/input/expectedOutput/enabled/source）
+src/core/
+  submission_service.h/.cpp     # SubmissionService 状态机 + submission 表读写（6.9）
+src/ui/
+  submit_panel.h/.cpp           # Submit 面板：提交/本地测试开关/状态详情/历史（6.9）
+  submit_list_model.h/.cpp      # QAbstractListModel：提交历史列表（MVD）
+  case_list_model.h/.cpp        # QAbstractListModel：用例列表（MVD）
+  case_edit_dialog.h/.cpp       # 用例编辑对话框（输入 + 期望输出）
+src/infra/
+  network_client.h/.cpp         # 增补 Origin/Referer/x-csrftoken 注入（6.2.1 回填）
+tools/leetcode_probe/
+  main.cpp                      # 增补 --use-app-session / --code-file / --check（6.2.2 第 4 步）
+```
+
 ## 6.12.2 类清单
 
 | 类 | 文件 | 层 | 职责 | 关键接口 / 信号 | 依赖注入 | 生命周期 |
@@ -779,6 +807,11 @@ src/ui/
 | ProblemItemDelegate | ui/problem_item_delegate | UI | 题号/难度色块/标题绘制（Delegate） | paint()/sizeHint() | 无 | ProblemsPanel 持有 |
 | ErrorListModel | ui/error_list_model | UI | 编译错误列表（M2） | setErrors() | CompilerService | OutputPanel 持有 |
 | TestResultListModel | ui/test_result_list_model | UI | 测试结果列表（M2） | setResults() | TestEngine | TestPanel 持有 |
+| SubmissionService | core/submission_service | 核心服务 | 提交状态机 + 判题轮询 + submission 表读写（6.9） | submit()/resubmit()/loadHistory()；信号 stateChanged/resultReady/errorOccurred | IProblemProvider、SqliteStore | Application 持有 |
+| SubmitPanel | ui/submit_panel | UI | 提交面板：按钮/本地测试开关/状态详情/历史列表（6.9） | setState()/showResult()/setHistory()；信号 submitRequested(bool) | SubmissionService（经 Application 接线） | MainWindow 持有 |
+| SubmissionListModel | ui/submit_list_model | UI | 提交历史列表数据源（MVD） | setRecords() | 无 | SubmitPanel 持有 |
+| CaseListModel | ui/case_list_model | UI | 用例列表数据源（MVD） | setCases() | 无 | TestPanel 持有 |
+| CaseEditDialog | ui/case_edit_dialog | UI | 用例编辑对话框（输入/期望输出） | setCase()/resultCase() | 无 | TestPanel 临时创建 |
 | LeetCodeCookie | providers/leetcode/leetcode_cookie | Provider | 结构化 Cookie：筛选/脱敏/序列化/请求头 | cookiesForUrl()/redactedDescription()/serializeCookies()/cookieHeader() | 无（静态） | 无状态 |
 | LeetCodeClient | providers/leetcode/leetcode_client | Provider | QNAM 认证客户端（userStatus） | validateSession()；信号 validationFinished | QNAM、ApiSpec | Application 持有 |
 | LeetCodeSessionManager | providers/leetcode/leetcode_session_manager | Provider | WebEngine 登录会话（Profile/Cookie/状态机/持久化入口） | startLogin()/logout()/refreshSession()/restore()/handleSessionExpired()；信号 stateChanged/loginSucceeded/loginFailed/sessionExpired/networkError/userInfoChanged | LeetCodeClient、LeetCodeSessionStore | Application 持有 |
@@ -803,6 +836,11 @@ UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / Outp
 | RunnerEngine::runFinished(RunResult) | Application | OutputPanel::showRunResult |
 | TestPanel::testRequested | Application | TestEngine::runAll |
 | TestEngine::finished(QVector\<TestResult\>) | Application | TestPanel::showResults |
+| TestPanel::caseSaveRequested / caseDeleteRequested / caseToggleRequested | Application | WorkspaceManager::saveCase/deleteCase/setCaseEnabled → reloadCases（M3） |
+| MainWindow::submitRequested(先本地测试) | Application | 本地测试（可跳过）→ SubmissionService::submit（M3，6.9） |
+| SubmissionService::stateChanged(State) | Application | SubmitPanel::setState（M3） |
+| SubmissionService::resultReady(SubmissionRecord) | Application | SubmitPanel::showResult + setHistory + 提示（M3） |
+| SubmissionService::errorOccurred(错误码, 文案) | Application | ErrorBanner 提示（M3） |
 | NetworkClient::sessionExpiredDetected | Application | LeetCodeSessionManager::handleSessionExpired（401/403 → 全清凭据 + 提示重新登录） |
 | ToolchainManager::statusChanged(ToolchainStatus) | Application | StatusBar、ToolchainOverlay |
 | ProblemService::networkFailed(错误码) | Application | ErrorRecovery::onNetworkFailed → ErrorBanner |
@@ -962,19 +1000,23 @@ CREATE TABLE IF NOT EXISTS workspace (
 CREATE TABLE IF NOT EXISTS test_case (
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     workspace_id    INTEGER NOT NULL,
+    file_name       TEXT NOT NULL DEFAULT '',       -- 用例文件名 case_NNN（M3 增补）
     input           TEXT NOT NULL,
     expected_output TEXT NOT NULL,
     source          TEXT NOT NULL DEFAULT 'custom',  -- sample / custom
     enabled         INTEGER NOT NULL DEFAULT 1
 );
+CREATE UNIQUE INDEX IF NOT EXISTS idx_test_case_ws_file
+    ON test_case(workspace_id, file_name);           -- M3 增补：upsert 冲突目标
 
 CREATE TABLE IF NOT EXISTS submission (
     id           INTEGER PRIMARY KEY AUTOINCREMENT,
     workspace_id INTEGER NOT NULL,
     problem_id   TEXT NOT NULL,
     source_code  TEXT NOT NULL,
-    status       TEXT NOT NULL,   -- Accepted / WA / TLE / MLE / RE / CE / Timeout
-    detail       TEXT,
+    status       TEXT NOT NULL,   -- Pending / Accepted / Wrong Answer / Time Limit Exceeded /
+                                  -- Memory Limit Exceeded / Runtime Error / Compile Error / Timeout
+    detail       TEXT,            -- 判题详情 JSON（status_code/runtime/memory/失败输出等，M3）
     submitted_at TEXT NOT NULL,
     judged_at    TEXT
 );
@@ -982,8 +1024,9 @@ CREATE TABLE IF NOT EXISTS submission (
 
 说明：
 
-- 用例的权威存储是 `workspace/tests/` 文件，`test_case` 表用于 UI 索引与自定义用例管理；
-- `problem_cache.examples_json` 是自动导入示例用例的数据源；
+- 用例的权威存储是 `workspace/tests/` 文件（`case_NNN.{in,out,meta.json}`，meta.json 存 `source/enabled`），`test_case` 表用于 UI 索引与自定义用例管理；
+- 停用用例 = 文件改名 `case_NNN.in.disabled`（驱动批量扫描只认 `*.in`，见 6.4.2）；`test_case` 表行在保存/删除/启停时同步 upsert/delete（M3）；
+- `problem_cache.examples_json` 是自动导入示例用例的数据源（M3 起为 `[{"input","output"}]`，v1 纯输入字符串数组兼容）；
 - 数据库文件位于用户数据目录：`%APPDATA%/AlgoIDE/algoide.db`（便携版位于应用目录 `data/`）。
 
 ## 8.3 metadata.json
