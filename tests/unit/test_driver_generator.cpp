@@ -13,11 +13,14 @@ TEST(TestDriverGeneratorTest, GeneratesAutoDriverForTwoSum) {
                        R"({"name":"target","type":"integer"}],"return":{"type":"integer[]"}})";
   const auto driver = TestDriverGenerator::generateFromMetadata(meta);
   ASSERT_EQ(driver.mode, "auto");
-  EXPECT_TRUE(driver.source.contains("lc::CaseReader cases(\"tests\", {\"nums\", \"target\"})"));
-  EXPECT_TRUE(driver.source.contains("lc::parse<std::vector<int>>(c->value(\"nums\"))"));
+  EXPECT_TRUE(driver.source.contains("lc::CaseReader cases(\"tests\", paramNames)"));
+  EXPECT_TRUE(driver.source.contains("lc::parse<std::vector<int>>(c.value(\"nums\"))"));
   EXPECT_TRUE(driver.source.contains("auto result = s.twoSum(nums, target);"));
   EXPECT_TRUE(driver.source.contains("lc::print(result);"));
-  EXPECT_TRUE(driver.source.contains("\"---CASE \" << idx++"));
+  EXPECT_TRUE(driver.source.contains("\"---CASE \" << idx"));
+  // TDD 6.4.2 双模式：默认批量扫描 tests/*.in；--case 从 stdin 读单组输入
+  EXPECT_TRUE(driver.source.contains("argv[1]) == \"--case\""));
+  EXPECT_TRUE(driver.source.contains("lc::CaseReader::readFromStream(std::cin, paramNames)"));
 }
 
 TEST(TestDriverGeneratorTest, VoidReturnSkipsPrint) {
@@ -27,7 +30,7 @@ TEST(TestDriverGeneratorTest, VoidReturnSkipsPrint) {
   ASSERT_EQ(driver.mode, "auto");
   EXPECT_TRUE(driver.source.contains("s.hello(n);"));
   EXPECT_FALSE(driver.source.contains("lc::print"));
-  EXPECT_TRUE(driver.source.contains("\"---CASE \" << idx++"));
+  EXPECT_TRUE(driver.source.contains("\"---CASE \" << idx"));
 }
 
 TEST(TestDriverGeneratorTest, UnsupportedTypeFallsBackToManual) {

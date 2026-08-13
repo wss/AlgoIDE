@@ -19,7 +19,8 @@ OutputPanel::OutputPanel(QWidget* parent) : QWidget(parent) {
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(6, 4, 6, 4);
 
-  auto* inputLabel = new QLabel(tr("自定义输入（Run 时作为单用例）"), this);
+  auto* inputLabel = new QLabel(
+      tr("自定义输入：Run 时作为单用例运行；留空则批量运行全部测试用例"), this);
   inputLabel->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text1().name()));
   layout->addWidget(inputLabel);
 
@@ -68,8 +69,9 @@ void OutputPanel::showCompiling() {
   buildView_->setPlainText(tr("编译中…\n"));
 }
 
-void OutputPanel::showRunning() {
-  outputView_->setPlainText(tr("运行中…\n"));
+void OutputPanel::showRunning(const QString& modeText) {
+  outputView_->setPlainText(modeText.isEmpty() ? tr("运行中…\n")
+                                               : tr("运行中…（%1）\n").arg(modeText));
 }
 
 void OutputPanel::showBuildResult(const BuildResult& result) {
@@ -97,8 +99,9 @@ void OutputPanel::showBuildResult(const BuildResult& result) {
   tabs_->setCurrentIndex(1);  // 失败切到「编译」页
 }
 
-void OutputPanel::showRunResult(const RunResult& result) {
+void OutputPanel::showRunResult(const RunResult& result, const QString& modeText) {
   QString text;
+  if (!modeText.isEmpty()) text += tr("运行模式：%1\n").arg(modeText);
   text += tr("退出码：%1    耗时：%2 ms%3\n")
               .arg(result.exitCode)
               .arg(result.durationMs, 0, 'f', 1)

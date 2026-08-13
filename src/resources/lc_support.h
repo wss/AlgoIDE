@@ -265,11 +265,11 @@ class CaseReader {
     std::sort(files_.begin(), files_.end());
   }
 
-  std::optional<Case> next() {
-    if (index_ >= files_.size()) return std::nullopt;
-    std::ifstream in(files_[index_++]);
+  // 从输入流读取一组用例（TDD 6.4.2 单用例模式 --case：stdin 管道）。
+  // 行格式与 tests/case_XXX.in 一致："参数名 = 值"，无 "=" 时按签名顺序取值。
+  static Case readFromStream(std::istream& in, const std::vector<std::string>& paramNames) {
     Case c;
-    c.paramNames = paramNames_;
+    c.paramNames = paramNames;
     std::string line;
     while (std::getline(in, line)) {
       const std::string trimmed = detail::trim(line);
@@ -283,6 +283,12 @@ class CaseReader {
       }
     }
     return c;
+  }
+
+  std::optional<Case> next() {
+    if (index_ >= files_.size()) return std::nullopt;
+    std::ifstream in(files_[index_++]);
+    return readFromStream(in, paramNames_);
   }
 
  private:

@@ -69,3 +69,22 @@ TEST(LcSupportTest, PrintsFormattedValues) {
   EXPECT_EQ(capturePrint([] { lc::print(false); }), "false");
   EXPECT_EQ(capturePrint([] { lc::print(std::vector<std::string>{"a", "b"}); }), "[\"a\",\"b\"]");
 }
+
+TEST(LcSupportTest, ReadFromStreamParsesNamedAndPositional) {
+  // --case 单用例模式：参数名 = 值（TDD 6.4.2）
+  std::istringstream named("nums = [2,7,11,15]\ntarget = 9\n");
+  const auto c1 = lc::CaseReader::readFromStream(named, {"nums", "target"});
+  EXPECT_EQ(lc::parse<std::vector<int>>(c1.value("nums")).size(), 4u);
+  EXPECT_EQ(lc::parse<int>(c1.value("target")), 9);
+
+  // 位置模式：无 "=" 的行按签名顺序取值
+  std::istringstream positional("[1,2]\n3\n");
+  const auto c2 = lc::CaseReader::readFromStream(positional, {"nums", "target"});
+  EXPECT_EQ(lc::parse<int>(c2.value("target")), 3);
+  EXPECT_THROW(c2.value("missing"), std::runtime_error);
+
+  // 空输入 → 空 Case，取值抛错（驱动层转为明确错误 + 非零退出）
+  std::istringstream empty("");
+  const auto c3 = lc::CaseReader::readFromStream(empty, {"nums"});
+  EXPECT_THROW(c3.value("nums"), std::runtime_error);
+}

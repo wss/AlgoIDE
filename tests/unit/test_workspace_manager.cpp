@@ -283,7 +283,7 @@ TEST(WorkspaceManagerTest, CreateWorkspaceCreatesLayout) {
   EXPECT_EQ(meta.value("provider").toString(), "leetcode-cn");
   EXPECT_EQ(meta.value("language").toString(), "cpp");
   EXPECT_EQ(meta.value("mode").toString(), "auto");
-  EXPECT_EQ(meta.value("templateVersion").toInt(), 1);
+  EXPECT_EQ(meta.value("templateVersion").toInt(), 2);  // v2：驱动含 --case 单用例分支
 }
 
 TEST(WorkspaceManagerTest, GeneratesDriverAndCopiesLcSupport) {
@@ -393,4 +393,61 @@ TEST(WorkspaceManagerTest, OpenWorkspaceRoundTripPersistsInDb) {
   Workspace missing;
   EXPECT_FALSE(manager2.openWorkspace("nope", &missing));
   EXPECT_FALSE(manager2.exists("nope"));
+}
+
+TEST(WorkspaceManagerTest, DriverTemplateUpgradeRegeneratesUnmodifiedMainCpp) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(makeDetail("two-sum"));
+  // 当前模板 v2：metadata 记录 templateVersion + driverHash
+  QJsonObject meta =
+      QJsonDocument::fromJson(readFile(ws.path + "/metadata.json").toUtf8()).object();
+  EXPECT_EQ(meta.value("templateVersion").toInt(), 2);
+  EXPECT_FALSE(meta.value("driverHash").toString().isEmpty());
+
+  // 模拟旧版本工作区：templateVersion 回落 v1 且无 driverHash（旧实现未记录）
+  meta.insert("templateVersion", 1);
+  meta.remove("driverHash");
+  QFile f(ws.path + "/metadata.json");
+  ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  f.write(QJsonDocument(meta).toJson(QJsonDocument::Indented));
+  f.close();
+
+  // 重新打开 → 驱动按新模板重生成（--case 分支），metadata 回升 v2
+  const auto ws2 = manager.createWorkspace(makeDetail("two-sum"));
+  EXPECT_TRUE(readFile(ws2.path + "/main.cpp").contains("--case"));
+  meta = QJsonDocument::fromJson(readFile(ws2.path + "/metadata.json").toUtf8()).object();
+  EXPECT_EQ(meta.value("templateVersion").toInt(), 2);
+  EXPECT_FALSE(meta.value("driverHash").toString().isEmpty());
+}
+
+TEST(WorkspaceManagerTest, DriverTemplateUpgradeKeepsUserEditedMainCpp) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(makeDetail("two-sum"));
+
+  // 用户在自动生成的 main.cpp 上做了修改，随后模板版本回退模拟升级场景
+  QFile f(ws.path + "/main.cpp");
+  ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Append));
+  f.write("\n// my debug edit\n");
+  f.close();
+  QJsonObject meta =
+      QJsonDocument::fromJson(readFile(ws.path + "/metadata.json").toUtf8()).object();
+  meta.insert("templateVersion", 1);  // 旧版本号（保留 driverHash）
+  QFile m(ws.path + "/metadata.json");
+  ASSERT_TRUE(m.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  m.write(QJsonDocument(meta).toJson(QJsonDocument::Indented));
+  m.close();
+
+  // 重新打开 → 内容与快照不一致（用户已修改）→ 不覆盖
+  const auto ws2 = manager.createWorkspace(makeDetail("two-sum"));
+  EXPECT_TRUE(readFile(ws2.path + "/main.cpp").contains("my debug edit"));
 }

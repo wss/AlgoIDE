@@ -237,6 +237,14 @@ int Application::run(int argc, char* argv[]) {
     QByteArray stdinData;
   };
   auto pendingRun = std::make_shared<PendingRun>();
+  // 运行模式说明（TDD 6.4.2 双模式，输出页头部展示，避免 Run/Test 行为混淆）
+  const auto runModeText = [&]() {
+    if (pendingRun->mode == alg::RunMode::Run && !pendingRun->stdinData.isEmpty())
+      return MainWindow::tr("单用例（自定义输入）");
+    if (pendingRun->mode == alg::RunMode::Run)
+      return MainWindow::tr("批量（输入框留空 → 运行 tests/*.in 全部用例）");
+    return MainWindow::tr("批量（Test → 运行 tests/*.in 全部用例并比对期望输出）");
+  };
   const auto startRun = [&](alg::RunMode mode, const QByteArray& stdinData) {
     if (!currentWorkspace->isValid()) {
       window.errorBanner()->showToast(MainWindow::tr("请先选择一道题目"));
@@ -293,7 +301,7 @@ int Application::run(int argc, char* argv[]) {
                        }
                        return;
                      }
-                     window.outputPanel()->showRunning();
+                     window.outputPanel()->showRunning(runModeText());
                      runnerEngine.run(currentWorkspace->path + QStringLiteral("/build/main.exe"),
                                       currentWorkspace->path, pendingRun->stdinData,
                                       pendingRun->mode,
@@ -303,7 +311,7 @@ int Application::run(int argc, char* argv[]) {
                    [&](const alg::RunResult& run) {
                      LOG_INFO("run finished: exit={} ms={} timedOut={}", run.exitCode,
                               run.durationMs, run.timedOut);
-                     window.outputPanel()->showRunResult(run);
+                     window.outputPanel()->showRunResult(run, runModeText());
                      if (pendingRun->mode == alg::RunMode::Test)
                        testEngine.runAll(run, expectedOutputs, expectedCaseIds);
                    });

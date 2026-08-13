@@ -24,11 +24,12 @@ class OutputPanel : public QWidget {
 
   // 编译开始 / 运行开始：给两个页各一个进行中状态，避免界面“毫无反应”。
   void showCompiling();
-  void showRunning();
+  // modeText：运行模式说明（单用例 / 批量），展示在输出页头部。
+  void showRunning(const QString& modeText = {});
   // 编译结束：无论成败都刷新「编译」页（g++ 原始输出 + 错误列表）；失败切到编译页。
   void showBuildResult(const BuildResult& result);
   // 运行结束：刷新「输出」页并切换过去。
-  void showRunResult(const RunResult& result);
+  void showRunResult(const RunResult& result, const QString& modeText = {});
   QString customInput() const;
   void setCustomInput(const QString& text);
 

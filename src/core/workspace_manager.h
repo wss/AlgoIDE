@@ -20,6 +20,7 @@ struct Workspace {
   QString language;  // cpp
   QString mode;      // auto / manual
   QString path;      // workspace 根目录
+  QString driverHash;  // 上次自动生成的 main.cpp 哈希（模板升级时判定可否重生成，TDD 6.4.2）
   int templateVersion = 1;
 
   bool isValid() const { return !titleSlug.isEmpty() && !path.isEmpty(); }

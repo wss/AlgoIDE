@@ -34,40 +34,54 @@ GeneratedDriver TestDriverGenerator::generate(const ProblemSignature& signature)
       "#include \"lc_support.h\"\n"
       "#include \"solution.cpp\"\n"
       "\n"
-      "int main()\n"
-      "{\n");
-  code += QStringLiteral("    lc::CaseReader cases(\"tests\", {");
+      "int main(int argc, char* argv[])\n"
+      "{\n"
+      "    const std::vector<std::string> paramNames = {");
   for (int i = 0; i < signature.params.size(); ++i) {
     if (i > 0) code += QStringLiteral(", ");
     code += QStringLiteral("\"%1\"").arg(signature.params.at(i).name);
   }
   code += QStringLiteral(
-      "});\n"
-      "    int idx = 0;\n"
-      "    while (auto c = cases.next()) {\n");
+      "};\n"
+      "    // 单组用例执行（解析失败输出明确错误并以非零码退出，TDD 6.4.2）\n"
+      "    auto runCase = [](const lc::Case& c, int idx) -> bool {\n"
+      "        try {\n");
   for (const auto& p : signature.params) {
     const TypeCodecEntry* entry = TypeCodecSpec::lookup(p.type);
-    code += QStringLiteral("        auto %1 = lc::parse<%2>(c->value(\"%1\"));\n")
+    code += QStringLiteral("            auto %1 = lc::parse<%2>(c.value(\"%1\"));\n")
                 .arg(p.name, QString::fromUtf8(entry->cppType));
   }
-  code += QStringLiteral("        %1 s;\n").arg(signature.className);
+  code += QStringLiteral("            %1 s;\n").arg(signature.className);
   if (signature.returnType == QStringLiteral("void")) {
-    code += QStringLiteral("        s.%1(%2);\n")
+    code += QStringLiteral("            s.%1(%2);\n")
                 .arg(signature.methodName, joinParamNames(signature.params));
     code += QStringLiteral(
-        "        std::cout << \"---CASE \" << idx++ << "
-        "\"---\\n\";\n");
+        "            std::cout << \"---CASE \" << idx << \"---\\n\";\n");
   } else {
-    code += QStringLiteral("        auto result = s.%1(%2);\n")
+    code += QStringLiteral("            auto result = s.%1(%2);\n")
                 .arg(signature.methodName, joinParamNames(signature.params));
     code += QStringLiteral(
-        "        std::cout << \"---CASE \" << idx++ << "
-        "\"---\\n\";\n");
-    code += QStringLiteral(
-        "        lc::print(result);\n"
-        "        std::cout << \"\\n\";\n");
+        "            std::cout << \"---CASE \" << idx << \"---\\n\";\n"
+        "            lc::print(result);\n"
+        "            std::cout << \"\\n\";\n");
   }
   code += QStringLiteral(
+      "            return true;\n"
+      "        } catch (const std::exception& e) {\n"
+      "            std::cerr << \"case parse error: \" << e.what() << \"\\n\";\n"
+      "            return false;\n"
+      "        }\n"
+      "    };\n"
+      "    // 单用例模式（--case）：从 stdin 读取一组输入（RunnerEngine 管道注入）\n"
+      "    if (argc > 1 && std::string(argv[1]) == \"--case\") {\n"
+      "        const lc::Case c = lc::CaseReader::readFromStream(std::cin, paramNames);\n"
+      "        return runCase(c, 0) ? 0 : 2;\n"
+      "    }\n"
+      "    // 批量模式（默认）：扫描 tests/*.in 逐组执行\n"
+      "    lc::CaseReader cases(\"tests\", paramNames);\n"
+      "    int idx = 0;\n"
+      "    while (auto c = cases.next()) {\n"
+      "        if (!runCase(*c, idx++)) return 2;\n"
       "    }\n"
       "    return 0;\n"
       "}\n");

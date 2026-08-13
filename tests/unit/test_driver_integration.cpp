@@ -96,4 +96,27 @@ TEST(DriverIntegrationTest, GeneratesCompilesAndRunsTwoSum) {
   const QString output = QString::fromUtf8(runResult.stdoutData).replace("\r\n", "\n");
   EXPECT_TRUE(output.contains("---CASE 0---\n[0,1]")) << output.toStdString();
   EXPECT_TRUE(output.contains("---CASE 1---\n[0,1]")) << output.toStdString();
+
+  // --case 单用例模式（TDD 6.4.2）：stdin 注入一组输入，只跑该组。
+  alg::ProcessRequest single;
+  single.programPath = exePath;
+  single.workingDirectory = dir.path();
+  single.timeoutMs = 15000;
+  single.args = {"--case"};
+  single.stdinData = "nums = [3,3]\ntarget = 6\n";
+  const auto singleResult = runSync(engine, single);
+  ASSERT_EQ(singleResult.exitCode, 0) << singleResult.stderrData.toStdString();
+  const QString singleOutput = QString::fromUtf8(singleResult.stdoutData).replace("\r\n", "\n");
+  EXPECT_TRUE(singleOutput.contains("---CASE 0---\n[0,1]")) << singleOutput.toStdString();
+
+  // 输入格式错误 → 明确错误 + 非零退出码（不崩溃）
+  alg::ProcessRequest bad;
+  bad.programPath = exePath;
+  bad.workingDirectory = dir.path();
+  bad.timeoutMs = 15000;
+  bad.args = {"--case"};
+  bad.stdinData = "nums = [1,2]";
+  const auto badResult = runSync(engine, bad);
+  EXPECT_EQ(badResult.exitCode, 2);
+  EXPECT_TRUE(QString::fromUtf8(badResult.stderrData).contains("case parse error"));
 }

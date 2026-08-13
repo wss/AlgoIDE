@@ -1,5 +1,6 @@
 #include "core/workspace_manager.h"
 
+#include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -23,7 +24,7 @@ namespace {
 
 constexpr const char* kProvider = "leetcode-cn";
 constexpr const char* kMetadataName = "metadata.json";
-constexpr int kTemplateVersion = 1;
+constexpr int kTemplateVersion = 2;  // v2：驱动 main.cpp 增加 --case 单用例分支（TDD 6.4.2）
 
 bool writeTextFile(const QString& path, const QByteArray& data) {
   QFile file(path);
@@ -124,21 +125,41 @@ void WorkspaceManager::prepareDriverFiles(const QString& dir, const ProblemDetai
   }
 
   const QString mainPath = dir + QStringLiteral("/main.cpp");
-  if (QFileInfo::exists(mainPath)) return;
-
   const alg::test_driver::GeneratedDriver driver =
       alg::test_driver::TestDriverGenerator::generateFromMetadata(detail.metaData);
-  if (!writeTextFile(mainPath, driver.source.toUtf8())) {
-    LOG_WARN("main.cpp write failed: {}", mainPath.toStdString());
-    return;
+  const QByteArray generatedHash =
+      QCryptographicHash::hash(driver.source.toUtf8(), QCryptographicHash::Sha1).toHex();
+
+  // 生成时机：文件缺失；或模板版本升级且现有 main.cpp 与上次生成内容一致
+  //（未被用户修改，TDD 6.4.2「模板升级后按快照确定性重新生成」）。
+  bool regenerate = !QFileInfo::exists(mainPath);
+  if (!regenerate && ws->templateVersion < kTemplateVersion) {
+    if (ws->driverHash.isEmpty()) {
+      regenerate = true;  // 旧版本未记录哈希 → 视为自动生成内容，升级一次
+    } else {
+      const QByteArray existingHash =
+          QCryptographicHash::hash(readFile(mainPath), QCryptographicHash::Sha1).toHex();
+      regenerate = (existingHash == ws->driverHash.toUtf8());
+      if (!regenerate)
+        LOG_INFO("main.cpp was edited by user, kept (template v{} -> v{})",
+                 ws->templateVersion, kTemplateVersion);
+    }
   }
-  if (!driver.mode.isEmpty() && ws->mode != driver.mode) {
-    ws->mode = driver.mode;
+
+  if (regenerate) {
+    if (!writeTextFile(mainPath, driver.source.toUtf8())) {
+      LOG_WARN("main.cpp write failed: {}", mainPath.toStdString());
+      return;
+    }
+    ws->driverHash = QString::fromUtf8(generatedHash);
+    ws->templateVersion = kTemplateVersion;
+    if (!driver.mode.isEmpty()) ws->mode = driver.mode;
     writeMetadata(*ws);
+    LOG_INFO("main.cpp generated (mode={}, template v{}): {}", driver.mode.toStdString(),
+             kTemplateVersion, dir.toStdString());
+    if (driver.mode == QStringLiteral("manual"))
+      LOG_WARN("manual mode fallback: {}", driver.error.toStdString());
   }
-  LOG_INFO("main.cpp generated (mode={}): {}", driver.mode.toStdString(), dir.toStdString());
-  if (driver.mode == QStringLiteral("manual"))
-    LOG_WARN("manual mode fallback: {}", driver.error.toStdString());
 }
 
 bool WorkspaceManager::openWorkspace(const QString& titleSlug, Workspace* out) const {
@@ -180,6 +201,7 @@ bool WorkspaceManager::writeMetadata(const Workspace& ws) const {
       {"provider", ws.provider},   {"language", ws.language},
       {"templateVersion", ws.templateVersion},
       {"generatedAt", nowIso()},   {"mode", ws.mode},
+      {"driverHash", ws.driverHash},
   };
   return writeTextFile(ws.path + QStringLiteral("/") + kMetadataName,
                        QJsonDocument(root).toJson(QJsonDocument::Indented));
@@ -199,6 +221,7 @@ Workspace WorkspaceManager::fromMetadata(const QString& dir) const {
   ws.language = o.value("language").toString();
   ws.mode = o.value("mode").toString();
   ws.templateVersion = o.value("templateVersion").toInt(kTemplateVersion);
+  ws.driverHash = o.value("driverHash").toString();
   ws.path = QDir::fromNativeSeparators(dir);
   return ws;
 }
