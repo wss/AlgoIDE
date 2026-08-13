@@ -305,6 +305,26 @@ TEST(WorkspaceManagerTest, GeneratesDriverAndCopiesLcSupport) {
   EXPECT_EQ(ws.mode, "auto");
 }
 
+TEST(WorkspaceManagerTest, RefreshesStaleLcSupportHeader) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(makeDetail("two-sum"));
+
+  // 模拟应用升级前旧工作区残留的旧版 lc_support.h（驱动新模板引用其新 API）
+  QFile stale(ws.path + "/lc_support.h");
+  ASSERT_TRUE(stale.open(QIODevice::WriteOnly | QIODevice::Truncate));
+  stale.write("// stale lc_support.h\n");
+  stale.close();
+
+  // 重新打开 → 按内容比对刷新为随包版本（含 readFromStream）
+  const auto ws2 = manager.createWorkspace(makeDetail("two-sum"));
+  EXPECT_TRUE(readFile(ws2.path + "/lc_support.h").contains("readFromStream"));
+}
+
 TEST(WorkspaceManagerTest, ManualModeFallbackWhenMetadataInvalid) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());

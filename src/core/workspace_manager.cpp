@@ -102,25 +102,27 @@ Workspace WorkspaceManager::createWorkspace(const ProblemDetail& detail) {
 }
 
 // 选题驱动文件（TDD 6.4.2）：
-// - main.cpp 缺失时按 metaData 签名生成测试驱动（Manual Mode 回退占位）；
-//   已存在时不覆盖（用户手写内容受保护）；
-// - lc_support.h 缺失时从随包资源复制到工作区根（驱动 #include "lc_support.h" 依赖）。
+// - main.cpp 缺失或模板升级（且未被用户修改）时按签名确定性重生成；
+// - lc_support.h 为随包运行时头，按内容比对刷新（应用升级后驱动引用新 API 时
+//   同步更新，避免工作区残留旧副本导致编译失败）。
 void WorkspaceManager::prepareDriverFiles(const QString& dir, const ProblemDetail& detail,
                                           Workspace* ws) const {
   if (!ws) return;
 
-  const QString lcTarget = dir + QStringLiteral("/lc_support.h");
-  if (!QFileInfo::exists(lcTarget)) {
 #ifndef ALGOIDE_SOURCE_DIR
 #error "ALGOIDE_SOURCE_DIR 未定义（CMake 注入）"
 #endif
-    const QString bundled =
-        QString::fromUtf8(ALGOIDE_SOURCE_DIR) + QStringLiteral("/src/resources/lc_support.h");
-    if (QFileInfo::exists(bundled)) {
-      QFile::copy(bundled, lcTarget);
-      LOG_INFO("lc_support.h copied into workspace: {}", dir.toStdString());
+  const QString lcTarget = dir + QStringLiteral("/lc_support.h");
+  const QString bundled =
+      QString::fromUtf8(ALGOIDE_SOURCE_DIR) + QStringLiteral("/src/resources/lc_support.h");
+  if (!QFileInfo::exists(bundled)) {
+    LOG_WARN("bundled lc_support.h not found: {}", bundled.toStdString());
+  } else if (!QFileInfo::exists(lcTarget) || readFile(lcTarget) != readFile(bundled)) {
+    QFile::remove(lcTarget);
+    if (QFile::copy(bundled, lcTarget)) {
+      LOG_INFO("lc_support.h refreshed into workspace: {}", dir.toStdString());
     } else {
-      LOG_WARN("bundled lc_support.h not found: {}", bundled.toStdString());
+      LOG_WARN("lc_support.h refresh failed: {}", lcTarget.toStdString());
     }
   }
 
