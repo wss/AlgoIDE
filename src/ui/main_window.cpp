@@ -5,16 +5,22 @@
 #include <QApplication>
 #include <QCoreApplication>
 #include <QFrame>
+#include <QIcon>
 #include <QKeySequence>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMouseEvent>
+#include <QPainter>
+#include <QPixmap>
+#include <QSizePolicy>
 #include <QSplitter>
+#include <QStyle>
 #include <QTabWidget>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
+#include <QWidget>
 
 #include "infra/log_service.h"
 #include "ui/code_editor_view.h"
@@ -25,6 +31,7 @@
 #include "ui/problems_panel.h"
 #include "ui/status_bar.h"
 #include "ui/test_panel.h"
+#include "ui/theme_palette.h"
 #include "ui/theme_style.h"
 #include "ui/toolchain_overlay.h"
 
@@ -100,7 +107,7 @@ void MainWindow::buildUi() {
   errorBanner_ = new alg::ErrorBanner(central);
   errorBanner_->raise();
 
-  // 工具栏：运行 / 测试（Run 为主 CTA 白实心）
+  // 工具栏：Run / Test（左）+ 账号芯片（右）
   auto* toolbar = addToolBar(tr("运行"));
   toolbar->setMovable(false);
   auto* runAction = toolbar->addAction(tr("Run"));
@@ -112,6 +119,28 @@ void MainWindow::buildUi() {
   connect(runAction, &QAction::triggered, this,
           [this]() { emit runRequested(outputPanel_->customInput()); });
   connect(testAction, &QAction::triggered, this, [this]() { emit testRequested(); });
+
+  auto* spacer = new QWidget(toolbar);
+  spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  toolbar->addWidget(spacer);
+
+  accountButton_ = new QToolButton(toolbar);
+  accountButton_->setObjectName(QStringLiteral("accountToolButton"));
+  accountButton_->setPopupMode(QToolButton::InstantPopup);
+  accountButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  accountButton_->setText(tr("账号 · 登录"));
+  auto* accountMenu = new QMenu(accountButton_);
+  retryNetworkAction_ = accountMenu->addAction(tr("立即重试"));
+  retryNetworkAction_->setVisible(false);
+  accountMenu->addSeparator();
+  loginAction_ = accountMenu->addAction(tr("登录…"));
+  logoutAction_ = accountMenu->addAction(tr("退出登录"));
+  logoutAction_->setEnabled(false);
+  accountButton_->setMenu(accountMenu);
+  toolbar->addWidget(accountButton_);
+  connect(loginAction_, &QAction::triggered, this, [this]() { emit loginRequested(); });
+  connect(logoutAction_, &QAction::triggered, this, [this]() { emit logoutRequested(); });
+  connect(retryNetworkAction_, &QAction::triggered, this, [this]() { emit networkRetryRequested(); });
 
   // 视图：主题切换（纯 UI）
   auto* viewMenu = menuBar()->addMenu(tr("视图(&V)"));
@@ -139,14 +168,6 @@ void MainWindow::buildUi() {
         alg::theme::refreshMenus(*app);
     });
   }
-
-  // 菜单：账号（登录 / 退出登录）——登录唯一入口为 WebEngine 登录（LoginWidget）
-  auto* accountMenu = menuBar()->addMenu(tr("账号(&A)"));
-  loginAction_ = accountMenu->addAction(tr("登录…(&L)"));
-  logoutAction_ = accountMenu->addAction(tr("退出登录(&O)"));
-  logoutAction_->setEnabled(false);
-  connect(loginAction_, &QAction::triggered, this, [this]() { emit loginRequested(); });
-  connect(logoutAction_, &QAction::triggered, this, [this]() { emit logoutRequested(); });
 
   statusBar_ = new alg::StatusBar(this);
   setStatusBar(statusBar_);
@@ -206,6 +227,11 @@ void MainWindow::setSessionStatus(const QString& username) {
   statusBar_->setSessionStatus(username);
   loginAction_->setEnabled(username.isEmpty());
   logoutAction_->setEnabled(!username.isEmpty());
+  if (!accountButton_) return;
+  if (username.isEmpty())
+    accountButton_->setText(tr("账号 · 登录"));
+  else
+    accountButton_->setText(tr("账号 · %1").arg(username));
 }
 
 void MainWindow::setToolchainStatus(const QString& text) {
@@ -214,4 +240,32 @@ void MainWindow::setToolchainStatus(const QString& text) {
 
 void MainWindow::setNetworkStatus(const QString& text) {
   statusBar_->setNetworkStatus(text);
+}
+
+void MainWindow::setNetworkErrorActive(bool active) {
+  if (retryNetworkAction_) retryNetworkAction_->setVisible(active);
+  if (!accountButton_) return;
+  accountButton_->setProperty("networkError", active);
+  if (auto* s = accountButton_->style()) {
+    s->unpolish(accountButton_);
+    s->polish(accountButton_);
+  }
+  updateAccountButtonIcon(active);
+}
+
+void MainWindow::updateAccountButtonIcon(bool networkError) {
+  if (!accountButton_) return;
+  if (!networkError) {
+    accountButton_->setIcon(QIcon());
+    return;
+  }
+  QPixmap pm(10, 10);
+  pm.fill(Qt::transparent);
+  QPainter painter(&pm);
+  painter.setRenderHint(QPainter::Antialiasing);
+  painter.setPen(Qt::NoPen);
+  painter.setBrush(alg::theme::hard());
+  painter.drawEllipse(1, 1, 8, 8);
+  accountButton_->setIcon(QIcon(pm));
+  accountButton_->setIconSize(QSize(8, 8));
 }

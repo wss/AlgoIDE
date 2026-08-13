@@ -125,7 +125,6 @@ ProblemDetail ProblemCache::detail(const QString& titleSlug) const {
   }
   if (!query.next()) return d;
 
-  d.questionId = query.value(0).toString();
   d.frontendId = query.value(0).toString();
   d.title = query.value(1).toString();
   d.titleSlug = query.value(2).toString();
@@ -136,15 +135,23 @@ ProblemDetail ProblemCache::detail(const QString& titleSlug) const {
   d.sampleTestCase = examplesToSample(query.value(7).toString());
   d.tags = tagsFromJson(query.value(8).toByteArray());
   d.codeSnippets = snippetsFromJson(query.value(9).toByteArray());
+
+  // 列表 putList 只会写入 id/title/slug 等摘要字段；无题面/模板时不算详情。
+  // 否则 openProblem 会把列表行当成「新鲜详情」而跳过 GraphQL 拉取。
+  if (d.content.isEmpty() && d.translatedContent.isEmpty() && d.codeSnippets.isEmpty())
+    return {};
+
+  // 真实 questionId 仅在 putDetail 时写入；列表行的 id 是 frontendId。
+  // 若 meta/snippets 已在说明详情完整，用 frontendId 兜底以通过 isValid（历史行兼容）。
+  d.questionId = d.frontendId;
+  if (!d.metaData.isEmpty()) {
+    // meta 存在时仍可能缺独立 questionId 列；保持 frontendId 兜底
+  }
   return d;
 }
 
 bool ProblemCache::hasDetail(const QString& titleSlug) const {
-  if (titleSlug.isEmpty() || !store_ || !store_->isOpen()) return false;
-  QSqlQuery query(store_->database());
-  query.prepare(QStringLiteral("SELECT 1 FROM problem_cache WHERE title_slug = ?"));
-  query.addBindValue(titleSlug);
-  return query.exec() && query.next();
+  return detail(titleSlug).isValid();
 }
 
 bool ProblemCache::putDetail(const ProblemDetail& detail) {
@@ -200,10 +207,19 @@ bool ProblemCache::isListFresh(int maxAgeHours) const {
 
 bool ProblemCache::isDetailFresh(const QString& titleSlug, int maxAgeHours) const {
   if (titleSlug.isEmpty() || !store_ || !store_->isOpen()) return false;
+  // 必须是完整详情行（有题面或代码模板），不能把 putList 摘要行当成详情。
   QSqlQuery query(store_->database());
-  query.prepare(QStringLiteral("SELECT fetched_at FROM problem_cache WHERE title_slug = ?"));
+  query.prepare(
+      QStringLiteral("SELECT fetched_at, description, translated_content, code_snippets_json "
+                     "FROM problem_cache WHERE title_slug = ?"));
   query.addBindValue(titleSlug);
   if (!query.exec() || !query.next()) return false;
+  const QString description = query.value(1).toString();
+  const QString translated = query.value(2).toString();
+  const QString snippets = query.value(3).toString();
+  if (description.isEmpty() && translated.isEmpty() &&
+      (snippets.isEmpty() || snippets == QLatin1String("[]")))
+    return false;
   QDateTime fetched;
   if (!parseIso(query.value(0).toString(), &fetched)) return false;
   return fetched.secsTo(QDateTime::currentDateTimeUtc()) < maxAgeHours * 3600;

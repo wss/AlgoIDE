@@ -112,6 +112,21 @@ TEST(ProblemCacheTest, DetailRoundtripPreservesFields) {
   EXPECT_FALSE(cache.hasDetail("missing"));
 }
 
+TEST(ProblemCacheTest, ListRowIsNotTreatedAsCompleteDetail) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("cache_test.db")));
+
+  ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({makeProblem("11", "container-with-most-water")}));
+
+  // putList 只写摘要；不得被当成可跳过远端拉取的详情缓存。
+  EXPECT_FALSE(cache.hasDetail("container-with-most-water"));
+  EXPECT_FALSE(cache.isDetailFresh("container-with-most-water"));
+  EXPECT_FALSE(cache.detail("container-with-most-water").isValid());
+}
+
 TEST(ProblemCacheTest, ClearRemovesRowsAndFreshness) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());

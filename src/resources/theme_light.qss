@@ -157,6 +157,23 @@ QToolButton#primaryToolButton:pressed {
     background-color: #333333;
 }
 
+QToolButton#accountToolButton {
+    border: 1px solid #D0D0CC;
+    color: #5A5A54;
+    padding: 5px 12px;
+}
+
+QToolButton#accountToolButton:hover {
+    border-color: #1A1A1A;
+    color: #1A1A1A;
+    background-color: #FFFFFF;
+}
+
+QToolButton#accountToolButton[networkError="true"] {
+    border-color: #F85149;
+    color: #1A1A1A;
+}
+
 QTabWidget::pane {
     border-top: 1px solid #D8D8D4;
     background-color: #FAFAF8;

@@ -6,6 +6,7 @@ class QAction;
 class QEvent;
 class QObject;
 class QSplitter;
+class QToolButton;
 
 namespace alg {
 class ProblemsPanel;
@@ -43,10 +44,12 @@ class MainWindow : public QMainWindow {
   void setSessionStatus(const QString& username);
   void setToolchainStatus(const QString& text);
   void setNetworkStatus(const QString& text);
+  void setNetworkErrorActive(bool active);
 
  signals:
   void loginRequested();
   void logoutRequested();
+  void networkRetryRequested();
   void runRequested(const QString& customInput);
   void testRequested();
 
@@ -55,6 +58,7 @@ class MainWindow : public QMainWindow {
 
  private:
   void buildUi();
+  void updateAccountButtonIcon(bool networkError);
 
   alg::ProblemsPanel* problemsPanel_ = nullptr;
   alg::ProblemDetailPanel* detailPanel_ = nullptr;
@@ -67,6 +71,8 @@ class MainWindow : public QMainWindow {
   alg::StatusBar* statusBar_ = nullptr;
   QSplitter* topSplitter_ = nullptr;
   QSplitter* verticalSplitter_ = nullptr;
+  QToolButton* accountButton_ = nullptr;
   QAction* loginAction_ = nullptr;
   QAction* logoutAction_ = nullptr;
+  QAction* retryNetworkAction_ = nullptr;
 };

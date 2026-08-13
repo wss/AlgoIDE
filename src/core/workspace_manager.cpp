@@ -64,6 +64,16 @@ Workspace WorkspaceManager::createWorkspace(const ProblemDetail& detail) {
       writeMetadata(ws);
       upsertRow(ws);
     }
+    // 历史 bug：列表缓存被误当成详情时会写成空模板；有真实 snippet 时补写一次。
+    const QString sol = solutionPath(ws);
+    const QByteArray existing = readFile(sol).trimmed();
+    const QString starter = cppStarterCode(detail);
+    const QByteArray placeholder = QByteArrayLiteral("class Solution {};");
+    if ((existing.isEmpty() || existing == placeholder) &&
+        starter.trimmed().toUtf8() != placeholder) {
+      writeTextFile(sol, starter.toUtf8());
+    }
+    writeSampleCase(ws, detail);
     return ws;
   }
 

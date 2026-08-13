@@ -61,11 +61,12 @@ void ProblemService::fetchListInternal() {
         emit listReady(page);
         return;
       }
-      // 在线失败/空响应：读缓存兜底（离线浏览，AC-03）。
+      // 在线失败/空响应：读缓存兜底（离线浏览，AC-03）；仍发 networkFailed 以便 UI 提示重试。
       if (cache_) {
         const auto problems = cache_->list();
         if (!problems.isEmpty()) {
           emit listReady(ProblemListPage{0, problems});
+          emit networkFailed(static_cast<int>(err::Code::Network));
           return;
         }
       }

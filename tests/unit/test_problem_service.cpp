@@ -33,7 +33,13 @@ ProblemDetail makeDetail(const QString& slug) {
   d.title = slug;
   d.titleSlug = slug;
   d.difficulty = "Easy";
+  d.content = "<p>desc</p>";
   d.metaData = "{}";
+  alg::CodeSnippet s;
+  s.lang = "C++";
+  s.langSlug = "cpp";
+  s.code = "class Solution { public: };";
+  d.codeSnippets = {s};
   return d;
 }
 
@@ -196,11 +202,35 @@ TEST(ProblemServiceTest, FallsBackToStaleCacheWhenRemoteListEmpty) {
   FakeProvider offline;  // 远端失败（空结果）
   alg::ProblemService second(&offline, &cache);
   QSignalSpy spy(&second, &alg::ProblemService::listReady);
+  QSignalSpy failSpy(&second, &alg::ProblemService::networkFailed);
   second.refreshList();
   ASSERT_TRUE(spy.wait(2000));
   EXPECT_EQ(offline.listCalls, 1);
   ASSERT_EQ(spy.count(), 1);
   EXPECT_EQ(spy.at(0).at(0).value<alg::ProblemListPage>().problems.size(), 1);
+  ASSERT_EQ(failSpy.count(), 1);
+}
+
+TEST(ProblemServiceTest, OpenProblemFetchesWhenOnlyListCacheExists) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({makeProblem("11", "container-with-most-water")}));
+
+  FakeProvider online;
+  online.detailResult = makeDetail("container-with-most-water");
+  online.detailResult.frontendId = "11";
+  online.detailResult.questionId = "11";
+  online.detailResult.titleSlug = "container-with-most-water";
+  alg::ProblemService service(&online, &cache);
+  QSignalSpy spy(&service, &alg::ProblemService::detailReady);
+  service.openProblem("container-with-most-water");
+  ASSERT_TRUE(spy.wait(2000));
+  EXPECT_EQ(online.detailCalls, 1);
+  ASSERT_EQ(spy.count(), 1);
+  EXPECT_FALSE(spy.at(0).at(0).value<alg::ProblemDetail>().codeSnippets.isEmpty());
 }
 
 TEST(ProblemServiceTest, OpenProblemFallsBackToPersistentCacheWhenRemoteFails) {

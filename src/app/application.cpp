@@ -144,17 +144,21 @@ int Application::run(int argc, char* argv[]) {
         window.testPanel()->setCaseCount(expectedOutputs.size());
       });
 
-  // 错误横幅：网络失败提示 + 立即重试（TDD 6.10）
-  QObject::connect(
-      &problemService, &alg::ProblemService::networkFailed, window.errorBanner(),
-      [&window](int errorCode) {
-        if (errorCode == static_cast<int>(alg::err::Code::SessionExpired))
-          window.errorBanner()->showToast(MainWindow::tr("登录已过期，请重新登录"));
-        else
-          window.errorBanner()->showError(MainWindow::tr("网络请求失败，已展示本地缓存内容"));
-      });
-  QObject::connect(window.errorBanner(), &alg::ErrorBanner::retryRequested, &problemService,
+  // 网络失败：短 toast（无重试）+ 账号下拉「立即重试」；Session 过期不走网络重试
+  QObject::connect(&problemService, &alg::ProblemService::networkFailed, &app,
+                   [&window](int errorCode) {
+                     if (errorCode == static_cast<int>(alg::err::Code::SessionExpired)) {
+                       window.errorBanner()->showToast(MainWindow::tr("登录已过期，请重新登录"));
+                       return;
+                     }
+                     window.errorBanner()->showToast(
+                         MainWindow::tr("网络请求失败，已展示本地缓存内容"));
+                     window.setNetworkErrorActive(true);
+                   });
+  QObject::connect(&window, &MainWindow::networkRetryRequested, &problemService,
                    &alg::ProblemService::refreshList);
+  QObject::connect(&problemService, &alg::ProblemService::listReady, &window,
+                   [&window](const alg::ProblemListPage&) { window.setNetworkErrorActive(false); });
 
   // 工具链状态 → 状态栏 + 遮罩（TDD 6.10）
   const auto applyToolchain = [&window](const alg::ToolchainInfo& info) {
