@@ -29,7 +29,9 @@ ProblemDetail makeDetail(const QString& slug) {
   d.titleSlug = slug;
   d.difficulty = "Easy";
   d.sampleTestCase = "[2,7,11,15]\n9";
-  d.metaData = "{\"name\":\"twoSum\"}";
+  d.metaData =
+      "{\"name\":\"twoSum\",\"params\":[{\"name\":\"nums\",\"type\":\"integer[]\"},"
+      "{\"name\":\"target\",\"type\":\"integer\"}],\"return\":{\"type\":\"integer[]\"}}";
   CodeSnippet s;
   s.lang = "C++";
   s.langSlug = "cpp";
@@ -174,6 +176,55 @@ TEST(WorkspaceManagerTest, DisableCaseRenamesFile) {
   EXPECT_TRUE(enabled.enabled);
 }
 
+TEST(WorkspaceManagerTest, DisabledSampleCaseNotRecreatedOnReopen) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  ProblemDetail d = makeDetail("two-sum");
+  d.examples = {{"[2,7,11,15]\n9", "[0,1]"}};
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(d);
+  ASSERT_TRUE(manager.setCaseEnabled(ws, "case_001", false));
+
+  // 重新打开（createWorkspace 复用）：停用的示例用例不得被重建为 .in
+  const auto ws2 = manager.createWorkspace(d);
+  EXPECT_FALSE(QFileInfo::exists(manager.testsDir(ws2) + "/case_001.in"));
+  EXPECT_TRUE(QFileInfo::exists(manager.testsDir(ws2) + "/case_001.in.disabled"));
+  // 停用期间期望输出仍被回填，启用后即可比对
+  EXPECT_EQ(readFile(manager.testsDir(ws2) + "/case_001.out").trimmed(), "[0,1]");
+  const auto cases = manager.loadCases(ws2);
+  ASSERT_EQ(cases.size(), 1);
+  EXPECT_FALSE(cases.at(0).enabled);
+}
+
+TEST(WorkspaceManagerTest, RepairsConflictingCaseFilesByMetaAuthority) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(makeDetail("two-sum"));
+  // 模拟历史损坏：meta enabled=false 但 .in 与 .in.disabled 并存
+  //（停用后旧版本 writeSampleCase 曾重建 .in）
+  QFile m(manager.testsDir(ws) + "/case_001.meta.json");
+  ASSERT_TRUE(m.open(QIODevice::WriteOnly));
+  m.write("{\"source\":\"sample\",\"enabled\":false}");
+  m.close();
+  QFile f(manager.testsDir(ws) + "/case_001.in.disabled");
+  ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+  f.write("[2,7,11,15]\n9\n");
+  f.close();
+
+  const auto cases = manager.loadCases(ws);
+  ASSERT_EQ(cases.size(), 1);
+  EXPECT_FALSE(cases.at(0).enabled);          // meta enabled=false 为权威
+  EXPECT_TRUE(QFileInfo::exists(manager.testsDir(ws) + "/case_001.in.disabled"));
+  EXPECT_FALSE(QFileInfo::exists(manager.testsDir(ws) + "/case_001.in"));  // 矛盾 .in 已修复
+}
+
 TEST(WorkspaceManagerTest, DeleteCaseRemovesFilesAndRow) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
@@ -233,6 +284,62 @@ TEST(WorkspaceManagerTest, CreateWorkspaceCreatesLayout) {
   EXPECT_EQ(meta.value("language").toString(), "cpp");
   EXPECT_EQ(meta.value("mode").toString(), "auto");
   EXPECT_EQ(meta.value("templateVersion").toInt(), 1);
+}
+
+TEST(WorkspaceManagerTest, GeneratesDriverAndCopiesLcSupport) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(makeDetail("two-sum"));
+  ASSERT_TRUE(ws.isValid());
+
+  // TDD 6.4.2：选题自动生成 main.cpp（签名驱动）+ 分发 lc_support.h
+  const QString mainCpp = readFile(ws.path + "/main.cpp");
+  EXPECT_TRUE(mainCpp.contains("lc::CaseReader"));
+  EXPECT_TRUE(mainCpp.contains("twoSum"));
+  EXPECT_TRUE(mainCpp.contains("#include \"solution.cpp\""));
+  EXPECT_TRUE(QFileInfo::exists(ws.path + "/lc_support.h"));
+  EXPECT_EQ(ws.mode, "auto");
+}
+
+TEST(WorkspaceManagerTest, ManualModeFallbackWhenMetadataInvalid) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  ProblemDetail d = makeDetail("manual-fallback");
+  d.metaData.clear();  // 无 metaData → 生成器回退 Manual Mode
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(d);
+  ASSERT_TRUE(ws.isValid());
+
+  EXPECT_TRUE(readFile(ws.path + "/main.cpp").contains("Manual Mode"));
+  EXPECT_EQ(ws.mode, "manual");
+  const QJsonObject meta =
+      QJsonDocument::fromJson(readFile(ws.path + "/metadata.json").toUtf8()).object();
+  EXPECT_EQ(meta.value("mode").toString(), "manual");
+}
+
+TEST(WorkspaceManagerTest, DoesNotOverwriteUserMainCpp) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(makeDetail("two-sum"));
+
+  QFile f(ws.path + "/main.cpp");
+  ASSERT_TRUE(f.open(QIODevice::WriteOnly | QIODevice::Append));
+  f.write("\n// user driver edit\n");
+  f.close();
+
+  const auto ws2 = manager.createWorkspace(makeDetail("two-sum"));
+  EXPECT_TRUE(readFile(ws2.path + "/main.cpp").contains("user driver edit"));
 }
 
 TEST(WorkspaceManagerTest, RecreateDoesNotOverwriteUserCode) {

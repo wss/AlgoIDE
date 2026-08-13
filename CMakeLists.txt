@@ -72,6 +72,8 @@ add_library(algoide_core STATIC
 target_include_directories(algoide_core PUBLIC src)
 target_link_libraries(algoide_core PUBLIC Qt6::Core Qt6::Network Qt6::Concurrent Qt6::Sql spdlog::spdlog_header_only)
 target_compile_definitions(algoide_core PUBLIC SPDLOG_HEADER_ONLY)
+# WorkspaceManager 从随包资源分发 lc_support.h 到工作区（TDD 6.4.2）
+target_compile_definitions(algoide_core PRIVATE ALGOIDE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(WIN32)
   # SecureStorage 使用 Windows DPAPI（CryptProtectData，TDD 6.1）

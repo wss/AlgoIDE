@@ -64,6 +64,9 @@ class WorkspaceManager {
   bool upsertRow(const Workspace& ws) const;
   static QString cppStarterCode(const ProblemDetail& detail);
   bool writeSampleCase(const Workspace& ws, const ProblemDetail& detail) const;
+  // 选题驱动文件（TDD 6.4.2）：main.cpp 缺失时按签名生成（不覆盖用户手写），
+  // lc_support.h 缺失时从随包资源复制；mode（auto/manual）变化时回写 metadata。
+  void prepareDriverFiles(const QString& dir, const ProblemDetail& detail, Workspace* ws) const;
   void syncCaseRow(const Workspace& ws, const TestCase& c) const;
   void deleteCaseRow(const Workspace& ws, const QString& file) const;
 

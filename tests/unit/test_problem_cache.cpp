@@ -136,6 +136,29 @@ TEST(ProblemCacheTest, DetailRoundtripPreservesExamples) {
   EXPECT_EQ(out.sampleTestCase, "[2,7,11,15]\n9");
 }
 
+TEST(ProblemCacheTest, V1ExamplesJsonForcesRefreshOnce) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("cache_test.db")));
+
+  ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putDetail(makeDetail("two-sum")));
+  EXPECT_TRUE(cache.isDetailFresh("two-sum"));
+
+  // M2 旧数据：v1 格式（纯输入字符串数组，无期望输出）→ 视为过期，触发重拉回填（AC-05）
+  ASSERT_TRUE(store.exec(
+      QStringLiteral("UPDATE problem_cache SET examples_json='[\"nums = 9\"]'"
+                     " WHERE title_slug='two-sum'")));
+  EXPECT_FALSE(cache.isDetailFresh("two-sum"));
+
+  // v2 格式（对象数组）即使输出为空也视为已迁移，避免每次打开都刷新
+  ASSERT_TRUE(store.exec(
+      QStringLiteral("UPDATE problem_cache SET examples_json='[{\"input\":\"nums = 9\","
+                     "\"output\":\"\"}]' WHERE title_slug='two-sum'")));
+  EXPECT_TRUE(cache.isDetailFresh("two-sum"));
+}
+
 TEST(ProblemCacheTest, ListRowIsNotTreatedAsCompleteDetail) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());

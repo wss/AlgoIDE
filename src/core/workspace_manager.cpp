@@ -7,13 +7,13 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QMap>
 #include <QRegularExpression>
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
 
 #include "common/test_case.h"
+#include "core/test_driver/test_driver_generator.h"
 #include "infra/log_service.h"
 #include "infra/sqlite_store.h"
 
@@ -77,7 +77,13 @@ Workspace WorkspaceManager::createWorkspace(const ProblemDetail& detail) {
         starter.trimmed().toUtf8() != placeholder) {
       writeTextFile(sol, starter.toUtf8());
     }
+    // 旧 metadata 无 questionId（提交接口需要）：用详情回填一次
+    if (ws.questionId.isEmpty() && !detail.questionId.isEmpty()) {
+      ws.questionId = detail.questionId;
+      writeMetadata(ws);
+    }
     writeSampleCase(ws, detail);
+    prepareDriverFiles(dir, detail, &ws);
     return ws;
   }
 
@@ -87,10 +93,52 @@ Workspace WorkspaceManager::createWorkspace(const ProblemDetail& detail) {
   if (!QFileInfo::exists(solutionPath(ws)))
     writeTextFile(solutionPath(ws), cppStarterCode(detail).toUtf8());
   writeSampleCase(ws, detail);
+  prepareDriverFiles(dir, detail, &ws);
   writeMetadata(ws);
   upsertRow(ws);
   LOG_INFO("workspace created: {}", dir.toStdString());
   return ws;
+}
+
+// 选题驱动文件（TDD 6.4.2）：
+// - main.cpp 缺失时按 metaData 签名生成测试驱动（Manual Mode 回退占位）；
+//   已存在时不覆盖（用户手写内容受保护）；
+// - lc_support.h 缺失时从随包资源复制到工作区根（驱动 #include "lc_support.h" 依赖）。
+void WorkspaceManager::prepareDriverFiles(const QString& dir, const ProblemDetail& detail,
+                                          Workspace* ws) const {
+  if (!ws) return;
+
+  const QString lcTarget = dir + QStringLiteral("/lc_support.h");
+  if (!QFileInfo::exists(lcTarget)) {
+#ifndef ALGOIDE_SOURCE_DIR
+#error "ALGOIDE_SOURCE_DIR 未定义（CMake 注入）"
+#endif
+    const QString bundled =
+        QString::fromUtf8(ALGOIDE_SOURCE_DIR) + QStringLiteral("/src/resources/lc_support.h");
+    if (QFileInfo::exists(bundled)) {
+      QFile::copy(bundled, lcTarget);
+      LOG_INFO("lc_support.h copied into workspace: {}", dir.toStdString());
+    } else {
+      LOG_WARN("bundled lc_support.h not found: {}", bundled.toStdString());
+    }
+  }
+
+  const QString mainPath = dir + QStringLiteral("/main.cpp");
+  if (QFileInfo::exists(mainPath)) return;
+
+  const alg::test_driver::GeneratedDriver driver =
+      alg::test_driver::TestDriverGenerator::generateFromMetadata(detail.metaData);
+  if (!writeTextFile(mainPath, driver.source.toUtf8())) {
+    LOG_WARN("main.cpp write failed: {}", mainPath.toStdString());
+    return;
+  }
+  if (!driver.mode.isEmpty() && ws->mode != driver.mode) {
+    ws->mode = driver.mode;
+    writeMetadata(*ws);
+  }
+  LOG_INFO("main.cpp generated (mode={}): {}", driver.mode.toStdString(), dir.toStdString());
+  if (driver.mode == QStringLiteral("manual"))
+    LOG_WARN("manual mode fallback: {}", driver.error.toStdString());
 }
 
 bool WorkspaceManager::openWorkspace(const QString& titleSlug, Workspace* out) const {
@@ -221,26 +269,35 @@ bool WorkspaceManager::writeSampleCase(const Workspace& ws, const ProblemDetail&
     ++idx;
     const QString base = dir + QStringLiteral("/case_%1").arg(idx, 3, 10, QLatin1Char('0'));
     const QString inPath = base + QStringLiteral(".in");
+    const QString disabledPath = inPath + QStringLiteral(".disabled");
     const QString outPath = base + QStringLiteral(".out");
     const QString metaPath = base + QStringLiteral(".meta.json");
 
-    // .in 已存在不覆盖（用户可能改过输入）；期望输出为空时用解析结果回填（M3，AC-05）。
-    if (!QFileInfo::exists(inPath)) {
-      QByteArray input = ex.input.toUtf8();
-      if (!input.endsWith('\n')) input += '\n';
-      if (!writeTextFile(inPath, input)) return false;
-    }
+    // 用户自定义用例（source=custom）不干预；示例用例尊重停用态（disabled 时不重建 .in）。
+    const QJsonObject meta =
+        QJsonDocument::fromJson(readFile(metaPath)).object();
+    if (!meta.isEmpty() && meta.value("source").toString() != QStringLiteral("sample")) continue;
+
+    // 期望输出为空时用解析结果回填（M3，AC-05）；停用用例也回填，启用后即可用。
     if (!QFileInfo::exists(outPath) || readFile(outPath).trimmed().isEmpty()) {
       QByteArray output = ex.output.toUtf8();
       if (!output.isEmpty() && !output.endsWith('\n')) output += '\n';
       if (!writeTextFile(outPath, output)) return false;
     }
+    if (QFileInfo::exists(disabledPath)) continue;
+
+    // .in 已存在不覆盖（用户可能改过输入）。
+    if (!QFileInfo::exists(inPath)) {
+      QByteArray input = ex.input.toUtf8();
+      if (!input.endsWith('\n')) input += '\n';
+      if (!writeTextFile(inPath, input)) return false;
+    }
     if (!QFileInfo::exists(metaPath)) {
-      const QJsonObject meta{
+      const QJsonObject sampleMeta{
           {"source", "sample"},
           {"enabled", true},
       };
-      writeTextFile(metaPath, QJsonDocument(meta).toJson(QJsonDocument::Indented));
+      writeTextFile(metaPath, QJsonDocument(sampleMeta).toJson(QJsonDocument::Indented));
     }
   }
   return true;
@@ -249,46 +306,56 @@ bool WorkspaceManager::writeSampleCase(const Workspace& ws, const ProblemDetail&
 // --- 用例管理（PRD 8.5 / TDD 8.2：tests/ 文件为权威存储，test_case 表为 UI 索引） ---
 
 QVector<TestCase> WorkspaceManager::loadCases(const Workspace& ws) const {
-  QMap<QString, TestCase> byFile;
-  const QDir dir(testsDir(ws));
   // 注意：QDir 通配 case_*.in 会误匹配 case_NNN.in.disabled（* 可跨点号），
-  // 因此用正则精确过滤两种文件名。
-  const auto listCaseFiles = [&](bool disabled) {
-    QStringList names;
-    const QRegularExpression re(disabled ? QStringLiteral("^case_\\d+\\.in\\.disabled$")
-                                         : QStringLiteral("^case_\\d+\\.in$"));
+  // 因此用正则精确枚举 case_NNN 基名；meta.json 的 enabled 为权威，
+  // 与文件扩展名矛盾时自修复（.in 与 .in.disabled 并存等）。
+  QStringList bases;
+  {
+    const QDir dir(testsDir(ws));
+    const QRegularExpression caseRe(QStringLiteral("^(case_\\d+)\\.in(?:\\.disabled)?$"));
     QDirIterator it(dir.path(), QDir::Files);
     while (it.hasNext()) {
       it.next();
-      if (re.match(it.fileName()).hasMatch()) names << it.fileName();
+      const QRegularExpressionMatch m = caseRe.match(it.fileName());
+      if (m.hasMatch() && !bases.contains(m.captured(1))) bases << m.captured(1);
     }
-    names.sort();
-    return names;
-  };
-  const auto collect = [&](const QStringList& names, bool disabled) {
-    for (const QString& name : names) {
-      TestCase c;
-      const QString suffix = disabled ? QStringLiteral(".in.disabled") : QStringLiteral(".in");
-      c.file = name.left(name.size() - suffix.size());
-      c.enabled = !disabled;
-      c.source = QStringLiteral("custom");
-      const QJsonDocument meta =
-          QJsonDocument::fromJson(readFile(dir.filePath(c.file + QStringLiteral(".meta.json"))));
-      if (meta.isObject())
-        c.source = meta.object().value("source").toString(QStringLiteral("custom"));
-      c.input = QString::fromUtf8(readFile(dir.filePath(name)));
-      c.expectedOutput = QString::fromUtf8(readFile(dir.filePath(c.file + QStringLiteral(".out"))));
-      byFile.insert(c.file, std::move(c));
-    }
-  };
-  collect(listCaseFiles(/*disabled=*/false), /*disabled=*/false);
-  collect(listCaseFiles(/*disabled=*/true), /*disabled=*/true);
+    bases.sort();
+  }
 
   QVector<TestCase> cases;
-  cases.reserve(byFile.size());
-  for (auto it = byFile.cbegin(); it != byFile.cend(); ++it) {
-    syncCaseRow(ws, it.value());  // 表索引修复（以文件为准）
-    cases.push_back(it.value());
+  cases.reserve(bases.size());
+  const QString dir = testsDir(ws);
+  for (const QString& base : bases) {
+    const bool hasIn = QFileInfo::exists(dir + QStringLiteral("/") + base + QStringLiteral(".in"));
+    const bool hasDisabled =
+        QFileInfo::exists(dir + QStringLiteral("/") + base + QStringLiteral(".in.disabled"));
+
+    TestCase c;
+    c.file = base;
+    c.enabled = hasIn;  // meta 缺失时以文件状态为准
+    c.source = QStringLiteral("custom");
+    const QJsonDocument meta =
+        QJsonDocument::fromJson(readFile(dir + QStringLiteral("/") + base + QStringLiteral(".meta.json")));
+    if (meta.isObject()) {
+      c.enabled = meta.object().value("enabled").toBool(c.enabled);
+      c.source = meta.object().value("source").toString(QStringLiteral("custom"));
+    }
+    // 自修复：meta enabled 为权威，删除矛盾文件
+    if (c.enabled && hasDisabled) {
+      QFile::remove(dir + QStringLiteral("/") + base + QStringLiteral(".in.disabled"));
+      LOG_WARN("case file repaired: removed stale {}", (base + ".in.disabled").toStdString());
+    }
+    if (!c.enabled && hasIn) {
+      QFile::remove(dir + QStringLiteral("/") + base + QStringLiteral(".in"));
+      LOG_WARN("case file repaired: removed stale {}", (base + ".in").toStdString());
+    }
+    const QString activeName = c.enabled ? base + QStringLiteral(".in")
+                                         : base + QStringLiteral(".in.disabled");
+    c.input = QString::fromUtf8(readFile(dir + QStringLiteral("/") + activeName));
+    c.expectedOutput =
+        QString::fromUtf8(readFile(dir + QStringLiteral("/") + base + QStringLiteral(".out")));
+    syncCaseRow(ws, c);  // 表索引修复（以文件为准）
+    cases.push_back(std::move(c));
   }
   return cases;
 }

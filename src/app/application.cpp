@@ -152,6 +152,7 @@ int Application::run(int argc, char* argv[]) {
       expectedOutputs << c.expectedOutput.trimmed();
       expectedCaseIds << c.file;
     }
+    LOG_INFO("cases reloaded: total={} enabled={}", cases.size(), expectedOutputs.size());
     window.testPanel()->setCaseCount(expectedOutputs.size());
   };
   QObject::connect(
@@ -173,6 +174,8 @@ int Application::run(int argc, char* argv[]) {
                      if (toSave.file.isEmpty())
                        toSave.file = workspaceManager.nextCaseFile(*currentWorkspace);
                      if (toSave.source.isEmpty()) toSave.source = QStringLiteral("custom");
+                     LOG_INFO("case save: file={} enabled={}", toSave.file.toStdString(),
+                              toSave.enabled);
                      if (!workspaceManager.saveCase(*currentWorkspace, toSave)) {
                        window.errorBanner()->showToast(MainWindow::tr("用例保存失败"));
                        return;
@@ -182,12 +185,14 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(window.testPanel(), &alg::TestPanel::caseDeleteRequested, &app,
                    [&](const QString& file) {
                      if (!currentWorkspace->isValid()) return;
+                     LOG_INFO("case delete: file={}", file.toStdString());
                      workspaceManager.deleteCase(*currentWorkspace, file);
                      reloadCases();
                    });
   QObject::connect(window.testPanel(), &alg::TestPanel::caseToggleRequested, &app,
                    [&](const QString& file, bool enabled) {
                      if (!currentWorkspace->isValid()) return;
+                     LOG_INFO("case toggle: file={} enabled={}", file.toStdString(), enabled);
                      workspaceManager.setCaseEnabled(*currentWorkspace, file, enabled);
                      reloadCases();
                    });
@@ -240,6 +245,9 @@ int Application::run(int argc, char* argv[]) {
     window.editor()->save();
     pendingRun->mode = mode;
     pendingRun->stdinData = stdinData;
+    LOG_INFO("start run: mode={} workspace={} stdin={} bytes",
+             mode == alg::RunMode::Run ? "run" : "test", currentWorkspace->path.toStdString(),
+             stdinData.size());
     compilerService.build(currentWorkspace->path);
   };
   // M3：提交前自动本地测试的挂起标记 + 执行提交（TDD 6.9 / 9.4）
@@ -263,12 +271,16 @@ int Application::run(int argc, char* argv[]) {
     s.titleSlug = currentWorkspace->titleSlug;
     s.questionId = questionId;
     s.code = window.editor()->toPlainText();  // 只提交 solution.cpp（TDD 6.9）
+    LOG_INFO("submit: slug={} questionId={} code={} bytes", s.titleSlug.toStdString(),
+             s.questionId.toStdString(), s.code.size());
     submissionService.submit(s, currentWorkspace->problemId,
                              workspaceManager.workspaceDbId(currentWorkspace->problemId));
   };
   QObject::connect(&compilerService, &alg::CompilerService::compileFinished, &app,
                    [&](const alg::BuildResult& build) {
                      if (!currentWorkspace->isValid()) return;
+                     LOG_INFO("compile finished: success={} exit={} ms={}",
+                              build.success, build.exitCode, build.durationMs);
                      if (!build.success) {
                        window.outputPanel()->showBuildResult(build);
                        // 提交前自动本地测试被编译失败打断 → 取消本次提交
@@ -286,6 +298,8 @@ int Application::run(int argc, char* argv[]) {
                    });
   QObject::connect(&runnerEngine, &alg::RunnerEngine::runFinished, &app,
                    [&](const alg::RunResult& run) {
+                     LOG_INFO("run finished: exit={} ms={} timedOut={}", run.exitCode,
+                              run.durationMs, run.timedOut);
                      window.outputPanel()->showRunResult(run);
                      if (pendingRun->mode == alg::RunMode::Test)
                        testEngine.runAll(run, expectedOutputs, expectedCaseIds);
@@ -293,6 +307,11 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(
       &testEngine, &alg::TestEngine::finished, &app,
       [&](QVector<alg::TestResult> results) {
+        int passed = 0;
+        for (const alg::TestResult& r : results)
+          if (r.passed) ++passed;
+        LOG_INFO("test finished: {}/{} passed ({} cases)", passed, results.size(),
+                 expectedCaseIds.size());
         window.testPanel()->setResults(results);
         // 提交前自动本地测试（PRD 8.6）：全过直接提交，有失败先确认
         if (!*pendingSubmitAfterTest) return;
@@ -311,6 +330,9 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(&window, &MainWindow::runRequested, &app,
                    [&](const QString& input) { startRun(alg::RunMode::Run, input.toUtf8()); });
   QObject::connect(&window, &MainWindow::testRequested, &app,
+                   [&]() { startRun(alg::RunMode::Test, QByteArray()); });
+  // TestPanel 自带“运行全部用例”按钮走同一条 Test 链路（M3 接线修复）
+  QObject::connect(window.testPanel(), &alg::TestPanel::testRequested, &app,
                    [&]() { startRun(alg::RunMode::Test, QByteArray()); });
   QObject::connect(window.outputPanel(), &alg::OutputPanel::errorClicked, window.editor(),
                    &alg::CodeEditorView::locateError);

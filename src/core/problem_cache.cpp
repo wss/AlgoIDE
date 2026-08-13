@@ -217,8 +217,8 @@ bool ProblemCache::isDetailFresh(const QString& titleSlug, int maxAgeHours) cons
   // 必须是完整详情行（有题面或代码模板），不能把 putList 摘要行当成详情。
   QSqlQuery query(store_->database());
   query.prepare(
-      QStringLiteral("SELECT fetched_at, description, translated_content, code_snippets_json "
-                     "FROM problem_cache WHERE title_slug = ?"));
+      QStringLiteral("SELECT fetched_at, description, translated_content, code_snippets_json,"
+                     " examples_json FROM problem_cache WHERE title_slug = ?"));
   query.addBindValue(titleSlug);
   if (!query.exec() || !query.next()) return false;
   const QString description = query.value(1).toString();
@@ -227,6 +227,18 @@ bool ProblemCache::isDetailFresh(const QString& titleSlug, int maxAgeHours) cons
   if (description.isEmpty() && translated.isEmpty() &&
       (snippets.isEmpty() || snippets == QLatin1String("[]")))
     return false;
+  // M3 迁移：v1 格式 examples_json（纯输入字符串数组，无期望输出）视为过期，
+  // 触发一次重新拉取以经 exampleTestcaseList + <pre> 解析回填期望输出（AC-05）。
+  // v2（[{"input","output"}]）无论输出是否为空都视为已迁移，避免反复刷新。
+  const QString examplesJson = query.value(4).toString();
+  if (!examplesJson.isEmpty()) {
+    QJsonParseError pe;
+    const QJsonDocument doc = QJsonDocument::fromJson(examplesJson.toUtf8(), &pe);
+    if (pe.error == QJsonParseError::NoError && doc.isArray() && !doc.array().isEmpty()) {
+      const QJsonValue first = doc.array().first();
+      if (!first.isObject()) return false;  // v1 字符串数组 → 需要刷新
+    }
+  }
   QDateTime fetched;
   if (!parseIso(query.value(0).toString(), &fetched)) return false;
   return fetched.secsTo(QDateTime::currentDateTimeUtc()) < maxAgeHours * 3600;

@@ -12,6 +12,8 @@
 #include <QPromise>
 #include <QtConcurrent/QtConcurrent>
 
+#include "infra/log_service.h"
+
 namespace alg {
 
 namespace {
@@ -83,6 +85,7 @@ QFuture<HttpResponse> NetworkClient::send(const QString& url, const QJsonDocumen
 
   QNetworkRequest req{QUrl(url)};
   configureRequest(req, isPost);
+  LOG_DEBUG("http {} {}", isPost ? "POST" : "GET", url.toStdString());
 
   QNetworkReply* reply =
       isPost ? nam_->post(req, jsonBody.toJson(QJsonDocument::Compact)) : nam_->get(req);
@@ -109,6 +112,8 @@ QFuture<HttpResponse> NetworkClient::send(const QString& url, const QJsonDocumen
       r.body = reply->readAll();
       r.error = reply->error() == QNetworkReply::NoError ? QString() : reply->errorString();
       r.errorCode = classifyError(r.httpStatus, reply->error());
+      LOG_DEBUG("http done: status={} body={} bytes url={}", r.httpStatus, r.body.size(),
+                reply->url().toString().toStdString());
       if (r.errorCode == err::Code::SessionExpired) emit sessionExpiredDetected();
     }
     resolve(r);

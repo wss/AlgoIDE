@@ -21,7 +21,11 @@ void LogService::init(const QString& log_dir) {
 
   auto logger = std::make_shared<spdlog::logger>("algoide", spdlog::sinks_init_list{console, file});
   logger->set_pattern(kPattern);
+#ifdef QT_DEBUG
+  logger->set_level(spdlog::level::debug);  // 开发构建：输出 DEBUG 级运行时日志
+#else
   logger->set_level(spdlog::level::info);
+#endif
   logger->flush_on(spdlog::level::info);
   spdlog::set_default_logger(logger);
 }
