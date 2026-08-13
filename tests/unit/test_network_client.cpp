@@ -183,4 +183,51 @@ TEST(NetworkClientTest, EmptyProviderOmitsCookieHeader) {
                    .contains(QStringLiteral("Cookie:"), Qt::CaseInsensitive));
 }
 
+// M3（TDD 6.2.1 联调）：POST 附加浏览器级请求头 Origin / Referer（probe 已示范）。
+TEST(NetworkClientTest, PostAddsBrowserHeaders) {
+  HttpServer srv;
+  ASSERT_TRUE(srv.listen());
+
+  NetworkClient client;
+  const auto r = waitFor(client.postJson(
+      QStringLiteral("http://127.0.0.1:%1/problems/two-sum/submit/").arg(srv.port()),
+      QJsonDocument(QJsonObject{{"lang", "cpp"}})));
+  EXPECT_EQ(r.errorCode, Code::Ok);
+  const QString req = QString::fromUtf8(srv.lastRequest());
+  EXPECT_TRUE(req.contains("Origin: http://127.0.0.1", Qt::CaseInsensitive));
+  EXPECT_TRUE(req.contains(QStringLiteral("Referer: http://127.0.0.1:%1/problems/two-sum/submit/")
+                               .arg(srv.port()),
+                           Qt::CaseInsensitive));
+}
+
+TEST(NetworkClientTest, InjectsCsrfTokenOnPost) {
+  HttpServer srv;
+  ASSERT_TRUE(srv.listen());
+
+  NetworkClient client;
+  client.setCsrfTokenProvider([](const QUrl& url) {
+    return url.path().contains("submit") ? QByteArray("tok123") : QByteArray();
+  });
+  const auto r = waitFor(client.postJson(
+      QStringLiteral("http://127.0.0.1:%1/problems/two-sum/submit/").arg(srv.port()),
+      QJsonDocument(QJsonObject{{"lang", "cpp"}})));
+  EXPECT_EQ(r.errorCode, Code::Ok);
+  EXPECT_TRUE(QString::fromUtf8(srv.lastRequest())
+                  .contains("x-csrftoken: tok123", Qt::CaseInsensitive));
+}
+
+TEST(NetworkClientTest, GetOmitsBrowserHeaders) {
+  HttpServer srv;
+  ASSERT_TRUE(srv.listen());
+
+  NetworkClient client;
+  client.setCsrfTokenProvider([](const QUrl&) { return QByteArray("tok"); });
+  const auto r =
+      waitFor(client.get(QStringLiteral("http://127.0.0.1:%1/check/abc").arg(srv.port())));
+  EXPECT_EQ(r.httpStatus, 200);
+  const QString req = QString::fromUtf8(srv.lastRequest());
+  EXPECT_FALSE(req.contains("Origin:", Qt::CaseInsensitive));
+  EXPECT_FALSE(req.contains("x-csrftoken:", Qt::CaseInsensitive));
+}
+
 }  // namespace

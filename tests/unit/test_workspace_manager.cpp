@@ -3,10 +3,13 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSqlQuery>
 #include <QTemporaryDir>
+#include <QVariant>
 
 #include <gtest/gtest.h>
 
+#include "common/test_case.h"
 #include "core/workspace_manager.h"
 #include "infra/sqlite_store.h"
 
@@ -39,6 +42,169 @@ QString readFile(const QString& path) {
   QFile f(path);
   if (!f.open(QIODevice::ReadOnly)) return {};
   return QString::fromUtf8(f.readAll());
+}
+
+TEST(WorkspaceManagerTest, WritesAllExamplesWithExpectedOutputs) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  ProblemDetail d = makeDetail("two-sum");
+  d.examples = {
+      {"[2,7,11,15]\n9", "[0,1]"},
+      {"[3,2,4]\n6", "[1,2]"},
+      {"[3,3]\n6", "[0,1]"},
+  };
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(d);
+  ASSERT_TRUE(ws.isValid());
+
+  EXPECT_TRUE(readFile(manager.testsDir(ws) + "/case_001.in").startsWith("[2,7,11,15]"));
+  EXPECT_EQ(readFile(manager.testsDir(ws) + "/case_001.out").trimmed(), "[0,1]");
+  EXPECT_TRUE(readFile(manager.testsDir(ws) + "/case_002.in").startsWith("[3,2,4]"));
+  EXPECT_EQ(readFile(manager.testsDir(ws) + "/case_002.out").trimmed(), "[1,2]");
+  EXPECT_TRUE(readFile(manager.testsDir(ws) + "/case_003.in").startsWith("[3,3]"));
+  EXPECT_EQ(readFile(manager.testsDir(ws) + "/case_003.out").trimmed(), "[0,1]");
+  EXPECT_TRUE(QFileInfo::exists(manager.testsDir(ws) + "/case_003.meta.json"));
+}
+
+TEST(WorkspaceManagerTest, BackfillsEmptyExpectedOutputOnReopen) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  // 第一次：无 examples（旧行为）→ case_001.out 为空
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws1 = manager.createWorkspace(makeDetail("two-sum"));
+  EXPECT_TRUE(QFileInfo::exists(manager.testsDir(ws1) + "/case_001.out"));
+  EXPECT_TRUE(readFile(manager.testsDir(ws1) + "/case_001.out").trimmed().isEmpty());
+
+  // 第二次：详情带期望输出 → 空 .out 被回填，.in 不被覆盖
+  ProblemDetail d = makeDetail("two-sum");
+  d.examples = {{"[2,7,11,15]\n9", "[0,1]"}};
+  const auto ws2 = manager.createWorkspace(d);
+  EXPECT_EQ(readFile(manager.testsDir(ws2) + "/case_001.in").trimmed(), "[2,7,11,15]\n9");
+  EXPECT_EQ(readFile(manager.testsDir(ws2) + "/case_001.out").trimmed(), "[0,1]");
+}
+
+TEST(WorkspaceManagerTest, CustomCaseCrudRoundtrip) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(makeDetail("two-sum"));
+  const int wsId = manager.workspaceDbId("1");
+  EXPECT_GE(wsId, 1);
+
+  // 初始：sample 用例（makeDetail 无 examples → sampleTestCase 兜底）
+  auto cases = manager.loadCases(ws);
+  ASSERT_EQ(cases.size(), 1);
+  EXPECT_EQ(cases.at(0).file, "case_001");
+  EXPECT_EQ(cases.at(0).source, "sample");
+  EXPECT_TRUE(cases.at(0).enabled);
+
+  // 新增自定义用例
+  alg::TestCase custom;
+  custom.file = manager.nextCaseFile(ws);
+  EXPECT_EQ(custom.file, "case_002");
+  custom.input = "[3,3]\n6";
+  custom.expectedOutput = "[0,1]";
+  custom.source = "custom";
+  ASSERT_TRUE(manager.saveCase(ws, custom));
+
+  cases = manager.loadCases(ws);
+  ASSERT_EQ(cases.size(), 2);
+  EXPECT_EQ(cases.at(1).file, "case_002");
+  EXPECT_EQ(cases.at(1).input.trimmed(), "[3,3]\n6");
+  EXPECT_EQ(cases.at(1).expectedOutput.trimmed(), "[0,1]");
+  EXPECT_TRUE(cases.at(1).enabled);
+
+  // 覆盖编辑
+  custom.expectedOutput = "[1,0]";
+  ASSERT_TRUE(manager.saveCase(ws, custom));
+  cases = manager.loadCases(ws);
+  ASSERT_EQ(cases.size(), 2);
+  EXPECT_EQ(cases.at(1).expectedOutput.trimmed(), "[1,0]");
+
+  // 表索引同步（TDD 8.2：test_case 表为 UI 索引）
+  QSqlQuery query(store.database());
+  query.prepare(
+      QStringLiteral("SELECT COUNT(*) FROM test_case WHERE workspace_id = ? AND file_name = ?"));
+  query.addBindValue(wsId);
+  query.addBindValue("case_002");
+  ASSERT_TRUE(query.exec());
+  ASSERT_TRUE(query.next());
+  EXPECT_EQ(query.value(0).toInt(), 1);
+}
+
+TEST(WorkspaceManagerTest, DisableCaseRenamesFile) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(makeDetail("two-sum"));
+  alg::TestCase custom;
+  custom.file = "case_002";
+  custom.input = "[3,3]\n6";
+  custom.expectedOutput = "[0,1]";
+  ASSERT_TRUE(manager.saveCase(ws, custom));
+
+  // 停用 → .in 改名 .in.disabled（驱动批量扫描只认 *.in）
+  ASSERT_TRUE(manager.setCaseEnabled(ws, "case_002", false));
+  EXPECT_FALSE(QFileInfo::exists(manager.testsDir(ws) + "/case_002.in"));
+  EXPECT_TRUE(QFileInfo::exists(manager.testsDir(ws) + "/case_002.in.disabled"));
+  auto cases = manager.loadCases(ws);
+  ASSERT_EQ(cases.size(), 2);
+  const auto& disabled =
+      cases.at(0).file == "case_002" ? cases.at(0) : cases.at(1);
+  EXPECT_FALSE(disabled.enabled);
+
+  // 恢复启用 → 改回 .in
+  ASSERT_TRUE(manager.setCaseEnabled(ws, "case_002", true));
+  EXPECT_TRUE(QFileInfo::exists(manager.testsDir(ws) + "/case_002.in"));
+  EXPECT_FALSE(QFileInfo::exists(manager.testsDir(ws) + "/case_002.in.disabled"));
+  cases = manager.loadCases(ws);
+  const auto& enabled = cases.at(0).file == "case_002" ? cases.at(0) : cases.at(1);
+  EXPECT_TRUE(enabled.enabled);
+}
+
+TEST(WorkspaceManagerTest, DeleteCaseRemovesFilesAndRow) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(makeDetail("two-sum"));
+  const int wsId = manager.workspaceDbId("1");
+  alg::TestCase custom;
+  custom.file = "case_002";
+  custom.input = "[3,3]\n6";
+  custom.expectedOutput = "[0,1]";
+  ASSERT_TRUE(manager.saveCase(ws, custom));
+
+  ASSERT_TRUE(manager.deleteCase(ws, "case_002"));
+  EXPECT_FALSE(QFileInfo::exists(manager.testsDir(ws) + "/case_002.in"));
+  EXPECT_FALSE(QFileInfo::exists(manager.testsDir(ws) + "/case_002.out"));
+  EXPECT_FALSE(QFileInfo::exists(manager.testsDir(ws) + "/case_002.meta.json"));
+  const auto cases = manager.loadCases(ws);
+  ASSERT_EQ(cases.size(), 1);
+  EXPECT_EQ(cases.at(0).file, "case_001");
+
+  QSqlQuery query(store.database());
+  query.prepare(
+      QStringLiteral("SELECT COUNT(*) FROM test_case WHERE workspace_id = ? AND file_name = ?"));
+  query.addBindValue(wsId);
+  query.addBindValue("case_002");
+  ASSERT_TRUE(query.exec());
+  ASSERT_TRUE(query.next());
+  EXPECT_EQ(query.value(0).toInt(), 0);
 }
 
 }  // namespace

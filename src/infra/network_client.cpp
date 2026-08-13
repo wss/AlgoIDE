@@ -39,12 +39,27 @@ void NetworkClient::setCookieProvider(std::function<QByteArray(const QUrl&)> pro
   cookieProvider_ = std::move(provider);
 }
 
-void NetworkClient::configureRequest(QNetworkRequest& req) const {
+void NetworkClient::setCsrfTokenProvider(std::function<QByteArray(const QUrl&)> provider) {
+  csrfTokenProvider_ = std::move(provider);
+}
+
+void NetworkClient::configureRequest(QNetworkRequest& req, bool isPost) const {
   req.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
   req.setRawHeader("User-Agent", kUserAgent);
+  // 浏览器级请求头（TDD 6.2.1：Cloudflare 风控要求完整头，probe 已示范）：
+  // Origin = scheme://host，Referer = 请求 URL。仅 POST 附加（与 probe 已验证路径一致）。
+  if (isPost) {
+    const QUrl url = req.url();
+    req.setRawHeader("Origin", url.scheme().toUtf8() + "://" + url.host().toUtf8());
+    req.setRawHeader("Referer", url.toEncoded());
+  }
   if (cookieProvider_) {
     const QByteArray cookie = cookieProvider_(req.url());
     if (!cookie.isEmpty()) req.setRawHeader("Cookie", cookie);
+  }
+  if (isPost && csrfTokenProvider_) {
+    const QByteArray csrf = csrfTokenProvider_(req.url());
+    if (!csrf.isEmpty()) req.setRawHeader("x-csrftoken", csrf);
   }
 }
 
@@ -67,7 +82,7 @@ QFuture<HttpResponse> NetworkClient::send(const QString& url, const QJsonDocumen
   auto done = std::make_shared<std::atomic<bool>>(false);
 
   QNetworkRequest req{QUrl(url)};
-  configureRequest(req);
+  configureRequest(req, isPost);
 
   QNetworkReply* reply =
       isPost ? nam_->post(req, jsonBody.toJson(QJsonDocument::Compact)) : nam_->get(req);

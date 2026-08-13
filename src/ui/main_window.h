@@ -14,6 +14,7 @@ class ProblemDetailPanel;
 class CodeEditorView;
 class OutputPanel;
 class TestPanel;
+class SubmitPanel;
 class ErrorBanner;
 class ToolchainOverlay;
 class StatusBar;
@@ -36,6 +37,7 @@ class MainWindow : public QMainWindow {
   alg::CodeEditorView* editor() const;
   alg::OutputPanel* outputPanel() const;
   alg::TestPanel* testPanel() const;
+  alg::SubmitPanel* submitPanel() const;
   alg::ui::LoginWidget* loginWidget() const;
   alg::ErrorBanner* errorBanner() const;
   alg::ToolchainOverlay* toolchainOverlay() const;
@@ -52,6 +54,8 @@ class MainWindow : public QMainWindow {
   void networkRetryRequested();
   void runRequested(const QString& customInput);
   void testRequested();
+  // 提交请求；参数 = 是否先跑本地测试（PRD 8.6 默认开启，可跳过）
+  void submitRequested(bool runLocalTestFirst);
 
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
@@ -65,6 +69,7 @@ class MainWindow : public QMainWindow {
   alg::CodeEditorView* editor_ = nullptr;
   alg::OutputPanel* outputPanel_ = nullptr;
   alg::TestPanel* testPanel_ = nullptr;
+  alg::SubmitPanel* submitPanel_ = nullptr;
   alg::ui::LoginWidget* loginWidget_ = nullptr;
   alg::ErrorBanner* errorBanner_ = nullptr;
   alg::ToolchainOverlay* toolchainOverlay_ = nullptr;

@@ -49,3 +49,18 @@ TEST(TestEngineTest, MultiLineComparisonTrimsEachLine) {
   ASSERT_EQ(results.size(), 1);
   EXPECT_TRUE(results.at(0).passed);
 }
+
+TEST(TestEngineTest, CarriesCaseIdsToResults) {
+  alg::RunResult run;
+  run.stdoutData = "---CASE 0---\n[0,1]\n---CASE 1---\n[1,2]\n";
+
+  alg::TestEngine engine;
+  QSignalSpy spy(&engine, &alg::TestEngine::finished);
+  engine.runAll(run, {"[0,1]", "[1,2]"}, {"case_001", "case_003"});
+
+  ASSERT_EQ(spy.count(), 1);
+  const auto results = spy.at(0).at(0).value<QVector<alg::TestResult>>();
+  ASSERT_EQ(results.size(), 2);
+  EXPECT_EQ(results.at(0).caseId, "case_001");
+  EXPECT_EQ(results.at(1).caseId, "case_003");
+}

@@ -132,6 +132,7 @@ ProblemDetail ProblemCache::detail(const QString& titleSlug) const {
   d.content = query.value(4).toString();
   d.translatedContent = query.value(5).toString();
   d.metaData = query.value(6).toString();
+  d.examples = examplesFromJson(query.value(7).toString());
   d.sampleTestCase = examplesToSample(query.value(7).toString());
   d.tags = tagsFromJson(query.value(8).toByteArray());
   d.codeSnippets = snippetsFromJson(query.value(9).toByteArray());
@@ -187,7 +188,13 @@ bool ProblemCache::putDetail(const ProblemDetail& detail) {
   query.addBindValue(QString());  // starter_code：M1 未生成工作区模板
   query.addBindValue(QString::fromUtf8(snippetsToJson(detail.codeSnippets)));
   query.addBindValue(detail.metaData);
-  query.addBindValue(sampleToExamples(detail.sampleTestCase));
+  {
+    // 兜底：调用方未填充 examples 时以 sampleTestCase 作为单组示例输入存储
+    QVector<ProblemExample> examples = detail.examples;
+    if (examples.isEmpty() && !detail.sampleTestCase.isEmpty())
+      examples.push_back({detail.sampleTestCase, QString()});
+    query.addBindValue(examplesToJson(examples));
+  }
   query.addBindValue(nowIso());
   if (!query.exec()) {
     LOG_WARN("problem_cache detail upsert failed: {}", query.lastError().text().toStdString());
@@ -284,20 +291,44 @@ QVector<CodeSnippet> ProblemCache::snippetsFromJson(const QByteArray& json) {
   return snippets;
 }
 
-QString ProblemCache::sampleToExamples(const QString& sampleTestCase) {
-  if (sampleTestCase.isEmpty()) return {};
+QString ProblemCache::examplesToJson(const QVector<ProblemExample>& examples) {
   QJsonArray arr;
-  arr.append(sampleTestCase);
+  for (const ProblemExample& e : examples) {
+    arr.append(QJsonObject{{"input", e.input}, {"output", e.output}});
+  }
   return QString::fromUtf8(QJsonDocument(arr).toJson(QJsonDocument::Compact));
 }
 
-QString ProblemCache::examplesToSample(const QString& examplesJson) {
-  if (examplesJson.isEmpty()) return {};
+QVector<ProblemExample> ProblemCache::examplesFromJson(const QString& examplesJson) {
+  QVector<ProblemExample> examples;
+  if (examplesJson.isEmpty()) return examples;
   QJsonParseError pe;
   const QJsonDocument doc = QJsonDocument::fromJson(examplesJson.toUtf8(), &pe);
-  if (pe.error != QJsonParseError::NoError) return {};
+  if (pe.error != QJsonParseError::NoError || !doc.isArray()) return examples;
   const QJsonArray arr = doc.array();
-  return arr.isEmpty() ? QString() : arr.first().toString();
+  examples.reserve(arr.size());
+  for (const auto& v : arr) {
+    ProblemExample e;
+    if (v.isObject()) {
+      // v2：[{"input","output"}]
+      const QJsonObject o = v.toObject();
+      e.input = o.value("input").toString();
+      e.output = o.value("output").toString();
+    } else {
+      // v1 兼容：纯输入字符串数组
+      e.input = v.toString();
+    }
+    examples.push_back(std::move(e));
+  }
+  return examples;
+}
+
+QString ProblemCache::examplesToSample(const QString& examplesJson) {
+  const QVector<ProblemExample> examples = examplesFromJson(examplesJson);
+  for (const ProblemExample& e : examples) {
+    if (!e.input.isEmpty()) return e.input;
+  }
+  return {};
 }
 
 }  // namespace alg

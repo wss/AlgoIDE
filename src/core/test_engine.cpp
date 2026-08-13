@@ -9,7 +9,8 @@ namespace alg {
 
 TestEngine::TestEngine(QObject* parent) : QObject(parent) {}
 
-void TestEngine::runAll(const RunResult& run, const QVector<QString>& expectedOutputs) {
+void TestEngine::runAll(const RunResult& run, const QVector<QString>& expectedOutputs,
+                        const QVector<QString>& caseIds) {
   QVector<TestResult> results;
   const QVector<QString> actualCases = splitCases(run.stdoutData);
   const int count = qMax(actualCases.size(), expectedOutputs.size());
@@ -17,6 +18,7 @@ void TestEngine::runAll(const RunResult& run, const QVector<QString>& expectedOu
   for (int i = 0; i < count; ++i) {
     TestResult result;
     result.caseIndex = i;
+    result.caseId = i < caseIds.size() ? caseIds.at(i) : QString();
     result.expected = i < expectedOutputs.size() ? expectedOutputs.at(i) : QString();
     result.actual = i < actualCases.size() ? actualCases.at(i) : QString();
     result.passed = linesEqual(result.expected, result.actual);

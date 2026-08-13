@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 
+#include "ui/case_list_model.h"
 #include "ui/error_list_model.h"
+#include "ui/submit_list_model.h"
 #include "ui/test_result_list_model.h"
 
 TEST(ErrorListModelTest, SetErrorsExposesRoles) {
@@ -44,4 +46,51 @@ TEST(TestResultListModelTest, SetResultsExposesPassedAndText) {
   EXPECT_FALSE(model.data(model.index(1), alg::TestResultListModel::PassedRole).toBool());
   EXPECT_EQ(model.data(model.index(0), alg::TestResultListModel::ExpectedRole).toString(), "[0,1]");
   EXPECT_EQ(model.data(model.index(1), alg::TestResultListModel::ActualRole).toString(), "[0,1]");
+}
+
+TEST(CaseListModelTest, SetCasesExposesRoles) {
+  alg::CaseListModel model;
+  alg::TestCase sample;
+  sample.file = "case_001";
+  sample.input = "[2,7,11,15]\n9";
+  sample.expectedOutput = "[0,1]";
+  sample.source = "sample";
+  sample.enabled = true;
+  alg::TestCase custom;
+  custom.file = "case_002";
+  custom.input = "[3,3]\n6";
+  custom.expectedOutput = "[0,1]";
+  custom.source = "custom";
+  custom.enabled = false;
+  model.setCases({sample, custom});
+
+  ASSERT_EQ(model.rowCount(), 2);
+  EXPECT_EQ(model.data(model.index(0), alg::CaseListModel::FileRole).toString(), "case_001");
+  EXPECT_EQ(model.data(model.index(0), alg::CaseListModel::SourceRole).toString(), "sample");
+  EXPECT_TRUE(model.data(model.index(0), alg::CaseListModel::EnabledRole).toBool());
+  EXPECT_TRUE(model.data(model.index(0), Qt::DisplayRole).toString().contains("示例"));
+  EXPECT_FALSE(model.data(model.index(1), alg::CaseListModel::EnabledRole).toBool());
+  EXPECT_TRUE(model.data(model.index(1), Qt::DisplayRole).toString().contains("[✗]"));
+  EXPECT_EQ(model.caseAt(0).expectedOutput, "[0,1]");
+}
+
+TEST(SubmissionListModelTest, SetRecordsExposesRoles) {
+  alg::SubmissionListModel model;
+  alg::SubmissionRecord r;
+  r.id = 1;
+  r.problemId = "1";
+  r.status = "Accepted";
+  r.submittedAt = "2026-08-12T10:00:00.000+08:00";
+  r.detail = "{\"statusMsg\":\"Accepted\"}";
+  model.setRecords({r});
+
+  ASSERT_EQ(model.rowCount(), 1);
+  EXPECT_EQ(model.data(model.index(0), alg::SubmissionListModel::RecordIdRole).toInt(), 1);
+  EXPECT_EQ(model.data(model.index(0), alg::SubmissionListModel::StatusRole).toString(),
+            "Accepted");
+  EXPECT_EQ(model.data(model.index(0), alg::SubmissionListModel::ProblemIdRole).toString(), "1");
+  EXPECT_TRUE(model.data(model.index(0), Qt::DisplayRole).toString().contains("Accepted"));
+
+  model.clear();
+  EXPECT_EQ(model.rowCount(), 0);
 }

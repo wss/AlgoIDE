@@ -6,6 +6,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QIcon>
+#include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
 #include <QStandardPaths>
@@ -17,6 +18,7 @@
 #include "core/problem_cache.h"
 #include "core/problem_service.h"
 #include "core/runner_engine.h"
+#include "core/submission_service.h"
 #include "core/test_engine.h"
 #include "core/toolchain_manager.h"
 #include "core/workspace_manager.h"
@@ -38,6 +40,7 @@
 #include "ui/output_panel.h"
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
+#include "ui/submit_panel.h"
 #include "ui/test_panel.h"
 #include "ui/theme_palette.h"
 #include "ui/theme_style.h"
@@ -89,9 +92,20 @@ int Application::run(int argc, char* argv[]) {
   networkClient.setCookieProvider([&webSessionManager](const QUrl& url) {
     return alg::lc::cookieHeader(webSessionManager.cookies(), url);
   });
+  // M3：提交接口要求 x-csrftoken 与 Cookie 中 csrftoken 一致（TDD 6.2.1）
+  networkClient.setCsrfTokenProvider([&webSessionManager](const QUrl& url) {
+    for (const alg::lc::LeetCodeCookie& cookie :
+         alg::lc::cookiesForUrl(webSessionManager.cookies(), url)) {
+      if (cookie.name == QLatin1String("csrftoken")) return cookie.value.toUtf8();
+    }
+    return QByteArray();
+  });
   alg::lc::LeetCodeProvider provider(&networkClient, alg::lc::Site::Cn);
   alg::ProblemCache problemCache(&store);
   alg::ProblemService problemService(&provider, &problemCache);
+
+  // M3：提交与判题闭环（TDD 6.9）
+  alg::SubmissionService submissionService(&provider, &store);
 
   // M2：工具链 → 工作区 → 编译/运行/测试
   alg::ToolchainManager toolchainManager;
@@ -125,24 +139,58 @@ int Application::run(int argc, char* argv[]) {
   // 选题 → 创建/复用工作区 → 载入编辑器与用例
   auto currentWorkspace = std::make_shared<alg::Workspace>();
   QVector<QString> expectedOutputs;
-  const auto readExpectedOutputs = [](const QString& dir) {
-    QVector<QString> outputs;
-    QDir d(dir);
-    const QStringList files = d.entryList({QStringLiteral("*.out")}, QDir::Files, QDir::Name);
-    for (const QString& name : files) {
-      QFile file(d.filePath(name));
-      if (file.open(QIODevice::ReadOnly)) outputs << QString::fromUtf8(file.readAll()).trimmed();
+  QVector<QString> expectedCaseIds;
+  // 重读用例（tests/ 文件为权威）：回灌面板 + 构建 TestEngine 期望输出（仅启用用例）
+  const auto reloadCases = [&]() {
+    if (!currentWorkspace->isValid()) return;
+    const QVector<alg::TestCase> cases = workspaceManager.loadCases(*currentWorkspace);
+    window.testPanel()->setCases(cases);
+    expectedOutputs.clear();
+    expectedCaseIds.clear();
+    for (const alg::TestCase& c : cases) {
+      if (!c.enabled) continue;
+      expectedOutputs << c.expectedOutput.trimmed();
+      expectedCaseIds << c.file;
     }
-    return outputs;
+    window.testPanel()->setCaseCount(expectedOutputs.size());
   };
   QObject::connect(
       &problemService, &alg::ProblemService::detailReady, &app,
       [&](const alg::ProblemDetail& detail) {
         *currentWorkspace = workspaceManager.createWorkspace(detail);
         window.editor()->loadWorkspace(workspaceManager.solutionPath(*currentWorkspace));
-        expectedOutputs = readExpectedOutputs(workspaceManager.testsDir(*currentWorkspace));
-        window.testPanel()->setCaseCount(expectedOutputs.size());
+        reloadCases();
+        // 提交历史跟随工作区刷新（TDD 6.9：历史可在提交面板查看）
+        window.submitPanel()->setHistory(
+            submissionService.loadHistory(workspaceManager.workspaceDbId(detail.frontendId)));
       });
+
+  // M3：自定义用例管理（PRD 8.5）：面板信号 → WorkspaceManager 落盘 → 回灌用例
+  QObject::connect(window.testPanel(), &alg::TestPanel::caseSaveRequested, &app,
+                   [&](const alg::TestCase& c) {
+                     if (!currentWorkspace->isValid()) return;
+                     alg::TestCase toSave = c;
+                     if (toSave.file.isEmpty())
+                       toSave.file = workspaceManager.nextCaseFile(*currentWorkspace);
+                     if (toSave.source.isEmpty()) toSave.source = QStringLiteral("custom");
+                     if (!workspaceManager.saveCase(*currentWorkspace, toSave)) {
+                       window.errorBanner()->showToast(MainWindow::tr("用例保存失败"));
+                       return;
+                     }
+                     reloadCases();
+                   });
+  QObject::connect(window.testPanel(), &alg::TestPanel::caseDeleteRequested, &app,
+                   [&](const QString& file) {
+                     if (!currentWorkspace->isValid()) return;
+                     workspaceManager.deleteCase(*currentWorkspace, file);
+                     reloadCases();
+                   });
+  QObject::connect(window.testPanel(), &alg::TestPanel::caseToggleRequested, &app,
+                   [&](const QString& file, bool enabled) {
+                     if (!currentWorkspace->isValid()) return;
+                     workspaceManager.setCaseEnabled(*currentWorkspace, file, enabled);
+                     reloadCases();
+                   });
 
   // 网络失败：短 toast（无重试）+ 账号下拉「立即重试」；Session 过期不走网络重试
   QObject::connect(&problemService, &alg::ProblemService::networkFailed, &app,
@@ -194,11 +242,41 @@ int Application::run(int argc, char* argv[]) {
     pendingRun->stdinData = stdinData;
     compilerService.build(currentWorkspace->path);
   };
+  // M3：提交前自动本地测试的挂起标记 + 执行提交（TDD 6.9 / 9.4）
+  auto pendingSubmitAfterTest = std::make_shared<bool>(false);
+  const auto performSubmit = [&]() {
+    if (!currentWorkspace->isValid()) return;
+    window.editor()->save();
+    QString questionId = currentWorkspace->questionId;
+    if (questionId.isEmpty()) {
+      // 兼容旧 metadata：从已打开的详情兜底取 questionId
+      if (const alg::ProblemDetail* detail =
+              problemService.cachedDetail(currentWorkspace->titleSlug)) {
+        questionId = detail->questionId;
+      }
+    }
+    if (questionId.isEmpty()) {
+      window.errorBanner()->showToast(MainWindow::tr("缺少题目元数据，请重新打开该题目"));
+      return;
+    }
+    alg::Submission s;
+    s.titleSlug = currentWorkspace->titleSlug;
+    s.questionId = questionId;
+    s.code = window.editor()->toPlainText();  // 只提交 solution.cpp（TDD 6.9）
+    submissionService.submit(s, currentWorkspace->problemId,
+                             workspaceManager.workspaceDbId(currentWorkspace->problemId));
+  };
   QObject::connect(&compilerService, &alg::CompilerService::compileFinished, &app,
                    [&](const alg::BuildResult& build) {
                      if (!currentWorkspace->isValid()) return;
                      if (!build.success) {
                        window.outputPanel()->showBuildResult(build);
+                       // 提交前自动本地测试被编译失败打断 → 取消本次提交
+                       if (*pendingSubmitAfterTest) {
+                         *pendingSubmitAfterTest = false;
+                         window.errorBanner()->showToast(
+                             MainWindow::tr("编译失败，已取消本次提交"));
+                       }
                        return;
                      }
                      runnerEngine.run(currentWorkspace->path + QStringLiteral("/build/main.exe"),
@@ -210,17 +288,68 @@ int Application::run(int argc, char* argv[]) {
                    [&](const alg::RunResult& run) {
                      window.outputPanel()->showRunResult(run);
                      if (pendingRun->mode == alg::RunMode::Test)
-                       testEngine.runAll(run, expectedOutputs);
+                       testEngine.runAll(run, expectedOutputs, expectedCaseIds);
                    });
   QObject::connect(
       &testEngine, &alg::TestEngine::finished, &app,
-      [&](QVector<alg::TestResult> results) { window.testPanel()->setResults(results); });
+      [&](QVector<alg::TestResult> results) {
+        window.testPanel()->setResults(results);
+        // 提交前自动本地测试（PRD 8.6）：全过直接提交，有失败先确认
+        if (!*pendingSubmitAfterTest) return;
+        *pendingSubmitAfterTest = false;
+        int failed = 0;
+        for (const alg::TestResult& r : results)
+          if (!r.passed) ++failed;
+        if (failed > 0) {
+          const auto ret = QMessageBox::question(
+              &window, MainWindow::tr("本地测试未全部通过"),
+              MainWindow::tr("有 %1 个用例失败，仍要提交吗？").arg(failed));
+          if (ret != QMessageBox::Yes) return;
+        }
+        performSubmit();
+      });
   QObject::connect(&window, &MainWindow::runRequested, &app,
                    [&](const QString& input) { startRun(alg::RunMode::Run, input.toUtf8()); });
   QObject::connect(&window, &MainWindow::testRequested, &app,
                    [&]() { startRun(alg::RunMode::Test, QByteArray()); });
   QObject::connect(window.outputPanel(), &alg::OutputPanel::errorClicked, window.editor(),
                    &alg::CodeEditorView::locateError);
+
+  // M3：提交链路（TDD 6.9 / 9.4）：Submit → （可选）本地测试 → 提交 → 轮询 → 展示/落库
+  QObject::connect(&window, &MainWindow::submitRequested, &app, [&](bool runTestFirst) {
+    if (!currentWorkspace->isValid()) {
+      window.errorBanner()->showToast(MainWindow::tr("请先选择一道题目"));
+      return;
+    }
+    const auto state = submissionService.state();
+    if (state == alg::SubmissionService::State::Submitting ||
+        state == alg::SubmissionService::State::Waiting) {
+      return;
+    }
+    if (!runTestFirst) {
+      performSubmit();
+      return;
+    }
+    *pendingSubmitAfterTest = true;
+    startRun(alg::RunMode::Test, QByteArray());
+  });
+  QObject::connect(&submissionService, &alg::SubmissionService::stateChanged,
+                   window.submitPanel(), &alg::SubmitPanel::setState);
+  QObject::connect(
+      &submissionService, &alg::SubmissionService::resultReady, &app,
+      [&](const alg::SubmissionRecord& record) {
+        window.submitPanel()->showResult(record);
+        window.submitPanel()->setHistory(submissionService.loadHistory(record.workspaceId));
+        if (record.status == QLatin1String("Timeout")) {
+          window.errorBanner()->showToast(MainWindow::tr("判题超时，记录已保留在本地"));
+        } else {
+          window.errorBanner()->showToast(MainWindow::tr("判题完成：%1").arg(record.status));
+        }
+      });
+  QObject::connect(&submissionService, &alg::SubmissionService::errorOccurred, &app,
+                   [&window](int, const QString& message) {
+                     window.errorBanner()->showToast(message);
+                   });
 
   // 登录链路（TDD 6.1，唯一主通道：WebEngine 内嵌登录）
   // 任一请求 401/403 → 会话失效：全清本地凭据（内存/WebEngine/Jar/加密存储）并提示重新登录。

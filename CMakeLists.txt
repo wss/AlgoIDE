@@ -55,12 +55,20 @@ add_library(algoide_core STATIC
   src/core/runner_engine.cpp
   src/core/test_engine.h
   src/core/test_engine.cpp
+  src/core/submission_service.h
+  src/core/submission_service.cpp
   src/core/problem_service.h
   src/core/problem_service.cpp
   src/providers/leetcode/leetcode_dto.h
   src/providers/leetcode/leetcode_dto.cpp
   src/providers/leetcode/leetcode_provider.h
-  src/providers/leetcode/leetcode_provider.cpp)
+  src/providers/leetcode/leetcode_provider.cpp
+  # 结构化 Cookie 与会话存储不依赖 WebEngine（仅 Qt Network/Core/Sql + DPAPI），
+  # 归入 algoide_core 以便 leetcode_probe 复用应用会话解密（M3 联调）。
+  src/providers/leetcode/leetcode_cookie.h
+  src/providers/leetcode/leetcode_cookie.cpp
+  src/providers/leetcode/leetcode_session_store.h
+  src/providers/leetcode/leetcode_session_store.cpp)
 target_include_directories(algoide_core PUBLIC src)
 target_link_libraries(algoide_core PUBLIC Qt6::Core Qt6::Network Qt6::Concurrent Qt6::Sql spdlog::spdlog_header_only)
 target_compile_definitions(algoide_core PUBLIC SPDLOG_HEADER_ONLY)
@@ -76,14 +84,10 @@ endif()
 # 会话持久化（Phase 8）复用 algoide_core 的 SecureStorage（DPAPI）/ SqliteStore。
 add_library(algoide_leetcode STATIC
   src/providers/leetcode/leetcode_session_types.h
-  src/providers/leetcode/leetcode_cookie.h
-  src/providers/leetcode/leetcode_cookie.cpp
   src/providers/leetcode/leetcode_client.h
   src/providers/leetcode/leetcode_client.cpp
   src/providers/leetcode/leetcode_session_manager.h
-  src/providers/leetcode/leetcode_session_manager.cpp
-  src/providers/leetcode/leetcode_session_store.h
-  src/providers/leetcode/leetcode_session_store.cpp)
+  src/providers/leetcode/leetcode_session_manager.cpp)
 target_include_directories(algoide_leetcode PUBLIC src)
 target_link_libraries(algoide_leetcode PUBLIC algoide_core Qt6::Core Qt6::Network
                                                 Qt6::WebEngineWidgets
@@ -115,6 +119,14 @@ add_library(algoide_ui STATIC
   src/ui/error_list_model.cpp
   src/ui/test_result_list_model.h
   src/ui/test_result_list_model.cpp
+  src/ui/case_list_model.h
+  src/ui/case_list_model.cpp
+  src/ui/case_edit_dialog.h
+  src/ui/case_edit_dialog.cpp
+  src/ui/submit_list_model.h
+  src/ui/submit_list_model.cpp
+  src/ui/submit_panel.h
+  src/ui/submit_panel.cpp
   src/ui/output_panel.h
   src/ui/output_panel.cpp
   src/ui/test_panel.h
@@ -167,6 +179,7 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_compiler_service.cpp
     tests/unit/test_runner_engine.cpp
     tests/unit/test_test_engine.cpp
+    tests/unit/test_submission_service.cpp
     tests/unit/test_leetcode_dto.cpp
     tests/unit/test_problem_models.cpp
     tests/unit/test_network_client.cpp
@@ -194,9 +207,10 @@ if(TARGET algoide_tests)
 endif()
 
 # ================= algoide-probe：LeetCode 接口联调探测工具（TDD 6.2.2 工作包） =================
+# 链接 algoide_core：--use-app-session 经 SqliteStore + SecureStorage(DPAPI) 解密应用会话。
 add_executable(algoide-probe
   tools/leetcode_probe/main.cpp)
-target_link_libraries(algoide-probe PRIVATE Qt6::Core Qt6::Network)
+target_link_libraries(algoide-probe PRIVATE algoide_core Qt6::Core Qt6::Network)
 
 if(WIN32 AND TARGET Qt6::windeployqt)
   add_custom_command(TARGET algoide-probe POST_BUILD

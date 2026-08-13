@@ -44,6 +44,14 @@ struct CodeSnippet {
   QString code;
 };
 
+// 一组题目示例（输入 / 期望输出）。
+// 输入来自 questionData 的 exampleTestcaseList / sampleTestCase；
+// 期望输出从题面 HTML 的示例块解析（M3 联调回填，见 TDD 6.2.1）。
+struct ProblemExample {
+  QString input;
+  QString output;
+};
+
 struct ProblemDetail {
   QString questionId;  // 数字字符串，提交接口需要
   QString frontendId;
@@ -57,6 +65,7 @@ struct ProblemDetail {
   QString metaData;        // JSON 字符串（TestDriverGenerator 关键输入，见 6.4.3）
   QVector<CodeSnippet> codeSnippets;
   QVector<ProblemTag> tags;
+  QVector<ProblemExample> examples;  // 示例用例（输入 + 期望输出）
 
   bool isValid() const { return !questionId.isEmpty() && !titleSlug.isEmpty(); }
 };

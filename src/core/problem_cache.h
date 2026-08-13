@@ -32,7 +32,9 @@ class ProblemCache {
   static QVector<ProblemTag> tagsFromJson(const QByteArray& json);
   static QByteArray snippetsToJson(const QVector<CodeSnippet>& snippets);
   static QVector<CodeSnippet> snippetsFromJson(const QByteArray& json);
-  static QString sampleToExamples(const QString& sampleTestCase);
+  // examples_json：v2 为 [{"input","output"}, ...]（M3）；v1 为纯输入字符串数组（兼容）。
+  static QString examplesToJson(const QVector<ProblemExample>& examples);
+  static QVector<ProblemExample> examplesFromJson(const QString& examplesJson);
   static QString examplesToSample(const QString& examplesJson);
 
   SqliteStore* store_ = nullptr;

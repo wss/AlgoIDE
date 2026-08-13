@@ -30,6 +30,7 @@
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
 #include "ui/status_bar.h"
+#include "ui/submit_panel.h"
 #include "ui/test_panel.h"
 #include "ui/theme_palette.h"
 #include "ui/theme_style.h"
@@ -53,6 +54,7 @@ void MainWindow::buildUi() {
   detailPanel_->setMinimumWidth(280);  // 详情不可压扁
   outputPanel_ = new alg::OutputPanel(this);
   testPanel_ = new alg::TestPanel(this);
+  submitPanel_ = new alg::SubmitPanel(this);
 
   auto* editorPanel = new QFrame(this);
   editorPanel->setObjectName(QStringLiteral("editorPanel"));
@@ -81,7 +83,7 @@ void MainWindow::buildUi() {
   auto* bottomTabs = new QTabWidget(this);
   bottomTabs->addTab(outputPanel_, tr("Output"));
   bottomTabs->addTab(testPanel_, tr("Test"));
-  bottomTabs->addTab(new QWidget(this), tr("Submit"));
+  bottomTabs->addTab(submitPanel_, tr("Submit"));
   bottomTabs->addTab(new QWidget(this), tr("Log"));
 
   verticalSplitter_ = new QSplitter(Qt::Vertical, this);
@@ -107,18 +109,22 @@ void MainWindow::buildUi() {
   errorBanner_ = new alg::ErrorBanner(central);
   errorBanner_->raise();
 
-  // 工具栏：Run / Test（左）+ 账号芯片（右）
+  // 工具栏：Run / Test / Submit（左）+ 账号芯片（右）
   auto* toolbar = addToolBar(tr("运行"));
   toolbar->setMovable(false);
   auto* runAction = toolbar->addAction(tr("Run"));
   auto* testAction = toolbar->addAction(tr("Test"));
+  auto* submitAction = toolbar->addAction(tr("Submit"));
   runAction->setShortcut(QKeySequence(Qt::Key_F5));
   testAction->setShortcut(QKeySequence(Qt::Key_F6));
+  submitAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Enter")));  // PRD 20.2
   if (auto* runBtn = qobject_cast<QToolButton*>(toolbar->widgetForAction(runAction)))
     runBtn->setObjectName(QStringLiteral("primaryToolButton"));
   connect(runAction, &QAction::triggered, this,
           [this]() { emit runRequested(outputPanel_->customInput()); });
   connect(testAction, &QAction::triggered, this, [this]() { emit testRequested(); });
+  connect(submitAction, &QAction::triggered, this,
+          [this]() { emit submitRequested(submitPanel_->autoTestEnabled()); });
 
   auto* spacer = new QWidget(toolbar);
   spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -209,6 +215,10 @@ alg::OutputPanel* MainWindow::outputPanel() const {
 
 alg::TestPanel* MainWindow::testPanel() const {
   return testPanel_;
+}
+
+alg::SubmitPanel* MainWindow::submitPanel() const {
+  return submitPanel_;
 }
 
 alg::ui::LoginWidget* MainWindow::loginWidget() const {

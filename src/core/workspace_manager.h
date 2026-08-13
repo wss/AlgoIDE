@@ -1,8 +1,10 @@
 #pragma once
 
 #include <QString>
+#include <QVector>
 
 #include "common/problem.h"
+#include "common/test_case.h"
 
 namespace alg {
 
@@ -10,7 +12,8 @@ class SqliteStore;
 
 // 工作区元数据（TDD 8.3 / 6.4.1）：每道题对应独立目录。
 struct Workspace {
-  QString problemId;
+  QString problemId;   // frontendId（题号，展示/索引用）
+  QString questionId;  // LeetCode 内部 questionId（提交接口 question_id，M3 起落 metadata）
   QString title;
   QString titleSlug;
   QString provider;  // leetcode-cn
@@ -40,6 +43,20 @@ class WorkspaceManager {
   QString buildDir(const Workspace& ws) const;
   bool writeMetadata(const Workspace& ws) const;
 
+  // workspace 表主键（submission.workspace_id 字段用）；参数为 frontendId；无记录返回 -1。
+  int workspaceDbId(const QString& problemId) const;
+
+  // --- 用例管理（PRD 8.5 / TDD 8.2；tests/ 文件为权威存储，test_case 表为 UI 索引） ---
+  // 读取全部用例（含禁用的；按文件名排序）。
+  QVector<TestCase> loadCases(const Workspace& ws) const;
+  // 分配下一个可用用例编号（如 case_002）。
+  QString nextCaseFile(const Workspace& ws) const;
+  // 保存（新建或覆盖）用例：写 .in / .out / .meta.json 并同步 test_case 表。
+  bool saveCase(const Workspace& ws, const TestCase& c);
+  bool deleteCase(const Workspace& ws, const QString& file);
+  // 启用/停用：更新 meta.json 并改名 .in ↔ .in.disabled（驱动批量扫描只认 *.in）。
+  bool setCaseEnabled(const Workspace& ws, const QString& file, bool enabled);
+
  private:
   QString slugDir(const QString& titleSlug) const;
   Workspace fromMetadata(const QString& dir) const;
@@ -47,6 +64,8 @@ class WorkspaceManager {
   bool upsertRow(const Workspace& ws) const;
   static QString cppStarterCode(const ProblemDetail& detail);
   bool writeSampleCase(const Workspace& ws, const ProblemDetail& detail) const;
+  void syncCaseRow(const Workspace& ws, const TestCase& c) const;
+  void deleteCaseRow(const Workspace& ws, const QString& file) const;
 
   SqliteStore* store_ = nullptr;
   QString workspaceRoot_;

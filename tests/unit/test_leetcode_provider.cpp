@@ -146,19 +146,19 @@ TEST(LeetCodeProviderTest, SubmitAndPollUseContractEndpoints) {
   sw.setFuture(provider.submit(s));
   loop1.exec();
   EXPECT_TRUE(sw.result().ok);
-  EXPECT_EQ(sw.result().submissionId, "590314708");
+  EXPECT_EQ(sw.result().submissionId, "742108287");
 
   // poll（新的事件循环，避免复用已退出的 loop）
   QFutureWatcher<JudgeResult> jw;
   QEventLoop loop2;
   QObject::connect(&jw, &QFutureWatcher<JudgeResult>::finished, &loop2, &QEventLoop::quit);
-  jw.setFuture(provider.pollSubmission("590314708"));
+  jw.setFuture(provider.pollSubmission("742108287"));
   loop2.exec();
   EXPECT_TRUE(jw.result().done);
   EXPECT_EQ(jw.result().statusMsg, "Accepted");
 
   EXPECT_TRUE(net.urls.at(0).contains("leetcode.com/problems/two-sum/submit/"));
-  EXPECT_TRUE(net.urls.at(1).contains("leetcode.com/submissions/detail/590314708/check/"));
+  EXPECT_TRUE(net.urls.at(1).contains("leetcode.com/submissions/detail/742108287/check/"));
 }
 
 TEST(LeetCodeProviderTest, ValidateSessionParsesUserStatus) {

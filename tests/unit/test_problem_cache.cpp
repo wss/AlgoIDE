@@ -112,6 +112,30 @@ TEST(ProblemCacheTest, DetailRoundtripPreservesFields) {
   EXPECT_FALSE(cache.hasDetail("missing"));
 }
 
+TEST(ProblemCacheTest, DetailRoundtripPreservesExamples) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("cache_test.db")));
+
+  ProblemDetail d = makeDetail("two-sum");
+  d.examples = {
+      {"[2,7,11,15]\n9", "[0,1]"},
+      {"[3,2,4]\n6", "[1,2]"},
+  };
+  ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putDetail(d));
+
+  const auto out = cache.detail("two-sum");
+  ASSERT_EQ(out.examples.size(), 2);
+  EXPECT_EQ(out.examples.at(0).input, "[2,7,11,15]\n9");
+  EXPECT_EQ(out.examples.at(0).output, "[0,1]");
+  EXPECT_EQ(out.examples.at(1).input, "[3,2,4]\n6");
+  EXPECT_EQ(out.examples.at(1).output, "[1,2]");
+  // sampleTestCase 重建 = 首组示例输入
+  EXPECT_EQ(out.sampleTestCase, "[2,7,11,15]\n9");
+}
+
 TEST(ProblemCacheTest, ListRowIsNotTreatedAsCompleteDetail) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());

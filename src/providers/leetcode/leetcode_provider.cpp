@@ -33,7 +33,7 @@ const char* kListQuery =
 const char* kDetailQuery =
     "query questionData($titleSlug: String!) { question(titleSlug: $titleSlug) { "
     "questionId questionFrontendId title titleSlug translatedTitle difficulty "
-    "content translatedContent sampleTestCase metaData "
+    "content translatedContent sampleTestCase exampleTestcaseList metaData "
     "codeSnippets { lang langSlug code } topicTags { slug name translatedName } } }";
 
 const char* kUserStatusQuery = "query userStatus { userStatus { isSignedIn username } }";

@@ -25,9 +25,13 @@ QVariant TestResultListModel::data(const QModelIndex& index, int role) const {
   const TestResult& result = results_.at(index.row());
   switch (role) {
     case Qt::DisplayRole:
-      return QStringLiteral("用例 %1：%2")
-          .arg(result.caseIndex + 1)
-          .arg(result.passed ? QStringLiteral("通过") : QStringLiteral("失败"));
+      return result.caseId.isEmpty()
+                 ? QStringLiteral("用例 %1：%2")
+                       .arg(result.caseIndex + 1)
+                       .arg(result.passed ? QStringLiteral("通过") : QStringLiteral("失败"))
+                 : QStringLiteral("%1：%2")
+                       .arg(result.caseId)
+                       .arg(result.passed ? QStringLiteral("通过") : QStringLiteral("失败"));
     case CaseIndexRole:
       return result.caseIndex;
     case PassedRole:

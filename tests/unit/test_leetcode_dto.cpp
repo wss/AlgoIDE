@@ -71,6 +71,15 @@ TEST(LeetCodeDtoTest, ParsesQuestionDetailFromFixture) {
   EXPECT_TRUE(d.metaData.contains("\"twoSum\""));
   EXPECT_TRUE(d.isValid());
 
+  // M3（AC-05）：示例输入来自 exampleTestcaseList，期望输出从 content <pre> 块解析
+  ASSERT_EQ(d.examples.size(), 3);
+  EXPECT_EQ(d.examples.at(0).input, "[2,7,11,15]\n9");
+  EXPECT_EQ(d.examples.at(0).output, "[0,1]");
+  EXPECT_EQ(d.examples.at(1).input, "[3,2,4]\n6");
+  EXPECT_EQ(d.examples.at(1).output, "[1,2]");
+  EXPECT_EQ(d.examples.at(2).input, "[3,3]\n6");
+  EXPECT_EQ(d.examples.at(2).output, "[0,1]");
+
   ASSERT_EQ(d.codeSnippets.size(), 2);
   EXPECT_EQ(d.codeSnippets.at(0).lang, "C++");
   EXPECT_EQ(d.codeSnippets.at(0).langSlug, "cpp");
@@ -91,20 +100,56 @@ TEST(LeetCodeDtoTest, ParsesSubmitResponse) {
   const QJsonObject root = loadFixture("submit_result.json");
   const auto r = alg::lc::parseSubmitResponse(root);
   EXPECT_TRUE(r.ok);
+  // 联调回填（2026-08-13）：leetcode.cn 真实返回数字 submission_id
+  EXPECT_EQ(r.submissionId, "742108287");
+}
+
+TEST(LeetCodeDtoTest, ParsesSubmitResponseStringForm) {
+  // 兼容基线假设的字符串形态（leetcode.com / 旧接口）
+  const auto r = alg::lc::parseSubmitResponse(QJsonObject{{"submission_id", "590314708"}});
+  EXPECT_TRUE(r.ok);
   EXPECT_EQ(r.submissionId, "590314708");
 }
 
+TEST(LeetCodeDtoTest, SubmitResponseToleratesMissingId) {
+  const auto r = alg::lc::parseSubmitResponse(QJsonObject{{"error", "boom"}});
+  EXPECT_FALSE(r.ok);
+  EXPECT_TRUE(r.submissionId.isEmpty());
+}
+
 TEST(LeetCodeDtoTest, ParsesJudgeResultAccepted) {
+  // fixture 为 2026-08-13 leetcode.cn 真实判题响应（numeric memory + status_memory）
   const QJsonObject root = loadFixture("check_result.json");
   const auto r = alg::lc::parseJudgeResult(root);
   EXPECT_TRUE(r.done);
   EXPECT_EQ(r.state, "SUCCESS");
   EXPECT_EQ(r.statusMsg, "Accepted");
   EXPECT_EQ(r.judgeStatus(), alg::JudgeStatus::Accepted);
-  EXPECT_EQ(r.totalCorrect, 63);
-  EXPECT_EQ(r.totalTestcases, 63);
-  EXPECT_EQ(r.statusRuntime, "51 ms");
+  EXPECT_EQ(r.totalCorrect, 65);
+  EXPECT_EQ(r.totalTestcases, 65);
+  EXPECT_EQ(r.statusRuntime, "3 ms");
+  EXPECT_EQ(r.memory, "14.8 MB");
+}
+
+TEST(LeetCodeDtoTest, ParsesJudgeResultStringMemoryFallback) {
+  // 兼容基线假设的字符串 memory（leetcode.com / 旧响应）
+  QJsonObject obj;
+  obj["state"] = "SUCCESS";
+  obj["status_code"] = 10;
+  obj["memory"] = "6.2 MB";
+  const auto r = alg::lc::parseJudgeResult(obj);
+  EXPECT_TRUE(r.done);
   EXPECT_EQ(r.memory, "6.2 MB");
+}
+
+TEST(LeetCodeDtoTest, ParsesJudgeResultNumericMemoryWithoutStatusMemory) {
+  // status_memory 缺失时按字节数换算 MB（回填：真实响应 memory=15108000 字节）
+  QJsonObject obj;
+  obj["state"] = "SUCCESS";
+  obj["status_code"] = 10;
+  obj["memory"] = 15108000;
+  const auto r = alg::lc::parseJudgeResult(obj);
+  EXPECT_EQ(r.memory, "14.4 MB");
 }
 
 TEST(LeetCodeDtoTest, ToleratesMissingFields) {

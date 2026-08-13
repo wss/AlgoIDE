@@ -44,6 +44,9 @@ class NetworkClient : public QObject, public INetworkClient {
   // Cookie 注入：每次请求前以目标 URL 取一次（WebEngine 会话管理器装配后连接过来，
   // 按 URL 筛选适用的 Cookie 并拼接 "k=v; k2=v2" 请求头）。
   void setCookieProvider(std::function<QByteArray(const QUrl&)> provider);
+  // CSRF 注入：POST 请求前以目标 URL 取 csrftoken 值，非空时设 "x-csrftoken" 请求头
+  // （TDD 6.2.1：提交接口要求 x-csrftoken 与 Cookie 中 csrftoken 一致）。
+  void setCsrfTokenProvider(std::function<QByteArray(const QUrl&)> provider);
 
   QFuture<HttpResponse> get(const QString& url, int timeoutMs = 20000) override;
   QFuture<HttpResponse> postJson(const QString& url, const QJsonDocument& body,
@@ -56,11 +59,12 @@ class NetworkClient : public QObject, public INetworkClient {
  private:
   QFuture<HttpResponse> send(const QString& url, const QJsonDocument& jsonBody, bool isPost,
                              int timeoutMs);
-  void configureRequest(QNetworkRequest& req) const;
+  void configureRequest(QNetworkRequest& req, bool isPost) const;
   void onReplyFinished(QNetworkReply* reply, QPromise<HttpResponse> promise, int timeoutMs);
 
   QNetworkAccessManager* nam_ = nullptr;
   std::function<QByteArray(const QUrl&)> cookieProvider_;
+  std::function<QByteArray(const QUrl&)> csrfTokenProvider_;
 };
 
 }  // namespace alg
