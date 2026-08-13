@@ -103,10 +103,16 @@ TestCase TestPanel::selectedCase() const {
 void TestPanel::setResults(QVector<TestResult> results) {
   resultModel_->setResults(results);
   int passed = 0;
-  for (const auto& r : results)
+  int emptyExpected = 0;
+  for (const auto& r : results) {
     if (r.passed) ++passed;
+    if (r.expected.trimmed().isEmpty()) ++emptyExpected;
+  }
   summaryLabel_->setText(tr("%1 / %2 通过").arg(passed).arg(results.size()));
-  summaryLabel_->setToolTip(tr("通过 %1 / 共 %2 个用例").arg(passed).arg(results.size()));
+  QString tip = tr("通过 %1 / 共 %2 个用例").arg(passed).arg(results.size());
+  if (emptyExpected > 0)
+    tip += tr("；%1 个用例期望输出为空，可在左侧用例列表「编辑」补全").arg(emptyExpected);
+  summaryLabel_->setToolTip(tip);
 }
 
 void TestPanel::setCases(QVector<TestCase> cases) {

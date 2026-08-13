@@ -1,6 +1,6 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V1.3（草案）  
+**文档版本：** V1.4（草案）  
 **关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.1（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
@@ -23,6 +23,7 @@
 | V1.1 | 2026-08-12 | WebEngine 登录 PoC 落地（6.1.2，通道 C）：应用构建切 MSVC 2022（Qt 6.8.2 msvc2022_64，Windows 的 WebEngine 仅发行 MSVC 预编译库）；新增 LeetCodeCookie/LeetCodeClient/LeetCodeSessionManager/LoginWidget 与 algoide_leetcode 静态库；错误码扩展 0xE007~0xE00B；CI 同步 msvc arch + qtwebengine 模块 |
 | V1.2 | 2026-08-12 | WebEngine 登录成为唯一主通道（6.1/6.1.1/6.1.2 重写）：移除本地桥页面 + 粘贴旧通道（CallbackServer/SessionImport/SessionDialog/旧 SessionManager 及单测）；Phase 8 持久化落地（LeetCodeSessionStore：DPAPI + session 表，启动 restore + 异步校验）；NetworkClient Cookie 注入改接 WebEngine 会话（按请求 URL 筛选）；401/403 → handleSessionExpired 全清；6.12 类/文件/信号表同步；界面美化（theme.qss/palette 补全、统一调色板、委托省略号、状态栏网络态、splitter 复位等） |
 | V1.3 | 2026-08-13 | M3 落地：① submit/check 真实联调回填（submission_id 为 JSON 数字、memory 为字节数字且文案在 status_memory、exampleTestcaseList + content <pre> 解析期望输出、请求头需 x-csrftoken/Origin/Referer，6.2.1）；② SubmissionService 状态机（2s 快轮询 + 60s×5 兜底，6.9）+ submission 表读写；③ SubmitPanel/SubmitListModel（当前状态 + 历史 MVD）；④ 自定义用例管理（WorkspaceManager CRUD + tests 文件权威 + test_case 表索引/file_name 列迁移 + CaseListModel/CaseEditDialog/TestPanel 扩展）；⑤ NetworkClient 增补 Origin/Referer/x-csrftoken；⑥ leetcode_cookie/leetcode_session_store 移入 algoide_core（probe 复用应用 DPAPI 会话，--use-app-session/--code-file/--check）；⑦ Workspace metadata 增 questionId（提交用）；6.12.1 文件清单补 M3 |
+| V1.4 | 2026-08-13 | M3 缺陷修复：① 选题链路正式生成 main.cpp（6.4.2 此前仅单测覆盖，workspace 缺驱动致编译失败）并分发 lc_support.h，旧 metadata 回填 questionId；② TestPanel「运行全部用例」按钮接线（此前仅工具栏有接线）；③ 用例一致性：meta.json enabled 为权威，.in/.in.disabled 矛盾自修复，停用示例用例重开不重建，source=custom 不被示例回填干预；④ v1 examples_json（无期望输出）视为过期触发一次重拉（AC-05）；⑤ OutputPanel 改造：内部「输出」（运行结果）+「编译」（g++ 原始 stdout/stderr + 可点击错误列表）双页，编译中/运行中进行中反馈（7.1）；⑥ Debug 构建挂接开发控制台（可见运行时日志）+ DEBUG 级日志与链路埋点 |
 
 ---
 
@@ -904,13 +905,14 @@ ProblemService::openProblem（新建/复用 Workspace，见 6.5）
 - 左：ProblemsPanel（搜索框 + 难度/标签筛选 + 题目列表）；
 - 中：CodeEditorView（QScintilla 子类，单题模式）；
 - 右：ProblemDetailPanel（题目描述、示例、代码模板预览）；
-- 底部：Output / Test / Submission / Log 四个标签页；
+- 底部：Output / Test / Submission / Log 四个标签页；OutputPanel 内再分「输出」（运行结果）与「编译」（原始 g++ 输出 + 可点击错误列表，现代 IDE 风格）两个子页；
 - 顶部：菜单 + 工具栏（Run / Test / Submit）；
 - 状态栏：网络状态、Toolchain 状态、光标行列、当前标准。
 
 ## 7.2 关键交互
 
-- 编译错误列表：点击条目 → 编辑器跳转并添加行标记（QsciMarker）；
+- 编译错误列表：点击条目 → 编辑器跳转并添加行标记（QsciMarker）；「编译」页同时保留 g++ 原始 stdout/stderr（警告可见）；
+- 编译/运行状态反馈：开始编译显示「编译中…」，运行前显示「运行中…」，避免后台执行期间界面无变化（M3）；
 - 测试面板：失败用例红色高亮，展示期望/实际输出；
 - 提交按钮：提交中禁用并显示状态，轮询中显示倒计时；
 - Session 失效：模态框，点击“去登录”打开系统浏览器；

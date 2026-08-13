@@ -248,6 +248,7 @@ int Application::run(int argc, char* argv[]) {
     LOG_INFO("start run: mode={} workspace={} stdin={} bytes",
              mode == alg::RunMode::Run ? "run" : "test", currentWorkspace->path.toStdString(),
              stdinData.size());
+    window.outputPanel()->showCompiling();
     compilerService.build(currentWorkspace->path);
   };
   // M3：提交前自动本地测试的挂起标记 + 执行提交（TDD 6.9 / 9.4）
@@ -281,8 +282,9 @@ int Application::run(int argc, char* argv[]) {
                      if (!currentWorkspace->isValid()) return;
                      LOG_INFO("compile finished: success={} exit={} ms={}",
                               build.success, build.exitCode, build.durationMs);
+                     // 现代 IDE 风格：无论成败都刷新「编译」页（原始编译器输出 + 错误列表）
+                     window.outputPanel()->showBuildResult(build);
                      if (!build.success) {
-                       window.outputPanel()->showBuildResult(build);
                        // 提交前自动本地测试被编译失败打断 → 取消本次提交
                        if (*pendingSubmitAfterTest) {
                          *pendingSubmitAfterTest = false;
@@ -291,6 +293,7 @@ int Application::run(int argc, char* argv[]) {
                        }
                        return;
                      }
+                     window.outputPanel()->showRunning();
                      runnerEngine.run(currentWorkspace->path + QStringLiteral("/build/main.exe"),
                                       currentWorkspace->path, pendingRun->stdinData,
                                       pendingRun->mode,
