@@ -6,6 +6,8 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QListView>
+#include <QPushButton>
+#include <QShortcut>
 #include <QVBoxLayout>
 
 #include "ui/problem_filter_model.h"
@@ -24,8 +26,22 @@ ProblemsPanel::ProblemsPanel(QWidget* parent) : QWidget(parent) {
   auto* title = new QLabel(tr("PROBLEMS"), this);
   title->setObjectName("panelTitle");
 
+  auto* titleRow = new QHBoxLayout;
+  titleRow->setContentsMargins(0, 0, 0, 0);
+  titleRow->addWidget(title);
+  titleRow->addStretch(1);
+  refreshButton_ = new QPushButton(tr("刷新"), this);
+  refreshButton_->setFlat(true);
+  refreshButton_->setToolTip(tr("重新拉取题目列表（离线时仍可用本地缓存）"));
+  titleRow->addWidget(refreshButton_);
+
   searchEdit_ = new QLineEdit(this);
   searchEdit_->setPlaceholderText(tr("搜索题号 / 标题"));
+  searchEdit_->setClearButtonEnabled(true);
+  // Esc 清空搜索（交互细节，M4）
+  auto* clearShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), searchEdit_);
+  clearShortcut->setContext(Qt::WidgetShortcut);
+  connect(clearShortcut, &QShortcut::activated, searchEdit_, &QLineEdit::clear);
 
   difficultyBox_ = new QComboBox(this);
   difficultyBox_->addItem(tr("全部难度"));
@@ -54,13 +70,15 @@ ProblemsPanel::ProblemsPanel(QWidget* parent) : QWidget(parent) {
 
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(10, 8, 10, 0);  // 左右留白，标题/筛选行不贴边
-  layout->addWidget(title);
+  layout->addLayout(titleRow);
   layout->addLayout(filterRow);
   layout->addWidget(listView_, 1);
 
   connect(searchEdit_, &QLineEdit::textChanged, filterModel_, &ProblemFilterModel::setKeyword);
   connect(difficultyBox_, &QComboBox::currentIndexChanged, this,
           &ProblemsPanel::onDifficultyChanged);
+  connect(refreshButton_, &QPushButton::clicked, this,
+          [this]() { emit refreshRequested(); });
   connect(listView_, &QListView::clicked, this, [this](const QModelIndex& index) {
     const QString slug = filterModel_->data(index, ProblemListModel::TitleSlugRole).toString();
     if (!slug.isEmpty()) emit problemSelected(slug);

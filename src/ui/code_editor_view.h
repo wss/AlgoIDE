@@ -1,32 +1,130 @@
 #pragma once
 
 #include <QPlainTextEdit>
+#include <QTimer>
 
 #include "core/compile_error.h"
+#include "plugins/editor_plugin_api.h"
+
+class QSyntaxHighlighter;
 
 namespace alg {
 
-// 代码编辑器（TDD 7.1）：V0.1 以 QPlainTextEdit 兜底实现，
-// QScintilla（语法高亮/折叠）列为 P1 增强，接口不变。
+class CompletionPopup;
+class FindBar;
+class LineNumberArea;
+
+namespace editor {
+class PluginManager;
+}
+
+// 代码编辑器（TDD 7.1 / 6.13）：QPlainTextEdit 核心 + 插件化能力。
+//  - 编辑器核心：行号区、当前行/错误行/括号匹配高亮、自动缩进、Tab 缩进块、查找替换；
+//  - 插件能力（经 PluginManager 注入）：语法高亮（ISyntaxHighlightProvider）、
+//    自动补全（ICompletionProvider，neovim 风格弹出菜单）；
+//  - 插件缺失时退化为纯文本编辑，不影响编译/运行/提交主链路。
 class CodeEditorView : public QPlainTextEdit {
   Q_OBJECT
 
+  friend class LineNumberArea;  // 行号区访问 firstVisibleBlock/blockBoundingGeometry 等 protected 成员
+
  public:
   explicit CodeEditorView(QWidget* parent = nullptr);
+  ~CodeEditorView() override;
 
   void loadWorkspace(const QString& solutionPath);
   void save();
   QString currentFilePath() const { return filePath_; }
   void locateError(const CompileErrorItem& item);
 
+  // 插件接入（Application 装配后调用一次；可重复调用以刷新提供者）
+  void setPluginManager(alg::editor::PluginManager* manager);
+  // 查找/替换条（MainWindow 装配注入，嵌入编辑器面板布局）
+  void setFindBar(FindBar* findBar);
+  // 主题切换后刷新：重建高亮器、行号区、补全弹窗配色
+  void refreshTheme();
+
+  // 行号区需要（LineNumberArea 使用）
+  int lineNumberAreaWidth() const;
+
+  // 自动缩进纯逻辑（单测）：上一行文本 → 新行缩进空格数
+  static int nextLineIndent(const QString& prevLineText, int indentWidth);
+
+  int indentWidth() const { return indentWidth_; }
+  void setIndentWidth(int width) { indentWidth_ = width; }
+
+  // 补全交互（测试 / 无障碍接口）
+  bool completionVisible() const;
+  QString completionPrefix() const;
+
  signals:
   void textEdited();
+  // 工作区载入/路径变化（MainWindow 用于标题栏文件名）
+  void filePathChanged(const QString& filePath);
+  // Ctrl+F / Ctrl+H → 打开查找条（replaceMode = Ctrl+H）
+  void findBarRequested(bool replaceMode);
+
+ public slots:
+  void findNext(const QString& text, bool caseSensitive);
+  void findPrev(const QString& text, bool caseSensitive);
+  void replaceCurrent(const QString& text, const QString& replacement, bool caseSensitive);
+  void replaceAll(const QString& text, const QString& replacement, bool caseSensitive);
+  // 查找条关闭：清除匹配高亮
+  void clearFindHighlight();
+
+ protected:
+  void keyPressEvent(QKeyEvent* event) override;
+  void resizeEvent(QResizeEvent* event) override;
 
  private:
-  void highlightLine(int line);
+  // ---- 行号区 ----
+  void updateLineNumberAreaWidth();
+  void updateLineNumberArea(const QRect& rect, int dy);
+
+  // ---- 装饰（ExtraSelection 合并渲染） ----
+  void updateExtraSelections();
+  void highlightErrorLine(int line);
+  void matchBrackets();
+
+  // ---- 补全 ----
+  void triggerCompletion(bool manual);
+  void refreshCompletion();
+  void acceptCompletion();
+  void dismissCompletion();
+  QVector<alg::editor::CompletionCandidate> collectCandidates() const;
+
+  // ---- 编辑行为 ----
+  void handleEnterKey();
+  void handleClosingBraceKey();
+  void handleTabKey(bool shift);
+  void indentSelection(bool add);
+
+  // ---- 查找 ----
+  int countMatches(const QString& text, bool caseSensitive) const;
+  int matchIndexBefore(const QString& text, bool caseSensitive, int position) const;
+
+  void rebuildHighlighters();
 
   QString filePath_;
   bool loading_ = false;
+  int indentWidth_ = 4;
+
+  LineNumberArea* lineNumberArea_ = nullptr;
+  QVector<QSyntaxHighlighter*> highlighters_;
+  CompletionPopup* popup_ = nullptr;
+  FindBar* findBar_ = nullptr;
+  alg::editor::PluginManager* pluginManager_ = nullptr;
+  QVector<alg::editor::ICompletionProvider*> completionProviders_;
+  QString completionPrefix_;
+  bool completionManual_ = false;
+
+  int errorLine_ = -1;   // 0-based
+  QTimer errorLineTimer_;
+  int bracketMatchPos_ = -1;  // 配对括号位置（characterAt 索引）
+  int bracketErrorPos_ = -1;  // 未配对括号位置
+
+  // 查找高亮
+  QString findText_;
 };
 
 }  // namespace alg

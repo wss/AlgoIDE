@@ -34,10 +34,11 @@ ctest --test-dir build --output-on-failure   # 运行单元测试（需把 Qt bi
 ```text
 src/
   app/       入口与组合根（Application 装配）
-  ui/        Qt Widgets 界面
+  ui/        Qt Widgets 界面（编辑器、面板、查找条、补全弹窗、日志视图）
   core/      业务服务与接口
   infra/     Process / SQLite / 日志 / 安全存储
   providers/ LeetCodeProvider、WebEngine 登录（Cookie/Client/SessionManager/加密持久化）
+  plugins/   编辑器插件系统：接口 SDK、PluginManager、内置插件（高亮/补全）
   common/    数据结构、错误码、常量
 tests/unit   单元测试（GoogleTest）
 docs/        产品需求（PRD）与技术设计（TDD）文档
@@ -47,11 +48,11 @@ docs/        产品需求（PRD）与技术设计（TDD）文档
 
 - M0 脚手架（本里程碑）：CMake 骨架、CI、测试框架、日志、空窗口
 - M1 题目与登录：LeetCodeProvider、WebEngine 内嵌登录（DPAPI 加密持久化，重启自动恢复）、题目列表/详情/缓存
-- M2 编辑器与本地编译运行：QScintilla、Workspace、Toolchain、编译/运行引擎
+- M2 编辑器与本地编译运行：Workspace、Toolchain、编译/运行引擎
 - M3 本地测试与提交：测试驱动、结果比对、提交与判题轮询
-- M4 打磨与发布：错误处理、性能测量、NSIS 安装包
+- M4 编辑器与 UI 打磨（已落地）：编辑器插件系统（Qt Plugin：高亮/补全为内置插件）、行号区、自动缩进、括号匹配、neovim 风格补全、查找替换、快捷键对齐 PRD 20.2、自动保存、Log 面板、状态栏光标行列
 
-详细设计见 [docs/AlgoIDE 技术设计文档（TDD）.md](docs/AlgoIDE%20技术设计文档（TDD）.md)。
+详细设计见 [docs/AlgoIDE 技术设计文档（TDD）.md](docs/AlgoIDE%20技术设计文档（TDD）.md)（编辑器插件系统见 6.13 章）。
 
 ## License
 

@@ -7,6 +7,7 @@
 class QLineEdit;
 class QComboBox;
 class QListView;
+class QPushButton;
 
 namespace alg {
 
@@ -28,6 +29,8 @@ class ProblemsPanel : public QWidget {
 
  signals:
   void problemSelected(const QString& titleSlug);
+  // 手动刷新题库列表（PRD 8.1 获取题目；登录成功后也会自动刷新）
+  void refreshRequested();
 
  private:
   void onDifficultyChanged(int index);
@@ -35,6 +38,7 @@ class ProblemsPanel : public QWidget {
   QLineEdit* searchEdit_ = nullptr;
   QComboBox* difficultyBox_ = nullptr;
   QListView* listView_ = nullptr;
+  QPushButton* refreshButton_ = nullptr;
   ProblemListModel* listModel_ = nullptr;
   ProblemFilterModel* filterModel_ = nullptr;
 };

@@ -77,6 +77,27 @@ TestPanel::TestPanel(QWidget* parent) : QWidget(parent) {
     if (c.file.isEmpty()) return;
     emit caseToggleRequested(c.file, !c.enabled);
   });
+
+  // 选中联动：无选中时禁用编辑/停用/删除（交互细节，M4）
+  const auto updateSelectionButtons = [this]() {
+    const bool hasSelection = caseList_->currentIndex().isValid();
+    editButton_->setEnabled(hasSelection);
+    toggleButton_->setEnabled(hasSelection);
+    deleteButton_->setEnabled(hasSelection);
+    if (hasSelection) {
+      const TestCase c = selectedCase();
+      toggleButton_->setText(c.enabled ? tr("停用") : tr("启用"));
+    }
+  };
+  connect(caseList_->selectionModel(), &QItemSelectionModel::currentChanged, this,
+          [updateSelectionButtons](const QModelIndex&, const QModelIndex&) {
+            updateSelectionButtons();
+          });
+  connect(caseList_, &QListView::doubleClicked, this, [this](const QModelIndex&) {
+    const TestCase c = selectedCase();
+    if (!c.file.isEmpty()) openEditDialog(&c);
+  });
+  updateSelectionButtons();
 }
 
 void TestPanel::openEditDialog(const TestCase* preset) {
@@ -117,10 +138,12 @@ void TestPanel::setResults(QVector<TestResult> results) {
 
 void TestPanel::setCases(QVector<TestCase> cases) {
   caseModel_->setCases(std::move(cases));
-  const bool hasCases = caseModel_->rowCount() > 0;
-  editButton_->setEnabled(hasCases);
-  deleteButton_->setEnabled(hasCases);
-  toggleButton_->setEnabled(hasCases);
+  // 无选中时编辑/停用/删除禁用；选中态由 selectionModel 联动
+  if (!caseList_->currentIndex().isValid()) {
+    editButton_->setEnabled(false);
+    toggleButton_->setEnabled(false);
+    deleteButton_->setEnabled(false);
+  }
 }
 
 void TestPanel::setCaseCount(int count) {

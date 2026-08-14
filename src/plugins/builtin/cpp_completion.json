@@ -1,0 +1,10 @@
+{
+    "Keys": [
+        "pluginId",
+        "pluginName",
+        "pluginVersion"
+    ],
+    "pluginId": "builtin.cpp_completion",
+    "pluginName": "C++ 自动补全",
+    "pluginVersion": "1.0.0"
+}

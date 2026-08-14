@@ -96,8 +96,50 @@ target_link_libraries(algoide_leetcode PUBLIC algoide_core Qt6::Core Qt6::Networ
                                                 spdlog::spdlog_header_only)
 target_compile_definitions(algoide_leetcode PUBLIC SPDLOG_HEADER_ONLY)
 
+# ================= algoide_editor_plugin_api：编辑器插件 SDK（TDD 6.13） =================
+# 纯接口头 + 跨插件值类型；插件 DLL 与主程序（经 algoide_ui）共同链接。
+add_library(algoide_editor_plugin_api INTERFACE)
+target_include_directories(algoide_editor_plugin_api INTERFACE src)
+target_link_libraries(algoide_editor_plugin_api INTERFACE Qt6::Core Qt6::Gui)
+
+# ================= algoide_editor_features：内置插件核心逻辑（可独立单测） =================
+add_library(algoide_editor_features STATIC
+  src/plugins/builtin/cpp_tokens.h
+  src/plugins/builtin/cpp_highlighter.h
+  src/plugins/builtin/cpp_highlighter.cpp
+  src/plugins/builtin/cpp_completion_engine.h
+  src/plugins/builtin/cpp_completion_engine.cpp)
+target_include_directories(algoide_editor_features PUBLIC src)
+target_link_libraries(algoide_editor_features PUBLIC algoide_editor_plugin_api Qt6::Gui)
+
+# ================= 内置编辑器插件（动态库，随应用分发到 plugins/editor/） =================
+qt_add_plugin(algoide_editor_cpp_highlight
+  CLASS_NAME <no>
+  src/plugins/builtin/cpp_highlight_plugin.h
+  src/plugins/builtin/cpp_highlight_plugin.cpp)
+target_link_libraries(algoide_editor_cpp_highlight PRIVATE algoide_editor_features)
+
+qt_add_plugin(algoide_editor_cpp_completion
+  CLASS_NAME <no>
+  src/plugins/builtin/cpp_completion_plugin.h
+  src/plugins/builtin/cpp_completion_plugin.cpp)
+target_link_libraries(algoide_editor_cpp_completion PRIVATE algoide_editor_features)
+
+# 插件收集目录（测试的 ALGOIDE_PLUGIN_DIR 与应用的部署源均指向这里；
+# 避免直接扫 build 根——那里有 windeployqt 部署的 Qt DLL）
+set(ALGOIDE_PLUGIN_COLLECT_DIR "${CMAKE_BINARY_DIR}/plugins/editor")
+foreach(editor_plugin algoide_editor_cpp_highlight algoide_editor_cpp_completion)
+  add_custom_command(TARGET ${editor_plugin} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${ALGOIDE_PLUGIN_COLLECT_DIR}"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:${editor_plugin}>" "${ALGOIDE_PLUGIN_COLLECT_DIR}/"
+    COMMENT "收集编辑器插件：${editor_plugin}")
+endforeach()
+
 # ================= algoide_ui：UI 层 =================
 add_library(algoide_ui STATIC
+  src/plugins/plugin_manager.h
+  src/plugins/plugin_manager.cpp
   src/ui/main_window.h
   src/ui/main_window.cpp
   src/ui/theme_palette.h
@@ -117,6 +159,14 @@ add_library(algoide_ui STATIC
   src/ui/error_banner.cpp
   src/ui/code_editor_view.h
   src/ui/code_editor_view.cpp
+  src/ui/line_number_area.h
+  src/ui/line_number_area.cpp
+  src/ui/completion_popup.h
+  src/ui/completion_popup.cpp
+  src/ui/find_bar.h
+  src/ui/find_bar.cpp
+  src/ui/log_panel.h
+  src/ui/log_panel.cpp
   src/ui/error_list_model.h
   src/ui/error_list_model.cpp
   src/ui/test_result_list_model.h
@@ -141,7 +191,8 @@ add_library(algoide_ui STATIC
   src/ui/login_widget.cpp
   src/resources/resources.qrc)
 target_include_directories(algoide_ui PUBLIC src)
-target_link_libraries(algoide_ui PUBLIC algoide_core algoide_leetcode Qt6::Widgets)
+target_link_libraries(algoide_ui PUBLIC algoide_core algoide_leetcode algoide_editor_plugin_api
+                                      algoide_editor_features Qt6::Widgets)
 
 # ================= algoide：可执行程序 =================
 add_executable(algoide WIN32
@@ -158,6 +209,20 @@ if(WIN32 AND TARGET Qt6::windeployqt)
             --no-system-d3d-compiler
             "$<TARGET_FILE:algoide>"
     COMMENT "windeployqt: 部署 Qt 运行库到 exe 目录")
+endif()
+
+# 内置编辑器插件部署到 <exe>/plugins/editor（PluginManager 默认搜索路径，TDD 6.13）
+if(TARGET algoide_editor_cpp_highlight)
+  add_custom_command(TARGET algoide POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory
+            "$<TARGET_FILE_DIR:algoide>/plugins/editor"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:algoide_editor_cpp_highlight>"
+            "$<TARGET_FILE_DIR:algoide>/plugins/editor/"
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            "$<TARGET_FILE:algoide_editor_cpp_completion>"
+            "$<TARGET_FILE_DIR:algoide>/plugins/editor/"
+    COMMENT "部署编辑器插件到 exe 目录")
 endif()
 
 # ================= algoide_tests：单元测试 =================
@@ -190,10 +255,14 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_leetcode_cookie.cpp
     tests/unit/test_leetcode_session_manager.cpp
     tests/unit/test_leetcode_session_store.cpp
-    tests/unit/test_login_widget.cpp)
+    tests/unit/test_login_widget.cpp
+    tests/unit/test_cpp_completion.cpp
+    tests/unit/test_cpp_highlighter.cpp
+    tests/unit/test_editor_plugin_manager.cpp
+    tests/unit/test_code_editor.cpp)
   target_include_directories(algoide_tests PRIVATE src)
   target_link_libraries(algoide_tests PRIVATE algoide_core algoide_ui algoide_leetcode
-                        GTest::gtest_main Qt6::Test Qt6::Network)
+                        algoide_editor_features GTest::gtest_main Qt6::Test Qt6::Network)
   add_test(NAME algoide_tests COMMAND algoide_tests)
 endif()
 
@@ -205,7 +274,8 @@ target_link_libraries(algoide_proc_child PRIVATE Qt6::Core)
 if(TARGET algoide_tests)
   target_compile_definitions(algoide_tests PRIVATE
     ALGOIDE_PROC_CHILD_PATH="$<TARGET_FILE:algoide_proc_child>"
-    ALGOIDE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
+    ALGOIDE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"
+    ALGOIDE_PLUGIN_DIR="${ALGOIDE_PLUGIN_COLLECT_DIR}")
 endif()
 
 # ================= algoide-probe：LeetCode 接口联调探测工具（TDD 6.2.2 工作包） =================

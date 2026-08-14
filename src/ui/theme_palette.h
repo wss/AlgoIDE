@@ -102,6 +102,56 @@ inline QColor difficultyColor(const QString& difficulty) {
   return text1();
 }
 
+// ---- 编辑器语义色（高亮器 / 行号区 / 补全菜单；dark/light 双套） ----
+inline QColor syntaxKeyword() {  // if/for/return 等关键字
+  return isDark() ? QColor(0x7A, 0xA2, 0xF7) : QColor(0x1F, 0x6F, 0xEB);
+}
+inline QColor syntaxType() {  // 内置类型 + STL/LC 类名
+  return isDark() ? QColor(0x5F, 0xD4, 0x8B) : QColor(0x1A, 0x7F, 0x37);
+}
+inline QColor syntaxFunction() {  // 函数名
+  return isDark() ? QColor(0xFF, 0xB8, 0x6C) : QColor(0x82, 0x50, 0xDF);
+}
+inline QColor syntaxString() {
+  return isDark() ? QColor(0xE3, 0xB3, 0x41) : QColor(0x9A, 0x67, 0x00);
+}
+inline QColor syntaxNumber() {
+  return isDark() ? QColor(0x7E, 0xE0, 0xE6) : QColor(0xB3, 0x59, 0x00);
+}
+inline QColor syntaxComment() {  // 注释
+  return isDark() ? QColor(0x6E, 0x6E, 0x6A) : QColor(0x6E, 0x6E, 0x6A);
+}
+inline QColor syntaxPreprocessor() {  // #include 等
+  return isDark() ? QColor(0xC9, 0xA2, 0xFF) : QColor(0x6C, 0x3E, 0xD9);
+}
+inline QColor syntaxConstant() {  // true/false/nullptr
+  return isDark() ? QColor(0xFF, 0x7B, 0x72) : QColor(0xC0, 0x5E, 0x0E);
+}
+inline QColor syntaxBracketMatch() {  // 配对括号高亮背景
+  return isDark() ? QColor(0x3A, 0x3A, 0x3A) : QColor(0xD0, 0xD0, 0xCC);
+}
+inline QColor syntaxBracketError() {  // 未配对括号
+  return isDark() ? QColor(0xF8, 0x51, 0x49) : QColor(0xC0, 0x2B, 0x1E);
+}
+inline QColor codeGutterBg() {  // 行号区背景
+  return isDark() ? QColor(0x0D, 0x0D, 0x0D) : QColor(0xEC, 0xEC, 0xEA);
+}
+inline QColor codeGutterFg() {  // 行号文字
+  return isDark() ? QColor(0x55, 0x55, 0x52) : QColor(0x9A, 0x9A, 0x94);
+}
+inline QColor codeCurrentLineBg() {  // 当前行背景
+  return isDark() ? QColor(0x16, 0x16, 0x16) : QColor(0xEC, 0xEC, 0xEA);
+}
+inline QColor codeErrorLineBg() {  // 编译错误定位行背景（2.5s 临时高亮）
+  return isDark() ? QColor(0x33, 0x1C, 0x1C) : QColor(0xF2, 0xD4, 0xD0);
+}
+inline QColor completionBorder() {
+  return isDark() ? QColor(0x3A, 0x3A, 0x3A) : QColor(0xC0, 0xC0, 0xBC);
+}
+inline QColor completionSelectedBg() {
+  return isDark() ? QColor(0x26, 0x26, 0x26) : QColor(0xD8, 0xD8, 0xD4);
+}
+
 inline QString qssResourcePath() {
   return isDark() ? QStringLiteral(":/resources/theme.qss")
                   : QStringLiteral(":/resources/theme_light.qss");

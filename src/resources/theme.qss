@@ -465,3 +465,35 @@ QFrame#errorBanner {
     background-color: #1C1414;
     border-bottom: 1px solid #3A2222;
 }
+
+/* ---- 编辑器组件（M4：补全菜单 / 查找条 / 日志视图） ---- */
+
+QListView#completionList {
+    background-color: #141414;
+    border: none;
+    outline: none;
+    font-family: "Cascadia Mono", "Consolas";
+    font-size: 11px;
+}
+
+QListView#completionList::item {
+    padding: 0px;
+    border: none;
+}
+
+QWidget#findBar {
+    background-color: #121212;
+    border-top: 1px solid #262626;
+}
+
+QWidget#findBar QLabel {
+    color: #A8A8A4;
+}
+
+QPlainTextEdit#logView {
+    background-color: #101010;
+    border: 1px solid #262626;
+    color: #C8C8C4;
+    font-family: "Consolas", monospace;
+    font-size: 11px;
+}

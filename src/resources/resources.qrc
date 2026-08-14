@@ -1,6 +1,6 @@
 <!DOCTYPE RCC>
 <RCC version="1.0">
-  <qresource prefix="/">
+  <qresource prefix="/resources">
     <file>theme.qss</file>
     <file>theme_light.qss</file>
   </qresource>

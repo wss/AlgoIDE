@@ -9,6 +9,7 @@
 namespace {
 
 constexpr const char* kPattern = "[%Y-%m-%d %H:%M:%S.%e] [%l] [%t] %v";
+QString g_logFilePath;
 
 }  // namespace
 
@@ -16,8 +17,9 @@ void LogService::init(const QString& log_dir) {
   QDir().mkpath(log_dir);
 
   auto console = std::make_shared<spdlog::sinks::stdout_color_sink_mt>();
+  g_logFilePath = QDir(log_dir).filePath("algoide.log");
   auto file = std::make_shared<spdlog::sinks::rotating_file_sink_mt>(
-      QDir(log_dir).filePath("algoide.log").toStdString(), 5 * 1024 * 1024, 3);
+      g_logFilePath.toStdString(), 5 * 1024 * 1024, 3);
 
   auto logger = std::make_shared<spdlog::logger>("algoide", spdlog::sinks_init_list{console, file});
   logger->set_pattern(kPattern);
@@ -32,4 +34,8 @@ void LogService::init(const QString& log_dir) {
 
 std::shared_ptr<spdlog::logger> LogService::logger() {
   return spdlog::default_logger();
+}
+
+QString LogService::logFilePath() {
+  return g_logFilePath;
 }

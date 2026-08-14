@@ -4,6 +4,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QFileInfo>
 #include <QFrame>
 #include <QIcon>
 #include <QKeySequence>
@@ -17,6 +18,7 @@
 #include <QSplitter>
 #include <QStyle>
 #include <QTabWidget>
+#include <QTextCursor>
 #include <QToolBar>
 #include <QToolButton>
 #include <QVBoxLayout>
@@ -25,7 +27,9 @@
 #include "infra/log_service.h"
 #include "ui/code_editor_view.h"
 #include "ui/error_banner.h"
+#include "ui/find_bar.h"
 #include "ui/login_widget.h"
+#include "ui/log_panel.h"
 #include "ui/output_panel.h"
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
@@ -41,6 +45,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   resize(1360, 860);
   setMinimumSize(1024, 700);  // 1366x768 / 2560x1440 下均不溢出、不可压缩到不可用
   buildUi();
+  buildMenuAndShortcuts();
   LOG_INFO("MainWindow created");
 }
 
@@ -55,6 +60,7 @@ void MainWindow::buildUi() {
   outputPanel_ = new alg::OutputPanel(this);
   testPanel_ = new alg::TestPanel(this);
   submitPanel_ = new alg::SubmitPanel(this);
+  logPanel_ = new alg::LogPanel(this);
 
   auto* editorPanel = new QFrame(this);
   editorPanel->setObjectName(QStringLiteral("editorPanel"));
@@ -63,8 +69,20 @@ void MainWindow::buildUi() {
   editorLayout->setSpacing(0);
   auto* editorTitle = new QLabel(tr("EDITOR"), editorPanel);
   editorTitle->setObjectName(QStringLiteral("panelTitle"));
+  editorTitle->setProperty("fileTitle", true);
   editorLayout->addWidget(editorTitle);
   editorLayout->addWidget(editor_, 1);
+  // 查找/替换条：嵌入编辑器面板底部（默认隐藏，Ctrl+F / Ctrl+H 打开）
+  findBar_ = new alg::FindBar(editorPanel);
+  editor_->setFindBar(findBar_);
+  editorLayout->addWidget(findBar_);
+
+  connect(editor_, &alg::CodeEditorView::filePathChanged, this,
+          [editorTitle](const QString& filePath) {
+            const QString base = QFileInfo(filePath).fileName();
+            editorTitle->setText(base.isEmpty() ? MainWindow::tr("EDITOR")
+                                                : MainWindow::tr("EDITOR — %1").arg(base));
+          });
 
   topSplitter_ = new QSplitter(Qt::Horizontal, this);
   topSplitter_->addWidget(problemsPanel_);
@@ -80,15 +98,15 @@ void MainWindow::buildUi() {
     topSplitter_->handle(i)->installEventFilter(this);
   }
 
-  auto* bottomTabs = new QTabWidget(this);
-  bottomTabs->addTab(outputPanel_, tr("Output"));
-  bottomTabs->addTab(testPanel_, tr("Test"));
-  bottomTabs->addTab(submitPanel_, tr("Submit"));
-  bottomTabs->addTab(new QWidget(this), tr("Log"));
+  bottomTabs_ = new QTabWidget(this);
+  bottomTabs_->addTab(outputPanel_, tr("Output"));
+  bottomTabs_->addTab(testPanel_, tr("Test"));
+  bottomTabs_->addTab(submitPanel_, tr("Submit"));
+  bottomTabs_->addTab(logPanel_, tr("Log"));
 
   verticalSplitter_ = new QSplitter(Qt::Vertical, this);
   verticalSplitter_->addWidget(topSplitter_);
-  verticalSplitter_->addWidget(bottomTabs);
+  verticalSplitter_->addWidget(bottomTabs_);
   verticalSplitter_->setStretchFactor(0, 3);
   verticalSplitter_->setStretchFactor(1, 1);
   verticalSplitter_->setSizes({560, 260});
@@ -112,18 +130,16 @@ void MainWindow::buildUi() {
   // 工具栏：Run / Test / Submit（左）+ 账号芯片（右）
   auto* toolbar = addToolBar(tr("运行"));
   toolbar->setMovable(false);
-  auto* runAction = toolbar->addAction(tr("Run"));
-  auto* testAction = toolbar->addAction(tr("Test"));
-  auto* submitAction = toolbar->addAction(tr("Submit"));
-  runAction->setShortcut(QKeySequence(Qt::Key_F5));
-  testAction->setShortcut(QKeySequence(Qt::Key_F6));
-  submitAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Enter")));  // PRD 20.2
-  if (auto* runBtn = qobject_cast<QToolButton*>(toolbar->widgetForAction(runAction)))
+  toolbar->setObjectName(QStringLiteral("mainToolBar"));
+  runAction_ = toolbar->addAction(tr("Run"));
+  testAction_ = toolbar->addAction(tr("Test"));
+  submitAction_ = toolbar->addAction(tr("Submit"));
+  if (auto* runBtn = qobject_cast<QToolButton*>(toolbar->widgetForAction(runAction_)))
     runBtn->setObjectName(QStringLiteral("primaryToolButton"));
-  connect(runAction, &QAction::triggered, this,
+  connect(runAction_, &QAction::triggered, this,
           [this]() { emit runRequested(outputPanel_->customInput()); });
-  connect(testAction, &QAction::triggered, this, [this]() { emit testRequested(); });
-  connect(submitAction, &QAction::triggered, this,
+  connect(testAction_, &QAction::triggered, this, [this]() { emit testRequested(); });
+  connect(submitAction_, &QAction::triggered, this,
           [this]() { emit submitRequested(submitPanel_->autoTestEnabled()); });
 
   auto* spacer = new QWidget(toolbar);
@@ -148,6 +164,54 @@ void MainWindow::buildUi() {
   connect(logoutAction_, &QAction::triggered, this, [this]() { emit logoutRequested(); });
   connect(retryNetworkAction_, &QAction::triggered, this, [this]() { emit networkRetryRequested(); });
 
+  statusBar_ = new alg::StatusBar(this);
+  setStatusBar(statusBar_);
+
+  // 状态栏：编辑器光标行列（PRD 20.1）
+  connect(editor_, &alg::CodeEditorView::cursorPositionChanged, this, [this]() {
+    const QTextCursor cursor = editor_->textCursor();
+    statusBar_->setCursorPosition(cursor.blockNumber() + 1, cursor.columnNumber() + 1);
+  });
+}
+
+void MainWindow::buildMenuAndShortcuts() {
+  // 快捷键与 PRD 20.2 / TDD 7.3 对齐
+  runAction_->setShortcut(QKeySequence(Qt::Key_F6));           // 编译并运行
+  testAction_->setShortcut(QKeySequence(Qt::Key_F7));          // 本地测试
+  submitAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Enter")));  // 提交
+
+  auto* editMenu = menuBar()->addMenu(tr("编辑(&E)"));
+  auto* saveAction = editMenu->addAction(tr("保存"));
+  saveAction->setShortcut(QKeySequence::Save);  // Ctrl+S
+  connect(saveAction, &QAction::triggered, editor_, &alg::CodeEditorView::save);
+  auto* findAction = editMenu->addAction(tr("查找…"));
+  findAction->setShortcut(QKeySequence::Find);  // Ctrl+F
+  connect(findAction, &QAction::triggered, this,
+          [this]() { findBar_->open(false); });
+  auto* replaceAction = editMenu->addAction(tr("替换…"));
+  replaceAction->setShortcut(QKeySequence::Replace);  // Ctrl+H
+  connect(replaceAction, &QAction::triggered, this,
+          [this]() { findBar_->open(true); });
+
+  auto* runMenu = menuBar()->addMenu(tr("运行(&R)"));
+  runMenu->addAction(runAction_);
+  runMenu->addAction(testAction_);
+  runMenu->addSeparator();
+  runMenu->addAction(submitAction_);
+
+  // Ctrl+Tab / Ctrl+Shift+Tab 循环切换底部面板（ApplicationShortcut：
+  // 焦点在任意控件时均生效，覆盖 PRD 20.2 "切换底部面板"）
+  auto* nextTabAction = new QAction(this);
+  nextTabAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Tab")));
+  nextTabAction->setShortcutContext(Qt::ApplicationShortcut);
+  addAction(nextTabAction);
+  connect(nextTabAction, &QAction::triggered, this, [this]() { cycleBottomTab(1); });
+  auto* prevTabAction = new QAction(this);
+  prevTabAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Tab")));
+  prevTabAction->setShortcutContext(Qt::ApplicationShortcut);
+  addAction(prevTabAction);
+  connect(prevTabAction, &QAction::triggered, this, [this]() { cycleBottomTab(-1); });
+
   // 视图：主题切换（纯 UI）
   auto* viewMenu = menuBar()->addMenu(tr("视图(&V)"));
   auto* themeGroup = new QActionGroup(this);
@@ -159,14 +223,16 @@ void MainWindow::buildUi() {
   darkAction->setChecked(true);
   themeGroup->addAction(darkAction);
   themeGroup->addAction(lightAction);
-  connect(darkAction, &QAction::triggered, this, []() {
-    if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
-      alg::theme::applyApplicationTheme(*app, alg::theme::Mode::Dark);
-  });
-  connect(lightAction, &QAction::triggered, this, []() {
-    if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance()))
-      alg::theme::applyApplicationTheme(*app, alg::theme::Mode::Light);
-  });
+  const auto applyTheme = [this](alg::theme::Mode mode) {
+    if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance())) {
+      alg::theme::applyApplicationTheme(*app, mode);
+      editor_->refreshTheme();  // 高亮器/行号区/补全菜单配色联动
+    }
+  };
+  connect(darkAction, &QAction::triggered, this,
+          [applyTheme]() { applyTheme(alg::theme::Mode::Dark); });
+  connect(lightAction, &QAction::triggered, this,
+          [applyTheme]() { applyTheme(alg::theme::Mode::Light); });
   // 弹出前只刷菜单，避免 Windows 原生样式盖掉文字色
   for (QMenu* menu : findChildren<QMenu*>()) {
     connect(menu, &QMenu::aboutToShow, this, []() {
@@ -174,9 +240,14 @@ void MainWindow::buildUi() {
         alg::theme::refreshMenus(*app);
     });
   }
+}
 
-  statusBar_ = new alg::StatusBar(this);
-  setStatusBar(statusBar_);
+void MainWindow::cycleBottomTab(int delta) {
+  if (!bottomTabs_) return;
+  const int count = bottomTabs_->count();
+  if (count < 2) return;
+  const int next = (bottomTabs_->currentIndex() + delta + count) % count;
+  bottomTabs_->setCurrentIndex(next);
 }
 
 // 双击 splitter 手柄 → 复位到初始比例（交互细节：可复位到合理比例）
@@ -231,6 +302,10 @@ alg::ErrorBanner* MainWindow::errorBanner() const {
 
 alg::ToolchainOverlay* MainWindow::toolchainOverlay() const {
   return toolchainOverlay_;
+}
+
+alg::LogPanel* MainWindow::logPanel() const {
+  return logPanel_;
 }
 
 void MainWindow::setSessionStatus(const QString& username) {

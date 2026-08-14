@@ -7,6 +7,21 @@
 namespace alg {
 
 StatusBar::StatusBar(QWidget* parent) : QStatusBar(parent) {
+  // 左侧：光标行列 + 当前标准（PRD 20.1 状态栏）
+  cursorLabel_ = new QLabel(tr("行 1, 列 1"), this);
+  cursorLabel_->setObjectName(QStringLiteral("statusCursor"));
+  cursorLabel_->setStyleSheet(
+      QStringLiteral("color: %1; padding: 0 8px;").arg(theme::text1().name()));
+  cursorLabel_->setToolTip(tr("光标位置（行, 列）"));
+  addWidget(cursorLabel_);
+
+  standardLabel_ = new QLabel(QStringLiteral("C++17"), this);
+  standardLabel_->setObjectName(QStringLiteral("statusStandard"));
+  standardLabel_->setStyleSheet(
+      QStringLiteral("color: %1; padding: 0 8px;").arg(theme::text1().name()));
+  standardLabel_->setToolTip(tr("当前编译标准（与 LeetCode 判题环境一致）"));
+  addWidget(standardLabel_);
+
   sessionLabel_ = new QLabel(tr("未登录"), this);
   sessionLabel_->setObjectName(QStringLiteral("statusSession"));
   sessionLabel_->setStyleSheet(
@@ -28,6 +43,18 @@ StatusBar::StatusBar(QWidget* parent) : QStatusBar(parent) {
   networkLabel_->setToolTip(tr("网络状态：不可用（会话校验失败）"));
   networkLabel_->hide();
   addPermanentWidget(networkLabel_);
+}
+
+void StatusBar::setCursorPosition(int line, int column) {
+  if (line <= 0) {
+    cursorLabel_->setText(tr("行 1, 列 1"));
+    return;
+  }
+  cursorLabel_->setText(tr("行 %1, 列 %2").arg(line).arg(column));
+}
+
+void StatusBar::setLanguageStandard(const QString& standard) {
+  standardLabel_->setText(standard);
 }
 
 void StatusBar::setSessionStatus(const QString& username) {

@@ -1,6 +1,6 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V1.5（草案）  
+**文档版本：** V1.7（草案）  
 **关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.1（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
@@ -25,6 +25,8 @@
 | V1.3 | 2026-08-13 | M3 落地：① submit/check 真实联调回填（submission_id 为 JSON 数字、memory 为字节数字且文案在 status_memory、exampleTestcaseList + content <pre> 解析期望输出、请求头需 x-csrftoken/Origin/Referer，6.2.1）；② SubmissionService 状态机（2s 快轮询 + 60s×5 兜底，6.9）+ submission 表读写；③ SubmitPanel/SubmitListModel（当前状态 + 历史 MVD）；④ 自定义用例管理（WorkspaceManager CRUD + tests 文件权威 + test_case 表索引/file_name 列迁移 + CaseListModel/CaseEditDialog/TestPanel 扩展）；⑤ NetworkClient 增补 Origin/Referer/x-csrftoken；⑥ leetcode_cookie/leetcode_session_store 移入 algoide_core（probe 复用应用 DPAPI 会话，--use-app-session/--code-file/--check）；⑦ Workspace metadata 增 questionId（提交用）；6.12.1 文件清单补 M3 |
 | V1.4 | 2026-08-13 | M3 缺陷修复：① 选题链路正式生成 main.cpp（6.4.2 此前仅单测覆盖，workspace 缺驱动致编译失败）并分发 lc_support.h，旧 metadata 回填 questionId；② TestPanel「运行全部用例」按钮接线（此前仅工具栏有接线）；③ 用例一致性：meta.json enabled 为权威，.in/.in.disabled 矛盾自修复，停用示例用例重开不重建，source=custom 不被示例回填干预；④ v1 examples_json（无期望输出）视为过期触发一次重拉（AC-05）；⑤ OutputPanel 改造：内部「输出」（运行结果）+「编译」（g++ 原始 stdout/stderr + 可点击错误列表）双页，编译中/运行中进行中反馈（7.1）；⑥ Debug 构建挂接开发控制台（可见运行时日志）+ DEBUG 级日志与链路埋点 |
 | V1.5 | 2026-08-13 | 实现 6.4.2 单用例模式：生成驱动 main.cpp 增加 `--case` 分支（lc_support.h 新增 `CaseReader::readFromStream`，stdin 管道读取一组输入，解析失败明确报错并退出码 2）；Run 输入框有内容 → 单用例、留空 → 批量（tests/*.in），输出页头部展示运行模式说明；驱动模板版本 v2 + metadata 记录 driverHash（模板升级按快照确定性重生成，用户手写不覆盖）；lc_support.h 改为按内容比对随包刷新（应用升级后避免工作区残留旧副本）；集成测试补 --case 真实编译运行与错误输入场景 |
+| V1.6 | 2026-08-14 | M4 编辑器与插件系统落地：① 新增 6.13 编辑器插件系统（Qt Plugin：editor_plugin_api 接口 SDK + PluginManager + 内置插件 cpp_highlight/cpp_completion，动态库随包分发到 plugins/editor/，与第三方插件同通道加载）；② CodeEditorView 升级：行号区、当前行/错误行/括号匹配高亮、自动缩进（回车续缩进/右花括号回退/Tab 缩进块）、neovim 风格补全弹窗（自动触发≥2 字符 + Ctrl+Space 手动 + Up/Down/Enter/Tab/Esc 交互）、FindBar 查找替换（Ctrl+F/H）；③ UI 修复与对齐 PRD 20.2：快捷键改 F6 编译运行 / F7 本地测试（原 F5/F6）、新增 Ctrl+S 保存 / Ctrl+F 查找 / Ctrl+H 替换 / Ctrl+Tab 循环底部面板、编辑/运行菜单；Submit 面板提交按钮接线修复（此前点击无响应）；自动保存接线（60s 去抖，PRD 8.2）；状态栏新增光标行列与 C++17 标准；Log 标签页实现为滚动日志 tail 视图；TestPanel 选中联动按钮/双击编辑；ProblemsPanel 刷新按钮 + Esc 清空搜索；theme_palette 增加编辑器语义色并同步两套 QSS；6.12 类/文件/信号表同步 |
+| V1.7 | 2026-08-14 | 登录内存优化（6.1 / 6.1.2）：WebEngine 改按需惰性创建——启动 restore 校验走 QNAM，恢复成功整个运行期零 WebEngine 占用；登录成功 / 登出 / 会话失效即整体销毁 WebEngine 渲染进程（releaseLoginPage 的 about:blank 方案升级为 teardownWebEngine 全量释放，会话 Cookie 已同步内存列表与 QNAM Jar，销毁不影响已登录会话）；Application 接线改为 connectRequested/retryRequested 时挂载视图容器，attachWebView 幂等；leetcode_probe 新增 `--probe-login` 登录可行性探测（GET 登录页 → 提取 csrfmiddlewaretoken → 验证码/风控特征检测，可选 POST 密码登录 + 独立 Cookie Jar 校验 userStatus），实测结论：登录页客户端渲染无静态 csrfmiddlewaretoken + 内嵌阿里云验证码（aliyun-captcha-el），纯 QNAM 密码登录不可行，维持 WebEngine 唯一主通道（ADR-02 不变） |
 
 ---
 
@@ -105,7 +107,7 @@ V0.1 范围：
 | 构建 | CMake ≥ 3.20 + Ninja | |
 | 编译器（开发） | MSVC 2022（v14.44，与 Qt msvc2022_64 ABI 匹配） | 用于构建 AlgoIDE 本身；Qt WebEngine 在 Windows 只发行 MSVC 预编译库，因此 WebEngine 目标必须使用 MSVC |
 | 编译器（用户代码） | 内置 MinGW-w64 / GCC | 随安装包分发，优先复用本机已有 |
-| 编辑器 | QScintilla ≥ 2.14 | 可继承重写扩展；回退 QPlainTextEdit + QSyntaxHighlighter |
+| 编辑器 | QPlainTextEdit + QSyntaxHighlighter + Qt Plugin（ADR-06 回退分支，6.13） | 编辑器能力插件化：高亮/补全由内置插件（动态库）提供；QScintilla 主选路径未引入，后续可在插件层替换实现 |
 | 数据库 | SQLite 3（Qt SQL） | |
 | 日志 | spdlog | 滚动文件日志 |
 | 单元测试 | GoogleTest + Qt Test | |
@@ -158,6 +160,9 @@ algoide_tests    # 单元/集成测试
 职责：
 
 - 内嵌浏览器登录、Cookie 结构化维护、DPAPI 加密持久化、失效检测与清除；
+- WebEngine 按需创建 / 用后销毁（登录内存优化）：启动 restore 校验走 QNAM，
+  恢复成功则整个运行期零 WebEngine 占用；仅在实际打开登录页时惰性创建，
+  登录成功 / 登出 / 会话失效即整体销毁渲染进程（详见 6.1.2）；
 - 不保存明文密码，不做账号密码登录。
 
 V0.1 登录方式（V1.2 决策，取代旧"本地桥页面 + 粘贴"双通道，见 PRD ADR-02 修订）：
@@ -173,6 +178,12 @@ V0.1 登录方式（V1.2 决策，取代旧"本地桥页面 + 粘贴"双通道�
   网络不可达 → 保留本地状态（不清存储、不提示）；
 - 旧版（桥页面 + 粘贴）落库的明文 Cookie 串无法解析为当前格式，恢复时自动清除，
   用户重新登录一次即可（不做数据迁移）。
+
+实测结论（2026-08-14，`leetcode_probe --probe-login` 真实抓取 leetcode.cn 登录页）：
+登录页为客户端渲染，初始 HTML 无 `csrfmiddlewaretoken`（GET + 正则提取不可行），
+且内嵌阿里云验证码（`aliyun-captcha-el`，滑块验证）。因此"GET 登录页 → 提取 token →
+POST 用户名/密码"的纯 QNetworkAccessManager 密码登录通道不可行，维持 WebEngine
+唯一主通道（ADR-02）不变。
 
 关键接口：
 
@@ -220,12 +231,17 @@ signals:
 
 链路：`LoginWidget（内嵌 QWebEngineView 登录页）→ QWebEngineCookieStore Cookie 事件 →
 LeetCodeSessionManager 维护 QList<LeetCodeCookie> → LeetCodeClient::applyCookies() 注入独立 QNAM →
-GraphQL userStatus 认证请求 → 状态机迁移 → persist() 落库`
+GraphQL userStatus 认证请求 → 状态机迁移 → persist() 落库 → teardownWebEngine() 销毁渲染进程`
 
 职责边界：
 
 - `QWebEngineView` 只展示 LeetCode 网页并让用户完成登录（程序不接触密码 / 验证码 / 第三方凭据）；
-- `QWebEngineProfile` 负责浏览器会话环境，生命周期归 `LeetCodeSessionManager`（App 生命周期内保持，避免 Cookie 随 Profile 销毁）；使用 OffTheRecord Profile（`NoPersistentCookies`），Cookie 只存内存；
+- `QWebEngineProfile` 负责浏览器会话环境，生命周期归 `LeetCodeSessionManager`，**按需惰性创建**：
+  启动 restore 校验走 QNAM，无需登录页时不创建 WebEngine（零渲染进程占用）；
+  登录成功 / 登出 / 会话失效即整体销毁（`teardownWebEngine`：视图 → 容器 → Profile 顺序），
+  下次登录重建全新 Profile。使用 OffTheRecord Profile（`NoPersistentCookies`），Cookie 只存内存，
+  且已由 CookieStore 事件同步到内存 `cookies_` 并注入 QNAM Jar——WebEngine 销毁不影响已登录会话；
+  Application 在 connectRequested / retryRequested 接线中才挂载视图容器（attachWebView 幂等）；
 - `QWebEngineCookieStore` 只负责产出 Cookie 事件；
 - `LeetCodeCookie` 是唯一跨层数据结构：`name/value/domain/path/secure/httpOnly/hostOnly/expires`，
   按 domain/path/secure/expires 筛选（RFC 6265 语义简化版）；`cookieHeader()` 按请求 URL
@@ -239,7 +255,7 @@ GraphQL userStatus 认证请求 → 状态机迁移 → persist() 落库`
 状态机：
 
 ```text
-NotLoggedIn --startLogin()--> LoggingIn --Cookie+userStatus 成功--> LoggedIn（persist 落库）
+NotLoggedIn --startLogin()--> LoggingIn --Cookie+userStatus 成功--> LoggedIn（persist 落库 + 销毁 WebEngine 渲染进程）
 LoggedIn --logout()--> NotLoggedIn（全清：WebEngine + 内存 + QNAM Jar + 加密存储）
 LoggedIn --401/403/isSignedIn=false--> SessionExpired（全清 + sessionExpired 信号）
 NotLoggedIn --restore()--> 校验中 --成功--> LoggedIn
@@ -336,7 +352,7 @@ status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer�
 
 - Provider 内部分层：`leetcode_api_spec.h`（端点 / operation 常量）→ `leetcode_dto.h/.cpp`（响应 DTO 与容错解析，字段可选，接口变化时只改此处）→ `leetcode_provider.h/.cpp`（业务流程）；
 - 联调工作包（M1 第一张任务卡）：
-  1. `tools/leetcode_probe`：独立命令行工具（或文档化 curl 脚本 + HAR 采集步骤），用真实登录态逐接口导出响应（M3 增补：`--use-app-session` 直接解密应用 DPAPI 会话、`--code-file` 指定提交代码、`--check <id>` 仅轮询已有提交）；
+  1. `tools/leetcode_probe`：独立命令行工具（或文档化 curl 脚本 + HAR 采集步骤），用真实登录态逐接口导出响应（M3 增补：`--use-app-session` 直接解密应用 DPAPI 会话、`--code-file` 指定提交代码、`--check <id>` 仅轮询已有提交；V1.7 增补：`--probe-login [--login-user u --login-pass p]` 登录可行性探测——GET 登录页提取 csrfmiddlewaretoken、检测验证码/风控特征，可选 POST 密码登录并以独立 Cookie Jar 校验 userStatus，输出 login_probe.json，用于评估 QNAM 密码登录备用通道）；
   2. 对照 6.2.1 契约表逐项回填"已验证 / 实测差异"；
   3. 回填的响应保存为测试 fixture，单元测试用 fixture 驱动，避免依赖真实网络；
   4. 真实 LeetCode 冒烟测试只进人工验收，不进 CI（与 12.2 一致）。
@@ -781,6 +797,33 @@ tools/leetcode_probe/
   main.cpp                      # 增补 --use-app-session / --code-file / --check（6.2.2 第 4 步）
 ```
 
+### M4：编辑器插件系统与 UI 打磨
+
+```text
+src/plugins/
+  editor_plugin_api.h           # 插件 SDK：IEditorPlugin / ISyntaxHighlightProvider /
+                                # ICompletionProvider + IID + CompletionCandidate/Request（6.13.2）
+  plugin_manager.h/.cpp         # QPluginLoader 扫描/加载/能力查询/错误收集（6.13.3）
+  builtin/
+    cpp_tokens.h                # C++ 词法表（关键字/类型/常量/std 成员/容器成员/LC 成员）
+    cpp_highlighter.h/.cpp      # QSyntaxHighlighter 子类：C++ 高亮（6.13.4）
+    cpp_completion_engine.h/.cpp  # 补全引擎纯函数：上下文解析/候选聚合/排序去重（6.13.4）
+    cpp_highlight_plugin.h/.cpp   # 插件壳（QObject + Q_PLUGIN_METADATA）
+    cpp_completion_plugin.h/.cpp
+    cpp_highlight.json / cpp_completion.json  # 插件元数据
+src/ui/
+  code_editor_view.h/.cpp       # M4 升级：行号区/装饰/缩进/补全弹窗/查找替换（6.13.5）
+  line_number_area.h/.cpp       # 行号区
+  completion_popup.h/.cpp       # 补全弹窗（模型 + 委托 + 无焦点弹窗）
+  find_bar.h/.cpp               # 查找/替换条
+  log_panel.h/.cpp              # Log 标签页：日志文件 tail 视图
+  main_window.h/.cpp            # M4：快捷键对齐 PRD 20.2、编辑/运行菜单、FindBar 装配、
+                                # LogPanel、状态栏光标行列、主题联动编辑器刷新
+  status_bar.h/.cpp             # 光标行列 + C++ 标准
+  problems_panel.h/.cpp         # 刷新按钮 + Esc 清空搜索
+  test_panel.h/.cpp             # 选中联动按钮 + 双击编辑
+```
+
 ## 6.12.2 类清单
 
 | 类 | 文件 | 层 | 职责 | 关键接口 / 信号 | 依赖注入 | 生命周期 |
@@ -818,6 +861,14 @@ tools/leetcode_probe/
 | LeetCodeClient | providers/leetcode/leetcode_client | Provider | QNAM 认证客户端（userStatus） | validateSession()；信号 validationFinished | QNAM、ApiSpec | Application 持有 |
 | LeetCodeSessionManager | providers/leetcode/leetcode_session_manager | Provider | WebEngine 登录会话（Profile/Cookie/状态机/持久化入口） | startLogin()/logout()/refreshSession()/restore()/handleSessionExpired()；信号 stateChanged/loginSucceeded/loginFailed/sessionExpired/networkError/userInfoChanged | LeetCodeClient、LeetCodeSessionStore | Application 持有 |
 | LeetCodeSessionStore | providers/leetcode/leetcode_session_store | Provider | 会话加密持久化 | save()/load()/clear() | SecureStorage、SqliteStore | LeetCodeSessionManager 持有 |
+| PluginManager | plugins/plugin_manager | UI 插件层 | 编辑器插件扫描/加载/能力查询 | addSearchPath()/loadAll()/highlightProviders()/completionProviders()/loadErrors() | 无（QPluginLoader） | Application 持有（生命周期长于编辑器） |
+| CppHighlighter | plugins/builtin/cpp_highlighter | 插件核心 | C++ 语法高亮（QSyntaxHighlighter 子类） | reloadColors()/highlightBlock() | 无（theme 调色板） | 编辑器持有（插件创建） |
+| CppCompletionEngine | plugins/builtin/cpp_completion_engine | 插件核心 | 补全上下文解析/候选聚合/排序去重（纯函数） | analyzeContext()/complete()/filterAndSort() | 无（静态） | 无状态 |
+| CppHighlightPlugin / CppCompletionPlugin | plugins/builtin/*_plugin | 插件壳 | QObject + IEditorPlugin + 能力接口 + Q_PLUGIN_METADATA | pluginId()/capabilities()/createHighlighter()/complete() | 无 | PluginManager 持有 |
+| CompletionPopup | ui/completion_popup | UI | neovim 风格补全弹窗（无焦点 Popup + MVD） | setCandidates()/selectNext()/currentText()/candidateAccepted | 无 | 编辑器持有 |
+| FindBar | ui/find_bar | UI | 查找/替换输入条 | open(replaceMode)/setMatchStatus()；findRequested/replaceAllRequested 等信号 | 无 | MainWindow 持有 |
+| LineNumberArea | ui/line_number_area | UI | 行号区绘制（当前行强调） | paintEvent() | 编辑器 | 编辑器持有 |
+| LogPanel | ui/log_panel | UI | 日志 tail 视图（增量读取/着色/跟随滚动） | appendSystemInfo() | LogService（路径） | MainWindow 持有 |
 | LoginWidget | ui/login_widget | UI | 登录五态控件（未登录/登录中/已登录/会话失效/网络错误） | setLoginState()/setUsername()/showError()；信号 connectRequested/logoutRequested/retryRequested | LeetCodeSessionManager（经 Application 接线） | MainWindow 持有 |
 
 UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / OutputPanel / TestPanel / LoginWidget / ToolchainOverlay / ErrorBanner / StatusBar）：生命周期归 MainWindow，依赖按 6.12.3 连接，不直接构造核心服务。
@@ -856,6 +907,14 @@ UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / Outp
 | LeetCodeSessionManager::loginSucceeded | Application | ProblemService::refreshList（登录后刷新题目列表） |
 | LeetCodeSessionManager::loginFailed / networkError(原因) | Application | LoginWidget::showError；networkError 另更新 StatusBar 网络态 |
 | LeetCodeSessionManager::sessionExpired | Application | MainWindow::setSessionStatus + ErrorBanner + LoginWidget 打开（启动恢复期除外） |
+| SubmitPanel::submitRequested(先本地测试) | Application | 与 MainWindow::submitRequested 同一提交流程（M4 接线修复：面板内按钮此前无响应） |
+| ProblemsPanel::refreshRequested | Application | ProblemService::refreshList（M4：手动刷新题库） |
+| CodeEditorView::textEdited | Application | 自动保存去抖计时器 60s → CodeEditorView::save（PRD 8.2，M4 接线） |
+| CodeEditorView::filePathChanged(路径) | MainWindow 内部 | 编辑器标题显示文件名（EDITOR — solution.cpp） |
+| CodeEditorView::cursorPositionChanged | MainWindow 内部 | StatusBar::setCursorPosition（光标行列，PRD 20.1） |
+| FindBar::findRequested / replaceCurrentRequested / replaceAllRequested / closeRequested | CodeEditorView 内部 | findNext/findPrev/replaceCurrent/replaceAll/clearFindHighlight |
+| CompletionPopup::candidateAccepted | CodeEditorView 内部 | acceptCompletion（替换前缀插入候选文本） |
+| 视图菜单 深色/浅色主题 | MainWindow 内部 | theme::applyApplicationTheme + CodeEditorView::refreshTheme（高亮/行号/补全配色联动） |
 
 ## 6.12.4 依赖注入约定
 
@@ -895,6 +954,96 @@ QListView + ProblemItemDelegate（题号左对齐、难度色块、标题、标�
 ProblemService::openProblem（新建/复用 Workspace，见 6.5）
 ```
 
+## 6.13 编辑器插件系统（Qt Plugin，M4）
+
+### 6.13.1 背景与决策（ADR-07）
+
+PRD 22 章编辑器组件决策（ADR-06）的主选为 QScintilla、回退为 QPlainTextEdit + QSyntaxHighlighter。本机 Qt 发行未附带 QScintilla（第三方库，需另行下载编译），且产品诉求是"参考 neovim 的方式，编辑器能力以插件形态交付、默认内置"——因此 M4 在 ADR-06 的**回退分支**上落地：QPlainTextEdit 核心 + 自实行号区/高亮规则，并把"高亮 / 补全"等能力抽象为 Qt 插件接口，走 Qt 官方插件体系（Q_PLUGIN_METADATA / QPluginLoader / Q_DECLARE_INTERFACE）。
+
+设计目标：
+
+- **能力插件化**：编辑器核心（CodeEditorView）只做文本编辑与交互骨架；语法高亮、自动补全由实现插件接口的动态库提供；
+- **内置与第三方同通道**：内置插件（cpp_highlight / cpp_completion）编译为动态库随应用分发到 `<exe>/plugins/editor/`，与用户自研插件经同一 PluginManager 加载，无两套机制；
+- **可退化**：插件缺失/加载失败时编辑器退化为纯文本编辑，编译/运行/提交主链路不受影响（启动日志 + Log 面板可见原因）。
+
+### 6.13.2 接口契约（src/plugins/editor_plugin_api.h）
+
+```cpp
+namespace alg::editor {
+
+// 插件对象 IID（Q_PLUGIN_METADATA 与 Q_DECLARE_INTERFACE 共用）
+constexpr const char* kEditorPluginIid = "org.algoide.EditorPlugin/1.0";
+
+enum class Capability : quint32 { None = 0x0, SyntaxHighlight = 0x1, Completion = 0x2 };
+Q_DECLARE_FLAGS(Capabilities, Capability)
+
+struct CompletionCandidate { QString text; QString display; QString kind; QString detail; };
+struct CompletionRequest   { QString fullText; int cursorPos; int lineNumber; };
+
+// 基础接口：所有编辑器插件必须实现（插件类 = QObject + IEditorPlugin + 能力接口）
+class IEditorPlugin {
+  virtual QString pluginId() const = 0;           // 全局唯一，如 "builtin.cpp_highlight"
+  virtual QString pluginName() const = 0;
+  virtual QString pluginVersion() const = 0;
+  virtual QString pluginDescription() const = 0;
+  virtual Capabilities capabilities() const = 0;
+  virtual int priority() const;                   // 同能力多插件排序（大者优先）
+  virtual bool initialize();                      // 失败 → 卸载
+  virtual void shutdown();
+};
+
+class ISyntaxHighlightProvider {
+  virtual QSyntaxHighlighter* createHighlighter(QTextDocument*) = 0;  // 生命周期归编辑器
+};
+
+class ICompletionProvider {
+  virtual QVector<CompletionCandidate> complete(const CompletionRequest&) = 0;  // 无状态
+};
+}
+```
+
+约定：
+
+- 接口头仅依赖 QtCore/QtGui，无 Widgets 依赖（SDK 为 INTERFACE 库 `algoide_editor_plugin_api`）；
+- 插件壳类：`class CppHighlightPlugin : public QObject, public IEditorPlugin, public ISyntaxHighlightProvider`，`Q_PLUGIN_METADATA(IID "org.algoide.EditorPlugin/1.0" FILE "cpp_highlight.json")` + `Q_INTERFACES(...)`；
+- 插件核心逻辑（CppHighlighter / CppCompletionEngine / cpp_tokens 词法表）收敛在静态库 `algoide_editor_features`，**不含 QObject 插件壳**，可被单元测试直接链接断言；插件 DLL 与测试均链接该库；
+- 新增能力 = 新增接口 + Capability 登记 + PluginManager 查询方法，编辑器侧零改动（按接口聚合）。
+
+### 6.13.3 PluginManager（src/plugins/plugin_manager.cpp）
+
+- 搜索路径：默认 `<应用目录>/plugins/editor`；`addSearchPath()` 追加（测试目录 / 用户插件目录）；
+- `loadAll()`：QDirIterator 扫 `*.dll` → QPluginLoader::instance → qobject_cast\<IEditorPlugin\*> → initialize；失败收集 `loadErrors()`（路径 + 原因），供 Log 面板/日志展示；幂等（重载前先卸载）；
+- 查询：`highlightProviders()` / `completionProviders()` 按 capability 过滤、priority 降序；
+- 生命周期：Application 装配（构造注入，禁止服务定位器）；**声明顺序保证插件 DLL 生命周期长于编辑器窗口**（编辑器析构才销毁插件创建的高亮器，先卸载 DLL 会触发跨边界析构崩溃）。
+
+### 6.13.4 内置插件
+
+| 插件 | pluginId | 能力 | 核心逻辑 | 说明 |
+|---|---|---|---|---|
+| C++ 语法高亮 | builtin.cpp_highlight | SyntaxHighlight | CppHighlighter（QSyntaxHighlighter 子类） | 关键字/类型/函数/字符串/字符/数字/常量/注释（含跨行）/预处理器；颜色取自 theme 调色板（dark/light 双套），主题切换经 reloadColors + rehighlight 刷新 |
+| C++ 自动补全 | builtin.cpp_completion | Completion | CppCompletionEngine（纯函数） | 候选来源：关键字/类型/常量、文档标识符（频次加权、函数识别）、`std::` 限定成员、`.`/`->` 成员访问（容器成员 + 检测到 ListNode/TreeNode 时给 LC 结构成员）；过滤排序去重：精确前缀 > kind 权重 > 长度 > 字典序 |
+
+### 6.13.5 编辑器接入（CodeEditorView，M4）
+
+编辑器核心能力（不依赖插件，始终可用）：
+
+- 行号区（LineNumberArea：当前行强调色 + 加粗；viewport 左边距自适应位数）；
+- 当前行高亮 / 编译错误定位行 2.5s 临时高亮 / 括号匹配（配对高亮、未配对红色波浪线）——统一 ExtraSelection 合并渲染；
+- 自动缩进：回车续缩进（上一行以 `{` 结尾 +1 级）、输入 `}` 且行内仅空白时回退一级、Tab 插入 4 空格、Tab/Shift+Tab 整块缩进/反缩进（选区模式）；
+- 查找/替换（FindBar 嵌入编辑器面板底部）：Ctrl+F 查找、Ctrl+H 替换、Enter/Shift+Enter 上下一个、环绕查找、匹配计数 "n / m"、全部替换；
+- 自动保存（PRD 8.2）：textEdited 去抖 60s → save()（Application 接线）。
+
+插件能力接入：
+
+- `setPluginManager(PluginManager*)`：装配后调用一次 → 缓存 completionProviders + 重建高亮器；
+- 补全交互（neovim 风格，键盘焦点始终在编辑器）：输入 ≥2 个标识符字符自动弹出；Ctrl+Space 手动（空前缀列全表）；Up/Down/Ctrl+N/Ctrl+P 导航、Enter/Tab 接受、Esc 关闭；继续输入实时过滤；候选去重排序复用 CppCompletionEngine::filterAndSort；弹窗为 Qt::Popup + NoFocus + 自定义 delegate（kind 徽标 + detail 灰字）；
+- 主题切换：MainWindow 触发 `editor.refreshTheme()` → 高亮器 reloadColors + rehighlight + 行号区/补全弹窗重绘。
+
+### 6.13.6 构建与部署
+
+- `qt_add_plugin(algoide_editor_cpp_highlight/cpp_completion, CLASS_NAME <no>)`：动态插件输出到 `build/plugins/editor/`，POST_BUILD 拷贝到 `<exe>/plugins/editor/`（windeployqt 不处理自定义插件）；
+- 测试注入 `ALGOIDE_PLUGIN_DIR`（插件输出目录）：PluginManager 加载单测用真实 DLL 验证 qobject_cast 跨边界、capability 过滤、错误收集与幂等重载。
+
 ---
 
 # 7. UI 设计
@@ -903,18 +1052,19 @@ ProblemService::openProblem（新建/复用 Workspace，见 6.5）
 
 采用 QSplitter + QTabWidget 组合，与 PRD 20.1 布局一致：
 
-- 左：ProblemsPanel（搜索框 + 难度/标签筛选 + 题目列表）；
-- 中：CodeEditorView（QScintilla 子类，单题模式）；
+- 左：ProblemsPanel（搜索框 + 难度筛选 + 刷新按钮 + 题目列表）；
+- 中：CodeEditorView（行号区 + 语法高亮 + 自动补全 + 自动缩进 + 查找替换，见 6.13）；
 - 右：ProblemDetailPanel（题目描述、示例、代码模板预览）；
-- 底部：Output / Test / Submission / Log 四个标签页；OutputPanel 内再分「输出」（运行结果）与「编译」（原始 g++ 输出 + 可点击错误列表，现代 IDE 风格）两个子页；
-- 顶部：菜单 + 工具栏（Run / Test / Submit）；
-- 状态栏：网络状态、Toolchain 状态、光标行列、当前标准。
+- 底部：Output / Test / Submit / Log 四个标签页；OutputPanel 内再分「输出」（运行结果）与「编译」（原始 g++ 输出 + 可点击错误列表，现代 IDE 风格）两个子页；Log 为滚动日志 tail 视图（logs/algoide.log 增量读取、ERROR/WARN 着色、跟随滚动）；
+- 顶部：菜单（编辑：保存/查找/替换；运行：Run/Test/Submit；视图：深色/浅色主题）+ 工具栏（Run / Test / Submit）；
+- 状态栏：光标行列 + 当前标准（左）、网络状态、Toolchain 状态、会话状态（右）。
 
 ## 7.2 关键交互
 
-- 编译错误列表：点击条目 → 编辑器跳转并添加行标记（QsciMarker）；「编译」页同时保留 g++ 原始 stdout/stderr（警告可见）；
+- 编译错误列表：点击条目 → 编辑器跳转并添加行标记（错误行 2.5s 临时高亮）；「编译」页同时保留 g++ 原始 stdout/stderr（警告可见）；
+- 编辑体验（6.13.5）：行号区当前行强调、括号匹配/未配对提示、回车续缩进、`}` 回退缩进、Tab 缩进块、补全弹窗（自动 ≥2 字符 / Ctrl+Space 手动 / Up/Down/Enter/Tab/Esc）、Ctrl+F/H 查找替换；
 - 编译/运行状态反馈：开始编译显示「编译中…」，运行前显示「运行中…」，避免后台执行期间界面无变化（M3）；
-- 测试面板：失败用例红色高亮，展示期望/实际输出；
+- 测试面板：失败用例红色高亮，展示期望/实际输出；用例选中联动编辑/停用/删除按钮，双击直接编辑；
 - 提交按钮：提交中禁用并显示状态，轮询中显示倒计时；
 - Session 失效：模态框，点击“去登录”打开系统浏览器；
 - Toolchain 损坏：全屏遮罩，含错误码与修复按钮；
@@ -923,7 +1073,7 @@ ProblemService::openProblem（新建/复用 Workspace，见 6.5）
 
 ## 7.3 快捷键
 
-与 PRD 20.2 一致：F6 编译运行、F7 本地测试、Ctrl+Enter 提交、Ctrl+S 保存、Ctrl+F 查找、Ctrl+H 替换、Ctrl+Tab 切换底部面板。
+与 PRD 20.2 一致：F6 编译并运行、F7 本地测试、Ctrl+Enter 提交、Ctrl+S 保存、Ctrl+F 查找、Ctrl+H 替换、Ctrl+Tab 循环切换底部面板（Ctrl+Shift+Tab 反向）；编辑器内补充：Tab/Shift+Tab 缩进/反缩进、Ctrl+Space 手动补全、Up/Down/Enter/Tab/Esc 补全导航与接受。
 
 ---
 
@@ -1150,7 +1300,7 @@ PRD 第 30 章 AC-01 ~ AC-09 全部纳入 Release 检查清单。
 | M1 题目与登录 | 联调工作包（tools/leetcode_probe + 契约表回填，第一张任务卡）、WebEngine 登录（LeetCodeSessionManager + LeetCodeSessionStore 持久化）、SecureStorage、LeetCodeProvider、ProblemCache、ProblemsPanel、LoginWidget |
 | M2 编辑与编译运行 | WorkspaceManager、TestDriverGenerator、CodeEditorView、ToolchainManager、CompilerService、RunnerEngine |
 | M3 测试与提交 | TestEngine、SubmissionService、测试/提交面板、判题轮询与超时 |
-| M4 打磨与发布 | ErrorRecovery 全量接入、性能测量、NSIS 打包、README/截图、AC-01~09 验收 |
+| M4 打磨与发布 | 编辑器插件系统（6.13：插件 SDK + PluginManager + 内置高亮/补全插件）、编辑器交互完善（行号/补全/缩进/查找替换）、UI 逻辑修复与快捷键对齐 PRD 20.2、Log 面板、ErrorRecovery 全量接入、性能测量、NSIS 打包、README/截图、AC-01~09 验收 |
 
 ---
 
@@ -1162,9 +1312,11 @@ PRD 第 30 章 AC-01 ~ AC-09 全部纳入 Release 检查清单。
 |---|---|---|
 | LeetCode 接口/登录机制变更 | 登录、题目、提交不可用 | 全部收敛在 LeetCodeProvider；Cookie 导入兜底 |
 | 题目输入格式多样（链表/树/嵌套容器/设计题） | 驱动生成失败 | 以 LeetCode metaData 驱动代码生成 + TypeCodec 注册表统一扩展；不支持类型走 Manual Mode 并明确提示 |
-| QScintilla GPL | 闭源分发受限 | 项目本身开源；必要时回退 QSyntaxHighlighter |
+| 编辑器插件 DLL 缺失/损坏（部署不全、被杀软拦截） | 高亮/补全能力缺失 | 编辑器退化为纯文本编辑，主链路不受影响；启动日志 + Log 面板记录加载错误；插件与主程序接口版本经 IID 字符串约束 |
 | 内置 MinGW 体积大 | 安装包超 350MB | 压缩、检测复用本机、可选组件 |
 | 用户程序恶意行为 | 主进程崩溃/资源耗尽 | Job Object + Timeout + 进程隔离 |
+
+> 注：ADR-06 的 QScintilla 主选路径未引入（第三方库需另行获取，且本项目为 GPL 开源不存在许可障碍）；M4 已在回退分支（QPlainTextEdit + QSyntaxHighlighter）上以插件化方式落地全部基础编辑能力（6.13），后续如需 Scintilla 级特性可在插件层替换实现。
 
 ## 14.2 待确认项
 

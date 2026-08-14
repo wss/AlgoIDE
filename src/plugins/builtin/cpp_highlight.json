@@ -1,0 +1,10 @@
+{
+    "Keys": [
+        "pluginId",
+        "pluginName",
+        "pluginVersion"
+    ],
+    "pluginId": "builtin.cpp_highlight",
+    "pluginName": "C++ 语法高亮",
+    "pluginVersion": "1.0.0"
+}

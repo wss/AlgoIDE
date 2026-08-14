@@ -12,6 +12,8 @@ class LogService {
  public:
   static void init(const QString& log_dir);
   static std::shared_ptr<spdlog::logger> logger();
+  // 当前日志文件绝对路径（LogPanel 增量 tail 用；未 init 时为空）
+  static QString logFilePath();
 };
 
 #define LOG_DEBUG(...) SPDLOG_LOGGER_DEBUG(LogService::logger(), __VA_ARGS__)

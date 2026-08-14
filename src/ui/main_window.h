@@ -6,6 +6,7 @@ class QAction;
 class QEvent;
 class QObject;
 class QSplitter;
+class QTabWidget;
 class QToolButton;
 
 namespace alg {
@@ -18,14 +19,18 @@ class SubmitPanel;
 class ErrorBanner;
 class ToolchainOverlay;
 class StatusBar;
+class FindBar;
+class LogPanel;
 
 namespace ui {
 class LoginWidget;
 }
 }  // namespace alg
 
-// 主窗口（TDD 7.1）：QSplitter[ 题目 | 编辑器 | 详情 ] + 底部 QTabWidget[ 输出 | 测试 ]。
+// 主窗口（TDD 7.1）：QSplitter[ 题目 | 编辑器 | 详情 ] + 底部 QTabWidget[ 输出 | 测试 | 提交 | 日志 ]。
 // 数据由 Application 经信号注入（TDD 6.12.3），本类不直接持有核心服务。
+// 快捷键与 PRD 20.2 / TDD 7.3 对齐：F6 编译运行、F7 本地测试、Ctrl+Enter 提交、
+// Ctrl+S 保存、Ctrl+F 查找、Ctrl+H 替换、Ctrl+Tab 切换底部面板。
 class MainWindow : public QMainWindow {
   Q_OBJECT
 
@@ -41,6 +46,7 @@ class MainWindow : public QMainWindow {
   alg::ui::LoginWidget* loginWidget() const;
   alg::ErrorBanner* errorBanner() const;
   alg::ToolchainOverlay* toolchainOverlay() const;
+  alg::LogPanel* logPanel() const;
 
  public slots:
   void setSessionStatus(const QString& username);
@@ -62,7 +68,9 @@ class MainWindow : public QMainWindow {
 
  private:
   void buildUi();
+  void buildMenuAndShortcuts();
   void updateAccountButtonIcon(bool networkError);
+  void cycleBottomTab(int delta);
 
   alg::ProblemsPanel* problemsPanel_ = nullptr;
   alg::ProblemDetailPanel* detailPanel_ = nullptr;
@@ -74,10 +82,16 @@ class MainWindow : public QMainWindow {
   alg::ErrorBanner* errorBanner_ = nullptr;
   alg::ToolchainOverlay* toolchainOverlay_ = nullptr;
   alg::StatusBar* statusBar_ = nullptr;
+  alg::FindBar* findBar_ = nullptr;
+  alg::LogPanel* logPanel_ = nullptr;
   QSplitter* topSplitter_ = nullptr;
   QSplitter* verticalSplitter_ = nullptr;
+  QTabWidget* bottomTabs_ = nullptr;
   QToolButton* accountButton_ = nullptr;
   QAction* loginAction_ = nullptr;
   QAction* logoutAction_ = nullptr;
   QAction* retryNetworkAction_ = nullptr;
+  QAction* runAction_ = nullptr;
+  QAction* testAction_ = nullptr;
+  QAction* submitAction_ = nullptr;
 };

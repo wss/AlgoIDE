@@ -10,6 +10,7 @@
 #include <QPainter>
 #include <QPixmap>
 #include <QStandardPaths>
+#include <QTimer>
 
 #include <memory>
 
@@ -28,6 +29,7 @@
 #include "infra/secure_storage.h"
 #include "infra/sqlite_store.h"
 #include "infra/task_executor.h"
+#include "plugins/plugin_manager.h"
 #include "providers/leetcode/leetcode_api_spec.h"
 #include "providers/leetcode/leetcode_client.h"
 #include "providers/leetcode/leetcode_cookie.h"
@@ -36,6 +38,7 @@
 #include "ui/code_editor_view.h"
 #include "ui/error_banner.h"
 #include "ui/login_widget.h"
+#include "ui/log_panel.h"
 #include "ui/main_window.h"
 #include "ui/output_panel.h"
 #include "ui/problem_detail_panel.h"
@@ -51,6 +54,10 @@ int Application::run(int argc, char* argv[]) {
   QApplication::setApplicationName("AlgoIDE");
   QApplication::setApplicationVersion("0.1.0");
   QApplication::setOrganizationName("AlgoIDE");
+
+  // 主题 QSS 位于静态库 algoide_ui 的 qrc 中；显式初始化保证链接器不裁剪资源对象
+  //（M4 修复：此前 exe 内资源路径与 qrc 前缀不匹配，QSS 未生效回退默认样式）
+  Q_INIT_RESOURCE(resources);
 
   QCommandLineParser parser;
   parser.setApplicationDescription("AlgoIDE — 安装即用的算法练习 IDE（V0.1 MVP）");
@@ -119,11 +126,46 @@ int Application::run(int argc, char* argv[]) {
   alg::RunnerEngine runnerEngine(&processEngine);
   alg::TestEngine testEngine;
 
+  // 编辑器插件系统（TDD 6.13）：声明先于 MainWindow，保证插件 DLL 生命周期长于
+  // 编辑器（编辑器析构时才销毁插件创建的高亮器对象）。
+  alg::editor::PluginManager pluginManager;
+
   MainWindow window;
-  // 挂载 WebEngine 视图容器（惰性创建 Profile/View），供 LoginWidget 展示登录页
-  window.loginWidget()->attachWebView(webSessionManager.webContainer());
+  // 注意：不再启动即挂载 WebEngine 视图容器。WebEngine 按需惰性创建
+  // （TDD 6.1.2 优化）：启动 restore 校验走 QNAM，恢复成功则整个运行期零
+  // WebEngine 占用；仅当用户实际打开登录页（connectRequested/retryRequested
+  // 的接线中）才创建并嵌入容器，登录成功/登出/失效即整体销毁。
   window.show();
   window.setSessionStatus(webSessionManager.username());
+
+  // 扫描 <exe>/plugins/editor 加载内置/第三方插件，注入 CodeEditorView（高亮/补全）；
+  // 插件缺失仅退化编辑器能力，不影响主链路。
+  for (const QString& dir : alg::editor::PluginManager::defaultSearchPaths())
+    pluginManager.addSearchPath(dir);
+  const int pluginCount = pluginManager.loadAll();
+  {
+    QStringList pluginInfo;
+    for (alg::editor::IEditorPlugin* plugin : pluginManager.plugins())
+      pluginInfo << QStringLiteral("已加载插件 %1 v%2（%3）")
+                        .arg(plugin->pluginId(), plugin->pluginVersion(),
+                             plugin->pluginName());
+    for (const QString& error : pluginManager.loadErrors())
+      pluginInfo << QStringLiteral("插件加载失败：%1").arg(error);
+    pluginInfo << QStringLiteral("插件搜索路径：%1")
+                      .arg(alg::editor::PluginManager::defaultSearchPaths().join(QLatin1Char(';')));
+    pluginInfo << QStringLiteral("共加载 %1 个编辑器插件").arg(pluginCount);
+    window.logPanel()->appendSystemInfo(pluginInfo);
+  }
+  window.editor()->setPluginManager(&pluginManager);
+
+  // 自动保存（PRD 8.2：默认每 1 分钟一次，去抖重计时）
+  QTimer autosaveTimer;
+  autosaveTimer.setSingleShot(true);
+  autosaveTimer.setInterval(60 * 1000);
+  QObject::connect(&autosaveTimer, &QTimer::timeout, &app,
+                   [&window]() { window.editor()->save(); });
+  QObject::connect(window.editor(), &alg::CodeEditorView::textEdited, &app,
+                   [&autosaveTimer]() { autosaveTimer.start(); });
 
   // 信号连接（TDD 6.12.3）
   QObject::connect(&problemService, &alg::ProblemService::listReady, window.problemsPanel(),
@@ -135,6 +177,9 @@ int Application::run(int argc, char* argv[]) {
                    &alg::ProblemDetailPanel::showDetail);
   QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::problemSelected, &problemService,
                    &alg::ProblemService::openProblem);
+  // 题目面板手动刷新（PRD 8.1；离线时回退本地缓存）
+  QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::refreshRequested,
+                   &problemService, &alg::ProblemService::refreshList);
 
   // 选题 → 创建/复用工作区 → 载入编辑器与用例
   auto currentWorkspace = std::make_shared<alg::Workspace>();
@@ -349,7 +394,7 @@ int Application::run(int argc, char* argv[]) {
                    &alg::CodeEditorView::locateError);
 
   // M3：提交链路（TDD 6.9 / 9.4）：Submit → （可选）本地测试 → 提交 → 轮询 → 展示/落库
-  QObject::connect(&window, &MainWindow::submitRequested, &app, [&](bool runTestFirst) {
+  const auto submitFlow = [&](bool runTestFirst) {
     if (!currentWorkspace->isValid()) {
       window.errorBanner()->showToast(MainWindow::tr("请先选择一道题目"));
       return;
@@ -365,7 +410,10 @@ int Application::run(int argc, char* argv[]) {
     }
     *pendingSubmitAfterTest = true;
     startRun(alg::RunMode::Test, QByteArray());
-  });
+  };
+  QObject::connect(&window, &MainWindow::submitRequested, &app, submitFlow);
+  // Submit 面板内的提交按钮走同一条链路（M4 接线修复：此前该按钮无响应）
+  QObject::connect(window.submitPanel(), &alg::SubmitPanel::submitRequested, &app, submitFlow);
   QObject::connect(&submissionService, &alg::SubmissionService::stateChanged,
                    window.submitPanel(), &alg::SubmitPanel::setState);
   QObject::connect(
@@ -396,17 +444,23 @@ int Application::run(int argc, char* argv[]) {
     webSessionManager.logout();
     window.setSessionStatus(QString());
   });
-  QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::connectRequested,
-                   &webSessionManager, &alg::lc::LeetCodeSessionManager::startLogin);
+  QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::connectRequested, &app,
+                   [&window, &webSessionManager]() {
+                     // 按需创建 WebEngine 并嵌入登录窗（重复触发时 attachWebView 幂等）
+                     window.loginWidget()->attachWebView(webSessionManager.webContainer());
+                     webSessionManager.startLogin();
+                   });
   QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::logoutRequested, &app,
                    [&window, &webSessionManager]() {
                      webSessionManager.logout();
                      window.setSessionStatus(QString());
                    });
   QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::retryRequested, &app,
-                   [&webSessionManager]() {
+                   [&window, &webSessionManager]() {
                      if (webSessionManager.cookies().isEmpty()) {
-                       webSessionManager.startLogin();  // 凭据已全清 → 重新走网页登录
+                       // 凭据已全清 → 重新走网页登录（WebEngine 可能已销毁，重建并嵌入）
+                       window.loginWidget()->attachWebView(webSessionManager.webContainer());
+                       webSessionManager.startLogin();
                      } else {
                        webSessionManager.refreshSession();
                      }
