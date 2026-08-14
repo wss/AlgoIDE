@@ -204,6 +204,49 @@ TEST(LeetCodeSessionManager, WebEngineStartLoginCreatesViewAndLoadsSite) {
   EXPECT_EQ(manager.state(), LoginState::NotLoggedIn);
 }
 
+// ===== WebEngine 按需创建与销毁（登录内存优化，TDD 6.1.2） =====
+
+TEST(LeetCodeSessionManager, WebEngineNotCreatedUntilStartLogin) {
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client);
+  EXPECT_EQ(manager.profile(), nullptr);  // 构造后零 WebEngine 占用（restore 校验走 QNAM）
+  manager.startLogin();
+  EXPECT_NE(manager.profile(), nullptr);  // 实际打开登录页才惰性创建
+}
+
+TEST(LeetCodeSessionManager, LogoutTearsDownWebEngineAndStartLoginRecreates) {
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client);
+  manager.startLogin();
+  ASSERT_NE(manager.profile(), nullptr);
+
+  manager.logout();
+  EXPECT_EQ(manager.profile(), nullptr);  // 登出整体销毁，渲染进程释放
+
+  manager.startLogin();  // 再次登录重建全新 Profile/View
+  ASSERT_NE(manager.profile(), nullptr);
+  auto* view = manager.webContainer()->findChild<QWebEngineView*>();
+  ASSERT_NE(view, nullptr);
+  EXPECT_EQ(view->page()->profile(), manager.profile());
+}
+
+TEST(LeetCodeSessionManager, LoginSuccessTearsDownWebEngineButKeepsSession) {
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client);
+  manager.startLogin();
+  ASSERT_NE(manager.profile(), nullptr);
+
+  manager.updateCookies({makeSessionCookie()});
+  client.nextResult.signedIn = true;
+  client.nextResult.username = QStringLiteral("alice");
+  manager.refreshSession();
+
+  ASSERT_TRUE(manager.isLoggedIn());
+  EXPECT_EQ(manager.profile(), nullptr);  // 登录成功即释放 WebEngine
+  EXPECT_EQ(manager.cookies().size(), 1);  // 会话 Cookie 留在内存，后续 API 注入不受影响
+  EXPECT_EQ(client.applied.size(), 1);     // QNAM Jar 已注入同一会话
+}
+
 // ===== Phase 8 持久化与启动恢复（AC-02 重启自动恢复） =====
 
 TEST(LeetCodeSessionManager, LoginPersistsCookiesToStore) {

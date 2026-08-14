@@ -60,34 +60,41 @@ LeetCodeSessionManager::LeetCodeSessionManager(LeetCodeClient* client, SecureSto
 }
 
 LeetCodeSessionManager::~LeetCodeSessionManager() {
+  // 页面必须先于 Profile 销毁（QWebEngineProfile 析构时不允许存在存活页面）。
+  if (view_) delete view_;
   // 容器未被 UI 接管时兜底释放；已嵌入 UI 时由 UI 父对象负责销毁。
   if (container_ && !container_->parent()) delete container_;
 }
 
 QWebEngineProfile* LeetCodeSessionManager::ensureWebEngine() {
-  if (profile_) return profile_;
-  // 无 storageName = OffTheRecord：Cookie 仅存内存，符合"明文 Cookie 只允许存在于内存"
-  profile_ = new QWebEngineProfile(this);
-  profile_->setPersistentCookiesPolicy(QWebEngineProfile::NoPersistentCookies);
-  profile_->setHttpCacheType(QWebEngineProfile::MemoryHttpCache);
-  profile_->setHttpCacheMaximumSize(32 * 1024 * 1024);
-  profile_->setSpellCheckEnabled(false);
+  if (profile_ && view_ && container_) return profile_;
 
-  QWebEngineSettings* settings = profile_->settings();
-  settings->setAttribute(QWebEngineSettings::PluginsEnabled, false);
-  settings->setAttribute(QWebEngineSettings::ScrollAnimatorEnabled, false);
-  settings->setAttribute(QWebEngineSettings::ErrorPageEnabled, false);
-  settings->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, false);
-  settings->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, true);
-  settings->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
-  settings->setAttribute(QWebEngineSettings::DnsPrefetchEnabled, true);
-  settings->setAttribute(QWebEngineSettings::Accelerated2dCanvasEnabled, true);
-  settings->setAttribute(QWebEngineSettings::WebGLEnabled, true);
+  // 无 storageName = OffTheRecord：Cookie 仅存内存，符合"明文 Cookie 只允许存在于内存"。
+  // Profile 尚存但视图/容器已销毁时（防御兜底）复用现有 Profile，Cookie 不丢。
+  if (!profile_) {
+    profile_ = new QWebEngineProfile(this);
+    profile_->setPersistentCookiesPolicy(QWebEngineProfile::NoPersistentCookies);
+    profile_->setHttpCacheType(QWebEngineProfile::MemoryHttpCache);
+    profile_->setHttpCacheMaximumSize(32 * 1024 * 1024);
+    profile_->setSpellCheckEnabled(false);
 
-  QWebEngineCookieStore* store = profile_->cookieStore();
-  connect(store, &QWebEngineCookieStore::cookieAdded, this, &LeetCodeSessionManager::onCookieAdded);
-  connect(store, &QWebEngineCookieStore::cookieRemoved, this,
-          &LeetCodeSessionManager::onCookieRemoved);
+    QWebEngineSettings* settings = profile_->settings();
+    settings->setAttribute(QWebEngineSettings::PluginsEnabled, false);
+    settings->setAttribute(QWebEngineSettings::ScrollAnimatorEnabled, false);
+    settings->setAttribute(QWebEngineSettings::ErrorPageEnabled, false);
+    settings->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, false);
+    settings->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, true);
+    settings->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
+    settings->setAttribute(QWebEngineSettings::DnsPrefetchEnabled, true);
+    settings->setAttribute(QWebEngineSettings::Accelerated2dCanvasEnabled, true);
+    settings->setAttribute(QWebEngineSettings::WebGLEnabled, true);
+
+    QWebEngineCookieStore* store = profile_->cookieStore();
+    connect(store, &QWebEngineCookieStore::cookieAdded, this,
+            &LeetCodeSessionManager::onCookieAdded);
+    connect(store, &QWebEngineCookieStore::cookieRemoved, this,
+            &LeetCodeSessionManager::onCookieRemoved);
+  }
 
   container_ = new QWidget;
   auto* layout = new QVBoxLayout(container_);
@@ -121,11 +128,24 @@ void LeetCodeSessionManager::startLogin() {
   view_->load(loginUrl);
 }
 
-void LeetCodeSessionManager::releaseLoginPage() {
-  if (!view_) return;
-  // 释放登录页 DOM/GPU 资源；Cookie 仍在 Profile 内存中
-  view_->setUrl(QUrl(QStringLiteral("about:blank")));
-  LOG_INFO("[LeetCode] Login page released (about:blank)");
+void LeetCodeSessionManager::teardownWebEngine() {
+  // 整体销毁内嵌浏览器：释放渲染/GPU 子进程内存（登录页不再需要）。
+  // 销毁顺序：页面（随 view）→ 容器 → Profile；Profile 析构时不允许存在存活页面。
+  // 会话 Cookie 已由 CookieStore 事件同步到内存列表 cookies_ 并注入 QNAM Jar，
+  // 因此销毁 WebEngine 不影响已登录会话；下次登录由 ensureWebEngine 重建全新 Profile。
+  if (view_) {
+    delete view_;
+    view_ = nullptr;
+  }
+  if (container_) {
+    delete container_;  // 已嵌入 LoginWidget 布局时 QLayout 自动移除
+    container_ = nullptr;
+  }
+  if (profile_) {
+    delete profile_;
+    profile_ = nullptr;
+  }
+  LOG_INFO("[LeetCode] WebEngine torn down (renderer process released)");
 }
 
 void LeetCodeSessionManager::logout() {
@@ -136,6 +156,7 @@ void LeetCodeSessionManager::logout() {
   debounceTimer_->stop();
   store_.clear();
   if (client_) client_->clearSession();
+  teardownWebEngine();
   setState(LoginState::NotLoggedIn);
   LOG_INFO("[LeetCode] Session cleared (webengine + memory + qnam + storage)");
 }
@@ -269,7 +290,7 @@ void LeetCodeSessionManager::onValidationFinished(const AuthResult& result) {
     const bool firstSuccess = !wasLoggedIn;
     if (firstSuccess) {
       setState(LoginState::LoggedIn);
-      releaseLoginPage();
+      teardownWebEngine();
       emit loginSucceeded();
     } else {
       emit stateChanged(LoginState::LoggedIn);
@@ -301,6 +322,7 @@ void LeetCodeSessionManager::expireSession() {
   debounceTimer_->stop();
   store_.clear();
   if (client_) client_->clearSession();
+  teardownWebEngine();
   setState(LoginState::SessionExpired);
   emit sessionExpired();
   LOG_WARN("[LeetCode] Session expired, credentials cleared");

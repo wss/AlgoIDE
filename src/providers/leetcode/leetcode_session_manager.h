@@ -29,7 +29,10 @@ class LeetCodeClient;
 // WebEngine 登录会话管理器（TDD 6.1，唯一主通道）。
 //
 // 职责边界：
-// - 拥有 QWebEngineProfile（应用生命周期内保持，防止 Cookie 随 Profile 销毁失效）；
+// - 按需（惰性）创建 QWebEngineProfile：启动 restore 校验走 QNAM，无需登录页时不创建
+//   WebEngine，避免渲染进程常驻占内存（TDD 6.1.2 优化）；
+// - 登录成功 / 登出 / 会话失效即整体销毁 WebEngine（Cookie 已同步到内存列表与
+//   QNAM Jar，销毁不影响后续 API 会话），下次登录重建全新 Profile；
 // - 监听 QWebEngineCookieStore 的 cookieAdded / cookieRemoved，维护 QList<LeetCodeCookie>；
 // - 登录态判定 = 存在适用于站点的 Cookie + LeetCodeClient 认证请求成功；
 // - 会话持久化（Phase 8）：登录成功经 LeetCodeSessionStore（DPAPI 加密）落库，
@@ -59,10 +62,8 @@ class LeetCodeSessionManager : public QObject {
 
   void setSite(Site site) { site_ = site; }
 
-  // 打开/复用 WebEngine 并加载 LeetCode 站点，进入 LoggingIn。
+  // 打开/复用 WebEngine 并加载 LeetCode 站点，进入 LoggingIn（首次调用惰性创建 WebEngine）。
   void startLogin();
-  // 登录成功后释放登录页渲染资源（about:blank），减轻嵌入 WebEngine 占用。
-  void releaseLoginPage();
   // 清 WebEngine Profile Cookie + 内存列表 + QNAM Jar + 加密存储，回到 NotLoggedIn。
   void logout();
   // 用当前 Cookie 重新执行认证请求。
@@ -90,6 +91,7 @@ class LeetCodeSessionManager : public QObject {
 
  private:
   QWebEngineProfile* ensureWebEngine();
+  void teardownWebEngine();
   QUrl siteUrl() const;
   void onCookieAdded(const QNetworkCookie& cookie);
   void onCookieRemoved(const QNetworkCookie& cookie);

@@ -85,6 +85,8 @@ LoginWidget::LoginWidget(QWidget* parent) : QWidget(parent) {
 
 void LoginWidget::attachWebView(QWidget* webView) {
   if (!webView || !webLayout_) return;
+  // 幂等：重复触发 connectRequested（如登录中点击"刷新登录页"）时不再重复嵌入。
+  if (webLayout_->indexOf(webView) >= 0) return;
   webView->setParent(webContainer_);
   webLayout_->addWidget(webView, 1);
   webView->show();
