@@ -8,10 +8,16 @@
 //                 [--submit two-sum --code-file workspace/solution.cpp]
 //   algoide-probe --use-app-session --site cn --check <submission_id>
 //                 （仅轮询已有提交的判题结果，不重新提交）
+//   algoide-probe --site cn --probe-login [--login-user <user> --login-pass <pass>]
+//                 （登录可行性探测：GET 登录页 → 提取 csrfmiddlewaretoken → 检测验证码/风控组件；
+//                  带账号时继续 POST 表单登录并用独立 Cookie Jar 校验 userStatus。
+//                  密码仅用于本次内存传输：不落盘、不落日志、不进应用会话）
 // 说明：
 //   --cookie-file   浏览器 DevTools → Application → Cookies 里任意域名的 Cookie 原始字符串。
 //   --use-app-session 读取 AlgoIDE 应用会话（%APPDATA%/AlgoIDE/algoide.db → DPAPI 解密），
 //                     无需手动复制 Cookie；与 --cookie-file 互斥。
+//   --probe-login   登录可行性探测（评估 QNAM 密码登录备用通道，见 TDD 6.1 备用通道评估），
+//                   与 --cookie-file/--use-app-session/--anonymous/--list/--detail 等互斥。
 //   --site cn|com    默认 cn。
 //   --list N         拉取题目列表前 N 条，输出 problemset_list.json。
 //   --detail slug    拉取题目详情，输出 question_detail.json（默认 two-sum）。
@@ -32,6 +38,7 @@
 #include <QJsonObject>
 #include <QJsonParseError>
 #include <QNetworkAccessManager>
+#include <QNetworkCookieJar>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QRegularExpression>
@@ -39,6 +46,9 @@
 #include <QThread>
 #include <QTimer>
 #include <QUrl>
+#include <QUrlQuery>
+
+#include <algorithm>
 
 #include "infra/secure_storage.h"
 #include "infra/sqlite_store.h"
@@ -71,6 +81,7 @@ struct HttpResult {
   int httpStatus = 0;
   QByteArray body;
   QString error;
+  QString redirectTarget;  // RedirectionTargetAttribute（被自动跟随前的原始目标）
 };
 
 QString baseUrl(const QString& site) {
@@ -462,12 +473,232 @@ bool loadAppSession(const QString& site, QByteArray* cookieOut, QByteArray* csrf
   return true;
 }
 
+// --- 登录可行性探测（TDD 6.1 备用通道评估） -----------------------------------
+//
+// 目的：评估 QNetworkAccessManager 模拟浏览器登录流程（GET 登录页 → 提取
+// csrfmiddlewaretoken → POST 用户名/密码）是否可行，重点观察验证码/风控拦截。
+// 这是 WebEngine 主通道的补充评估工具：独立 QNAM + 独立 Cookie Jar，不改动应用会话。
+//
+// 返回码：0 = 探测完成（若尝试登录，userStatus 已登录）；
+//         2 = 探测完成但登录未成功（验证码/风控/凭据错误等）；
+//         1 = 网络或解析失败。
+
+HttpResult httpGetRaw(QNetworkAccessManager* nam, const QString& url, int timeoutMs = 20000) {
+  QNetworkRequest req{QUrl(url)};
+  req.setRawHeader("User-Agent", kUserAgent);
+  QNetworkReply* reply = nam->get(req);
+  QEventLoop loop;
+  QTimer timer;
+  timer.setSingleShot(true);
+  QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+  QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+  timer.start(timeoutMs);
+  loop.exec();
+
+  HttpResult r;
+  if (!reply->isFinished()) {
+    r.error = "timeout";
+  } else {
+    r.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    r.body = reply->readAll();
+    const QVariant redirect = reply->attribute(QNetworkRequest::RedirectionTargetAttribute);
+    r.redirectTarget = redirect.isValid() ? redirect.toUrl().toString() : QString();
+    if (reply->error() != QNetworkReply::NoError) r.error = reply->errorString();
+  }
+  reply->deleteLater();
+  return r;
+}
+
+HttpResult httpPostForm(QNetworkAccessManager* nam, const QString& url, const QByteArray& formData,
+                        const QString& referer, int timeoutMs = 20000) {
+  QNetworkRequest req{QUrl(url)};
+  req.setHeader(QNetworkRequest::ContentTypeHeader,
+                "application/x-www-form-urlencoded; charset=UTF-8");
+  req.setRawHeader("User-Agent", kUserAgent);
+  const QUrl u(url);
+  req.setRawHeader("Origin", u.scheme().toUtf8() + "://" + u.host().toUtf8());
+  if (!referer.isEmpty()) req.setRawHeader("Referer", referer.toUtf8());
+
+  QNetworkReply* reply = nam->post(req, formData);
+  QEventLoop loop;
+  QTimer timer;
+  timer.setSingleShot(true);
+  QObject::connect(reply, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+  QObject::connect(&timer, &QTimer::timeout, &loop, &QEventLoop::quit);
+  timer.start(timeoutMs);
+  loop.exec();
+
+  HttpResult r;
+  if (!reply->isFinished()) {
+    r.error = "timeout";
+  } else {
+    r.httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    r.body = reply->readAll();
+    const QVariant redirect = reply->attribute(QNetworkRequest::RedirectionTargetAttribute);
+    r.redirectTarget = redirect.isValid() ? redirect.toUrl().toString() : QString();
+    if (reply->error() != QNetworkReply::NoError) r.error = reply->errorString();
+  }
+  reply->deleteLater();
+  return r;
+}
+
+// 从登录页 HTML 提取 csrfmiddlewaretoken（input 属性两种顺序 + meta 兜底）。
+QString extractCsrfToken(const QString& html) {
+  const QRegularExpression re1(
+      QStringLiteral(
+          "<input[^>]*name=[\"']csrfmiddlewaretoken[\"'][^>]*value=[\"']([^\"']+)[\"']"),
+      QRegularExpression::CaseInsensitiveOption);
+  const QRegularExpression re2(
+      QStringLiteral(
+          "<input[^>]*value=[\"']([^\"']+)[\"'][^>]*name=[\"']csrfmiddlewaretoken[\"']"),
+      QRegularExpression::CaseInsensitiveOption);
+  const QRegularExpression reMeta(
+      QStringLiteral("<meta[^>]*name=[\"']csrf-token[\"'][^>]*content=[\"']([^\"']+)[\"']"),
+      QRegularExpression::CaseInsensitiveOption);
+  for (const QRegularExpression& re : {re1, re2, reMeta}) {
+    const QRegularExpressionMatch m = re.match(html);
+    if (m.hasMatch()) return m.captured(1);
+  }
+  return {};
+}
+
+// 登录响应正文中的失败特征（验证码/风控/凭据错误）。
+QString loginErrorHint(const QByteArray& body) {
+  const QString text = QString::fromUtf8(body);
+  const QStringList hints = {QStringLiteral("验证码错误"),
+                             QStringLiteral("验证码不正确"),
+                             QStringLiteral("密码错误"),
+                             QStringLiteral("账号或密码错误"),
+                             QStringLiteral("用户名或密码错误"),
+                             QStringLiteral("captcha"),
+                             QStringLiteral("try again later")};
+  QStringList found;
+  for (const QString& h : hints) {
+    if (text.contains(h, Qt::CaseInsensitive)) found << h;
+  }
+  return found.join(QStringLiteral(","));
+}
+
+int probeLogin(const QString& site, const QString& loginUser, const QString& loginPass,
+               const QString& outDir) {
+  const QString loginUrl = baseUrl(site) + "/accounts/login/";
+  QNetworkAccessManager nam;
+  QNetworkCookieJar jar;  // 独立 Cookie Jar：登录流程自闭环，不污染应用会话
+  nam.setCookieJar(&jar);
+
+  QJsonObject report;
+  report.insert("site", site);
+  report.insert("loginUrl", loginUrl);
+
+  // 1) GET 登录页 → 提取 csrfmiddlewaretoken + 检测验证码/风控组件
+  qInfo().noquote() << "[probe-login] GET" << loginUrl;
+  const HttpResult page = httpGetRaw(&nam, loginUrl);
+  report.insert("loginPageHttpStatus", page.httpStatus);
+  if (!page.error.isEmpty() || page.httpStatus == 0) {
+    qWarning().noquote() << "[probe-login] 登录页获取失败" << page.httpStatus << page.error;
+    saveRaw(outDir, "login_page_raw.txt", page.body);
+    saveJson(outDir, "login_probe.json", QJsonDocument(report));
+    return 1;
+  }
+  saveRaw(outDir, "login_page.html", page.body);
+  const QString html = QString::fromUtf8(page.body);
+  const QString csrf = extractCsrfToken(html);
+  report.insert("csrfTokenFound", !csrf.isEmpty());
+  qInfo().noquote() << "[probe-login] csrfmiddlewaretoken"
+                    << (csrf.isEmpty() ? "未提取到" : "已提取（值不打印）");
+
+  QJsonObject captcha;
+  const QStringList keywords = {
+      QStringLiteral("geetest"),   QStringLiteral("captcha"),
+      QStringLiteral("g-recaptcha"), QStringLiteral("recaptcha"),
+      QStringLiteral("aliyun-captcha"), QStringLiteral("极验"),
+      QStringLiteral("验证码")};
+  for (const QString& kw : keywords) captcha.insert(kw, html.contains(kw, Qt::CaseInsensitive));
+  report.insert("captchaIndicators", captcha);
+  const bool captchaLikely = std::any_of(
+      keywords.begin(), keywords.end(),
+      [&](const QString& kw) { return html.contains(kw, Qt::CaseInsensitive); });
+  qInfo().noquote() << "[probe-login] 验证码/风控特征:"
+                    << (captchaLikely ? "检测到（纯 QNAM 通道预计不可行）" : "未检测到");
+
+  // 2) 可选：POST 用户名/密码（仅当 --login-user 与 --login-pass 同时给出）
+  bool loginAttempted = false;
+  if (!loginUser.isEmpty() || !loginPass.isEmpty()) {
+    if (loginUser.isEmpty() || loginPass.isEmpty()) {
+      qCritical().noquote() << "--login-user 与 --login-pass 必须同时给出";
+      return 1;
+    }
+    loginAttempted = true;
+    if (csrf.isEmpty()) {
+      qWarning().noquote() << "[probe-login] 未提取到 csrfmiddlewaretoken，无法构造登录表单";
+      report.insert("loginAttempted", true);
+      report.insert("loginResult", QStringLiteral("csrf-missing"));
+      saveJson(outDir, "login_probe.json", QJsonDocument(report));
+      return 2;
+    }
+    const QByteArray formData =
+        QUrlQuery{{QStringLiteral("csrfmiddlewaretoken"), csrf},
+                  {QStringLiteral("login"), loginUser},
+                  {QStringLiteral("password"), loginPass},
+                  {QStringLiteral("next"), QStringLiteral("/")}}
+            .query(QUrl::FullyEncoded)
+            .toUtf8();
+    qInfo().noquote() << "[probe-login] POST 登录表单（用户名:" << loginUser << "，密码不打印）";
+    const HttpResult post = httpPostForm(&nam, loginUrl, formData, loginUrl);
+    report.insert("loginHttpStatus", post.httpStatus);
+    report.insert("loginRedirect", post.redirectTarget);
+    const QString hint = loginErrorHint(post.body);
+    report.insert("loginErrorHint", hint);
+    qInfo().noquote() << "[probe-login] POST 结果 httpStatus=" << post.httpStatus
+                      << " redirect=" << post.redirectTarget << " bodyLen=" << post.body.size()
+                      << (hint.isEmpty() ? QString() : QStringLiteral(" 错误特征:") + hint);
+    saveRaw(outDir, "login_post_response.html", post.body);
+  }
+  report.insert("loginAttempted", loginAttempted);
+
+  // 3) 用登录流程的 Cookie Jar 校验 userStatus（独立于应用会话）
+  QJsonObject query{{"operationName", "userStatus"},
+                    {"variables", QJsonObject()},
+                    {"query", "query userStatus { userStatus { isSignedIn username } }"}};
+  const HttpResult res =
+      postJson(&nam, baseUrl(site) + "/graphql/", QJsonDocument(query), QByteArray(), QByteArray());
+  bool signedIn = false;
+  if (!res.error.isEmpty() || res.httpStatus != 200) {
+    qWarning().noquote() << "[probe-login] userStatus 校验失败" << res.httpStatus << res.error;
+    report.insert("userStatusHttpStatus", res.httpStatus);
+  } else {
+    QString err;
+    const QJsonDocument doc = parseBody(res.body, &err);
+    if (!doc.isNull()) {
+      const QJsonObject status =
+          doc.object().value("data").toObject().value("userStatus").toObject();
+      signedIn = status.value("isSignedIn").toBool(false);
+      report.insert("userStatusHttpStatus", res.httpStatus);
+      report.insert("signedIn", signedIn);
+      if (signedIn) report.insert("username", status.value("username").toString());
+    }
+  }
+  qInfo().noquote() << "[probe-login] userStatus.isSignedIn =" << signedIn;
+  saveJson(outDir, "login_probe.json", QJsonDocument(report));
+
+  if (loginAttempted && !signedIn) {
+    qInfo().noquote()
+        << "[probe-login] 结论：密码登录未成功（可能是验证码/风控拦截或凭据错误），"
+           "纯 QNAM 密码登录尚不可取代 WebEngine 主通道，详见 login_probe.json";
+    return 2;
+  }
+  qInfo().noquote()
+      << "[probe-login] 结论：探测完成，详见 login_probe.json（验证码特征决定是否可将"
+         "QNAM 密码登录列为备用通道做 ADR 评审）";
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char* argv[]) {
   QCoreApplication app(argc, argv);
   QCoreApplication::setApplicationName("algoide-probe");
-  QCoreApplication::setApplicationVersion("0.2.0");
+  QCoreApplication::setApplicationVersion("0.3.0");
 
   QCommandLineParser parser;
   parser.setApplicationDescription(
@@ -487,6 +718,11 @@ int main(int argc, char* argv[]) {
   QCommandLineOption checkOpt("check", "仅轮询已有提交的判题结果（不重新提交）", "submission_id");
   QCommandLineOption codeFileOpt("code-file", "提交代码来源文件（默认内置 Two Sum AC 解）", "path");
   QCommandLineOption outDirOpt("out-dir", "JSON 输出目录（默认 probe-out）", "dir", "probe-out");
+  QCommandLineOption probeLoginOpt(
+      "probe-login", "登录可行性探测：GET 登录页 + csrf 提取 + 验证码检测，可选 POST 登录");
+  QCommandLineOption loginUserOpt("login-user", "配合 --probe-login：尝试登录的用户名", "user");
+  QCommandLineOption loginPassOpt(
+      "login-pass", "配合 --probe-login：尝试登录的密码（仅内存传输，不落盘不落日志）", "pass");
   parser.addOption(cookieOpt);
   parser.addOption(useAppSessionOpt);
   parser.addOption(siteOpt);
@@ -497,6 +733,9 @@ int main(int argc, char* argv[]) {
   parser.addOption(checkOpt);
   parser.addOption(codeFileOpt);
   parser.addOption(outDirOpt);
+  parser.addOption(probeLoginOpt);
+  parser.addOption(loginUserOpt);
+  parser.addOption(loginPassOpt);
   parser.process(app);
 
   const QString cookiePath = parser.value(cookieOpt);
@@ -509,6 +748,9 @@ int main(int argc, char* argv[]) {
   const QString checkId = parser.value(checkOpt);
   const QString codeFile = parser.value(codeFileOpt);
   const QString outDir = parser.value(outDirOpt);
+  const bool probeLoginSet = parser.isSet(probeLoginOpt);
+  const QString loginUser = parser.value(loginUserOpt);
+  const QString loginPass = parser.value(loginPassOpt);
 
   if (site != "cn" && site != "com") {
     qCritical().noquote() << "--site 只能是 cn 或 com";
@@ -528,6 +770,23 @@ int main(int argc, char* argv[]) {
   }
   if (anonymous && useAppSession) {
     qCritical().noquote() << "--anonymous 不能与 --use-app-session 同时使用";
+    return 1;
+  }
+  // --probe-login：登录可行性探测，独立执行（与其它探测选项互斥）
+  if (probeLoginSet) {
+    const bool hasOther = !cookiePath.isEmpty() || useAppSession || anonymous ||
+                          parser.isSet(listOpt) || parser.isSet(detailOpt) ||
+                          parser.isSet(submitOpt) || parser.isSet(checkOpt);
+    if (hasOther) {
+      qCritical().noquote()
+          << "--probe-login 与 --cookie-file/--use-app-session/--anonymous/--list/--detail/"
+             "--submit/--check 互斥";
+      return 1;
+    }
+    return probeLogin(site, loginUser, loginPass, outDir);
+  }
+  if (parser.isSet(loginUserOpt) || parser.isSet(loginPassOpt)) {
+    qCritical().noquote() << "--login-user/--login-pass 需要配合 --probe-login 使用";
     return 1;
   }
 

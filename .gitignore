@@ -33,3 +33,6 @@ Thumbs.db
 # Brainstorm visual companion sessions
 .superpowers/
 
+# AI 编程工具本地会话目录（.zcode 计划文件）
+.zcode/
+
