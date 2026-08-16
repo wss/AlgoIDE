@@ -1,3 +1,4 @@
+#include <QDateTime>
 #include <QTemporaryDir>
 
 #include <gtest/gtest.h>
@@ -18,6 +19,7 @@ Problem makeProblem(const QString& id, const QString& slug) {
   Problem p;
   p.frontendId = id;
   p.title = slug;
+  p.titleCn = QStringLiteral("中文题%1").arg(id);  // cn 中文标题
   p.titleSlug = slug;
   p.difficulty = "Easy";
   ProblemTag t;
@@ -65,6 +67,7 @@ TEST(ProblemCacheTest, PutListAndListRoundtrip) {
   ASSERT_EQ(problems.size(), 2);
   EXPECT_EQ(problems.at(0).titleSlug, "two-sum");
   EXPECT_EQ(problems.at(0).frontendId, "1");
+  EXPECT_EQ(problems.at(0).titleCn, QStringLiteral("中文题1"));  // title_cn 列落库
   ASSERT_EQ(problems.at(0).tags.size(), 1);
   EXPECT_EQ(problems.at(0).tags.at(0).slug, "array");
 }
@@ -79,10 +82,10 @@ TEST(ProblemCacheTest, ListFreshnessFollowsFetchedAt) {
   EXPECT_TRUE(cache.putList({makeProblem("1", "two-sum")}));
   EXPECT_TRUE(cache.isListFresh());
 
-  // 人为把列表刷新时间改成 25 小时前 → 过期。
+  // 人为把列表刷新时间改成 25 小时前 → 过期（v2 freshness 键）。
   ASSERT_TRUE(
       store.exec("UPDATE settings SET value='2020-01-01T00:00:00.000Z' "
-                 "WHERE key='problem_list_fetched_at'"));
+                 "WHERE key='problem_list_fetched_at_v2'"));
   EXPECT_FALSE(cache.isListFresh());
 }
 
@@ -188,4 +191,129 @@ TEST(ProblemCacheTest, ClearRemovesRowsAndFreshness) {
   EXPECT_TRUE(cache.list().isEmpty());
   EXPECT_FALSE(cache.hasDetail("two-sum"));
   EXPECT_FALSE(cache.isListFresh());
+}
+
+TEST(ProblemCacheTest, PutListPersistsStatus) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("cache_test.db")));
+
+  Problem p = makeProblem("1", "two-sum");
+  p.status = "AC";  // ✅ 已做标记（status 列落库）
+  ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({p}));
+
+  const auto problems = cache.list();
+  ASSERT_EQ(problems.size(), 1);
+  EXPECT_EQ(problems.at(0).status, QStringLiteral("AC"));
+}
+
+TEST(ProblemCacheTest, DetailRoundtripPersistsQuestionId) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("cache_test.db")));
+
+  ProblemDetail d = makeDetail("two-sum");
+  d.questionId = "999";  // 真实 questionId 与 frontendId 分离（M1）
+  ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putDetail(d));
+
+  const auto out = cache.detail("two-sum");
+  ASSERT_TRUE(out.isValid());
+  EXPECT_EQ(out.questionId, QStringLiteral("999"));
+  EXPECT_EQ(out.frontendId, QStringLiteral("1"));
+}
+
+TEST(ProblemCacheTest, ListOrdersNumericFirstThenNonNumeric) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("cache_test.db")));
+
+  ProblemCache cache(&store);
+  // 乱序写入：数字题号升序在前，"LCP 30" 等非数字题号殿后（M9，与在线 problemIdLess 一致）。
+  cache.putList({makeProblem("LCP 30", "lcp"), makeProblem("2", "b"), makeProblem("10", "c"),
+                 makeProblem("1", "a")});
+
+  const auto problems = cache.list();
+  ASSERT_EQ(problems.size(), 4);
+  EXPECT_EQ(problems.at(0).frontendId, QStringLiteral("1"));
+  EXPECT_EQ(problems.at(1).frontendId, QStringLiteral("2"));
+  EXPECT_EQ(problems.at(2).frontendId, QStringLiteral("10"));
+  EXPECT_EQ(problems.at(3).frontendId, QStringLiteral("LCP 30"));
+}
+
+TEST(ProblemCacheTest, ListFreshnessRespectsConfiguredMinutes) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("cache_test.db")));
+
+  ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({makeProblem("1", "two-sum")}));
+  EXPECT_TRUE(cache.isListFresh());
+
+  // 将列表刷新时间改为 25 分钟前（默认 24h 间隔仍新鲜）。
+  const QString recent = QDateTime::currentDateTimeUtc()
+                             .addSecs(-25 * 60)
+                             .toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
+  ASSERT_TRUE(store.exec(QStringLiteral("UPDATE settings SET value='%1' "
+                                        "WHERE key='problem_list_fetched_at_v2'")
+                             .arg(recent)));
+  EXPECT_TRUE(cache.isListFresh());  // 25 分钟 < 24 小时
+
+  // A-F10：配置新鲜度间隔为 10 分钟 → 25 分钟前过期。
+  cache.setListFreshnessMinutes(10);
+  EXPECT_FALSE(cache.isListFresh());
+}
+
+TEST(ProblemCacheTest, UpdateStatusesBatchUpdatesOnlyStatusColumn) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("cache_test.db")));
+
+  ProblemCache cache(&store);
+  Problem a = makeProblem("1", "two-sum");
+  a.status = QStringLiteral("AC");
+  Problem b = makeProblem("2", "add-two-numbers");
+  ASSERT_TRUE(cache.putList({a, b}));
+
+  // V1.9 状态快刷：批量 UPDATE，仅 status 列变化，其余字段保持
+  const int updated = cache.updateStatuses(
+      {{QStringLiteral("1"), QStringLiteral("AC")},
+       {QStringLiteral("2"), QStringLiteral("TRIED")}});
+  EXPECT_EQ(updated, 2);
+
+  const auto problems = cache.list();
+  ASSERT_EQ(problems.size(), 2);
+  EXPECT_EQ(problems.at(0).status, QStringLiteral("AC"));
+  EXPECT_EQ(problems.at(1).status, QStringLiteral("TRIED"));
+  EXPECT_EQ(problems.at(0).titleCn, QStringLiteral("中文题1"));  // 其余字段不受影响
+}
+
+TEST(ProblemCacheTest, ProblemCountAndHasAnyStatus) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("cache_test.db")));
+
+  ProblemCache cache(&store);
+  EXPECT_EQ(cache.problemCount(), 0);
+  EXPECT_FALSE(cache.hasAnyStatus());
+
+  Problem a = makeProblem("1", "two-sum");
+  a.status = QStringLiteral("AC");
+  ASSERT_TRUE(cache.putList({a, makeProblem("2", "b")}));
+  EXPECT_EQ(cache.problemCount(), 2);
+  EXPECT_TRUE(cache.hasAnyStatus());
+  EXPECT_TRUE(cache.titleSlugs().contains(QStringLiteral("two-sum")));
+  EXPECT_TRUE(cache.titleSlugs().contains(QStringLiteral("b")));
+
+  // 清空状态后 hasAnyStatus 变 false（模拟匿名刷新全空后的判定）
+  cache.updateStatuses({{QStringLiteral("1"), QString()}, {QStringLiteral("2"), QString()}});
+  EXPECT_FALSE(cache.hasAnyStatus());
+  EXPECT_EQ(cache.problemCount(), 2);  // 行数不变
 }

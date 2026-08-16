@@ -2,7 +2,10 @@
 #include <QFuture>
 #include <QFutureWatcher>
 #include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
+
+#include <functional>
 
 #include <gtest/gtest.h>
 
@@ -51,6 +54,19 @@ struct FakeProvider : alg::IProblemProvider {
   int listCalls = 0;
   int detailCalls = 0;
 
+  // 覆盖 fetchAllProblems 返回不完整结果（H2 测试用）。
+  bool useAllOverride = false;
+  alg::ProblemListFetchResult allResult;
+  std::function<void(int, int)> progressCb;
+
+  // V1.9 快路径：状态快照与新题摘要
+  alg::ProblemStatusPage statusPage;  // 默认 ok=false（不支持 → 上层走旧回退路径）
+  int statusCalls = 0;
+  int incrementalSkip = -1;
+  QVector<alg::Problem> summaryResult;
+  int summaryCalls = 0;
+  QVector<QString> requestedSummarySlugs;
+
   QFuture<ProblemListPage> fetchProblems(const ProblemQuery& q) override {
     ++listCalls;
     return ready(listResult);
@@ -67,6 +83,38 @@ struct FakeProvider : alg::IProblemProvider {
     return ready(alg::JudgeResult{});
   }
   QFuture<alg::Session> validateSession() override { return ready(alg::Session{}); }
+
+  void setListProgressCallback(std::function<void(int, int)> cb) override {
+    progressCb = std::move(cb);
+  }
+
+  QFuture<alg::ProblemListFetchResult> fetchAllProblems() override {
+    if (useAllOverride) {
+      // 模拟 Provider 在完成时回调进度（M8 信号链路）
+      if (progressCb)
+        progressCb(static_cast<int>(allResult.problems.size()),
+                   allResult.complete ? static_cast<int>(allResult.problems.size()) : -1);
+      return ready(allResult);
+    }
+    return alg::IProblemProvider::fetchAllProblems();  // 默认退化单页
+  }
+
+  QFuture<alg::ProblemListFetchResult> fetchProblemsFrom(int skip) override {
+    ++listCalls;
+    incrementalSkip = skip;
+    return ready(allResult);
+  }
+
+  QFuture<alg::ProblemStatusPage> fetchAllProblemStatus() override {
+    ++statusCalls;
+    return ready(statusPage);
+  }
+
+  QFuture<QVector<alg::Problem>> fetchProblemSummaries(const QVector<QString>& slugs) override {
+    ++summaryCalls;
+    requestedSummarySlugs = slugs;
+    return ready(summaryResult);
+  }
 
  private:
   template <typename T>
@@ -174,8 +222,9 @@ TEST(ProblemServiceTest, UsesFreshPersistentCacheWithoutRemoteRequest) {
   alg::ProblemService second(&offline, &cache);
   QSignalSpy spy(&second, &alg::ProblemService::listReady);
   second.refreshList();
-  QTest::qWait(50);                 // 缓存命中路径同步发信号
-  EXPECT_EQ(offline.listCalls, 0);  // 缓存 24h 内新鲜，不再请求
+  QTest::qWait(50);                 // 秒开缓存 + 状态快照失败不再发第二次
+  EXPECT_EQ(offline.listCalls, 0);  // 不走 GraphQL 列表
+  EXPECT_EQ(offline.statusCalls, 1);
   ASSERT_EQ(spy.count(), 1);
   EXPECT_EQ(spy.at(0).at(0).value<alg::ProblemListPage>().problems.size(), 1);
 }
@@ -194,21 +243,23 @@ TEST(ProblemServiceTest, FallsBackToStaleCacheWhenRemoteListEmpty) {
   first.refreshList();
   ASSERT_TRUE(firstSpy.wait(2000));
 
-  // 过期缓存：刷新时间改为 25 小时前。
+  // 过期缓存：刷新时间改为 25 小时前（v2 freshness 键）。
   ASSERT_TRUE(
       store.exec("UPDATE settings SET value='2020-01-01T00:00:00.000Z' "
-                 "WHERE key='problem_list_fetched_at'"));
+                 "WHERE key='problem_list_fetched_at_v2'"));
 
-  FakeProvider offline;  // 远端失败（空结果）
+  // V1.9：非 force 时状态快照失败只保留已展示的缓存，不再自动全量 GraphQL。
+  FakeProvider offline;
   alg::ProblemService second(&offline, &cache);
   QSignalSpy spy(&second, &alg::ProblemService::listReady);
   QSignalSpy failSpy(&second, &alg::ProblemService::networkFailed);
   second.refreshList();
-  ASSERT_TRUE(spy.wait(2000));
-  EXPECT_EQ(offline.listCalls, 1);
+  QTest::qWait(50);  // 秒开发出 listReady；状态失败不再发第二次
+  EXPECT_EQ(offline.listCalls, 0);
+  EXPECT_EQ(offline.statusCalls, 1);
   ASSERT_EQ(spy.count(), 1);
   EXPECT_EQ(spy.at(0).at(0).value<alg::ProblemListPage>().problems.size(), 1);
-  ASSERT_EQ(failSpy.count(), 1);
+  EXPECT_EQ(failSpy.count(), 0);
 }
 
 TEST(ProblemServiceTest, OpenProblemFetchesWhenOnlyListCacheExists) {
@@ -263,6 +314,170 @@ TEST(ProblemServiceTest, OpenProblemFallsBackToPersistentCacheWhenRemoteFails) {
   ASSERT_EQ(spy.count(), 1);
   EXPECT_EQ(spy.at(0).at(0).value<alg::ProblemDetail>().titleSlug, "two-sum");
   EXPECT_EQ(offline.detailCalls, 1);
+}
+
+TEST(ProblemServiceTest, RefreshListForceRefreshesStatusAndEmitsCache) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+
+  FakeProvider online;
+  online.listResult.problems = {makeProblem("1", "two-sum")};
+  online.listResult.totalNum = 1;
+  alg::ProblemService first(&online, &cache);
+  QSignalSpy firstSpy(&first, &alg::ProblemService::listReady);
+  first.refreshList();
+  ASSERT_TRUE(firstSpy.wait(2000));  // 写缓存，列表新鲜
+
+  // V1.9：force 不再盲目全量分页——先状态快刷（1 请求），无新题则直接发缓存
+  FakeProvider secondProvider;
+  secondProvider.statusPage.ok = true;
+  secondProvider.statusPage.totalNum = 1;  // 与本地一致：无新题
+  secondProvider.statusPage.items = {{QStringLiteral("1"), QStringLiteral("AC")}};
+  alg::ProblemService second(&secondProvider, &cache);
+
+  QSignalSpy forceSpy(&second, &alg::ProblemService::listReady);
+  second.refreshList(true);
+  QTRY_VERIFY_WITH_TIMEOUT(forceSpy.count() >= 2, 2000);
+  EXPECT_EQ(secondProvider.statusCalls, 1);  // 状态快刷执行
+  EXPECT_EQ(secondProvider.listCalls, 0);    // 无新题 → 不再全量分页
+  const auto page = forceSpy.last().at(0).value<alg::ProblemListPage>();
+  ASSERT_EQ(page.problems.size(), 1);
+  EXPECT_EQ(page.problems.at(0).status, QStringLiteral("AC"));  // ✅ 已刷新进缓存
+}
+
+TEST(ProblemServiceTest, IncrementalFetchAppendsNewProblems) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({makeProblem("1", "two-sum")}));
+  ASSERT_EQ(cache.problemCount(), 1);
+
+  FakeProvider provider;
+  provider.statusPage.ok = true;
+  alg::ProblemStatusItem oldItem;
+  oldItem.frontendId = QStringLiteral("1");
+  oldItem.status = QStringLiteral("AC");
+  oldItem.titleSlug = QStringLiteral("two-sum");
+  alg::ProblemStatusItem newItem;
+  newItem.frontendId = QStringLiteral("2");
+  newItem.titleSlug = QStringLiteral("add-two-numbers");
+  newItem.title = QStringLiteral("Add Two Numbers");
+  newItem.difficulty = QStringLiteral("medium");
+  provider.statusPage.items = {oldItem, newItem};
+  Problem summary = makeProblem("2", "add-two-numbers");
+  summary.titleCn = QStringLiteral("两数相加");
+  summary.difficulty = QStringLiteral("medium");
+  provider.summaryResult = {summary};
+
+  alg::ProblemService service(&provider, &cache);
+  QSignalSpy spy(&service, &alg::ProblemService::listReady);
+  service.refreshList();
+  QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 3, 2000);
+  EXPECT_EQ(provider.statusCalls, 1);
+  EXPECT_EQ(provider.summaryCalls, 1);
+  ASSERT_EQ(provider.requestedSummarySlugs.size(), 1);
+  EXPECT_EQ(provider.requestedSummarySlugs.at(0), QStringLiteral("add-two-numbers"));
+  EXPECT_EQ(provider.listCalls, 0);  // 不走 GraphQL 全量/skip 续翻
+  const auto page = spy.last().at(0).value<alg::ProblemListPage>();
+  ASSERT_EQ(page.problems.size(), 2);  // 旧题 + 新题合并
+  EXPECT_EQ(page.problems.at(0).status, QStringLiteral("AC"));
+  EXPECT_EQ(page.problems.at(1).titleCn, QStringLiteral("两数相加"));
+}
+
+TEST(ProblemServiceTest, ManyNewProblemsFallsBackToFullFetch) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({makeProblem("1", "two-sum")}));
+
+  FakeProvider provider;
+  provider.statusPage.ok = true;
+  alg::ProblemStatusItem known;
+  known.frontendId = QStringLiteral("1");
+  known.titleSlug = QStringLiteral("two-sum");
+  provider.statusPage.items.push_back(known);
+  for (int i = 2; i <= 302; ++i) {
+    alg::ProblemStatusItem item;
+    item.frontendId = QString::number(i);
+    item.titleSlug = QStringLiteral("p%1").arg(i);
+    item.title = item.titleSlug;
+    provider.statusPage.items.push_back(item);
+  }
+  provider.listResult.totalNum = 302;
+  provider.listResult.problems = {makeProblem("1", "two-sum")};
+
+  alg::ProblemService service(&provider, &cache);
+  QSignalSpy spy(&service, &alg::ProblemService::listReady);
+  service.refreshList();
+  QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 2, 2000);
+  EXPECT_EQ(provider.statusCalls, 1);
+  EXPECT_EQ(provider.listCalls, 1);  // 走全量（fetchAllProblems 默认退化单页）
+  EXPECT_EQ(provider.summaryCalls, 0);
+}
+
+TEST(ProblemServiceTest, AnonymousStatusRefreshKeepsCachedMarks) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+  Problem solved = makeProblem("1", "two-sum");
+  solved.status = QStringLiteral("AC");
+  ASSERT_TRUE(cache.putList({solved}));
+
+  // 匿名/未登录：状态接口全空 → 保护已有 ✅，不误清
+  FakeProvider provider;
+  provider.statusPage.ok = true;
+  provider.statusPage.totalNum = 1;
+  provider.statusPage.items = {{QStringLiteral("1"), QString()}};
+
+  alg::ProblemService service(&provider, &cache);
+  QSignalSpy spy(&service, &alg::ProblemService::listReady);
+  service.refreshList();
+  QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 2, 2000);
+  const auto page = spy.last().at(0).value<alg::ProblemListPage>();
+  ASSERT_EQ(page.problems.size(), 1);
+  EXPECT_EQ(page.problems.at(0).status, QStringLiteral("AC"));  // ✅ 保留
+}
+
+TEST(ProblemServiceTest, PartialResultEmitsListReadyAndNetworkFailed) {
+  FakeProvider provider;
+  provider.useAllOverride = true;
+  provider.allResult.problems = {makeProblem("1", "two-sum")};
+  provider.allResult.complete = false;  // 分页中途失败（H2）
+
+  alg::ProblemService service(&provider);
+  QSignalSpy spy(&service, &alg::ProblemService::listReady);
+  QSignalSpy failSpy(&service, &alg::ProblemService::networkFailed);
+  service.refreshList();
+  ASSERT_TRUE(spy.wait(2000));
+  ASSERT_EQ(spy.count(), 1);
+  EXPECT_EQ(spy.at(0).at(0).value<alg::ProblemListPage>().problems.size(), 1);
+  // 不完整结果仍提示网络失败，且不覆盖缓存（H2）。
+  ASSERT_EQ(failSpy.count(), 1);
+}
+
+TEST(ProblemServiceTest, EmitsListProgress) {
+  FakeProvider provider;
+  provider.useAllOverride = true;
+  provider.allResult.problems = {makeProblem("1", "two-sum")};
+  provider.allResult.complete = true;
+
+  alg::ProblemService service(&provider);
+  QSignalSpy progressSpy(&service, &alg::ProblemService::listProgress);
+  QSignalSpy readySpy(&service, &alg::ProblemService::listReady);
+  service.refreshList();
+  ASSERT_TRUE(readySpy.wait(2000));
+  ASSERT_EQ(progressSpy.count(), 1);  // M8：Provider 回调 → listProgress 信号
+  EXPECT_EQ(progressSpy.at(0).at(0).toInt(), 1);
+  EXPECT_EQ(progressSpy.at(0).at(1).toInt(), 1);
 }
 
 }  // namespace

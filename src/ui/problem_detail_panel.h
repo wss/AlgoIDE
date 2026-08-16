@@ -19,6 +19,8 @@ class ProblemDetailPanel : public QWidget {
 
   void showDetail(const ProblemDetail& detail);
   void showEmpty();
+  // 审计 M16：主题切换时重渲染 HTML（颜色取自 theme_palette，随主题变化）
+  void refreshTheme();
 
  private:
   void renderHtml(const ProblemDetail& detail);
@@ -26,6 +28,8 @@ class ProblemDetailPanel : public QWidget {
   QLabel* titleLabel_ = nullptr;
   QLabel* difficultyLabel_ = nullptr;
   QTextBrowser* browser_ = nullptr;
+  ProblemDetail lastDetail_;
+  bool hasDetail_ = false;
 };
 
 }  // namespace alg

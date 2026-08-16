@@ -20,6 +20,7 @@ class ProblemListModel : public QAbstractListModel {
     DifficultyRole,                    // easy / medium / hard（小写）
     TagsRole,                          // QStringList（标签英文名）
     TranslatedTitleRole,               // cn 站点中文标题，可空
+    StatusRole,                        // 做题状态 "AC"/"NOT_STARTED"/"TRIED"（列表右侧 ✅ 标记）
   };
 
   explicit ProblemListModel(QObject* parent = nullptr);

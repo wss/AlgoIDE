@@ -1,7 +1,6 @@
 #pragma once
 
-#include <QList>
-#include <QObject>
+#include <QJsonObject>
 
 #include "providers/leetcode/leetcode_api_spec.h"
 #include "providers/leetcode/leetcode_cookie.h"
@@ -32,9 +31,8 @@ class LeetCodeClient : public QObject {
 
   // 覆盖式注入 Cookie（调用方已按目标站点筛选），写入 QNetworkCookieJar。
   virtual void applyCookies(const QList<LeetCodeCookie>& cookies);
-  // 发起 userStatus 认证请求；结果经 validationFinished 返回（单飞，进行中重复调用被忽略）。
+  // 发起 userStatus；登录成功后再拉公开资料补昵称/头像。结果经 validationFinished 返回。
   virtual void validateSession();
-  // 清空 Cookie Jar 与内存列表、中止进行中的请求。
   virtual void clearSession();
 
   QList<LeetCodeCookie> cookies() const { return cookies_; }
@@ -45,6 +43,9 @@ class LeetCodeClient : public QObject {
  private:
   void onReplyFinished(QNetworkReply* reply);
   void onTimeout();
+  void postGraphql(const char* operationName, const char* query, const QJsonObject& variables);
+  void emitAuth(const AuthResult& result);
+  void requestPublicProfile(const QString& slug);
 
   QNetworkAccessManager* nam_ = nullptr;
   QNetworkCookieJar* cookieJar_ = nullptr;
@@ -53,7 +54,9 @@ class LeetCodeClient : public QObject {
   QList<LeetCodeCookie> cookies_;
   Site site_ = Site::Cn;
   bool timedOut_ = false;
-  bool suppressResult_ = false;  // clearSession 中止请求后丢弃迟到结果
+  bool suppressResult_ = false;
+  bool awaitingProfile_ = false;
+  AuthResult pendingAuth_;
 };
 
 }  // namespace alg::lc

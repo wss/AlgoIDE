@@ -1,4 +1,5 @@
 #include <QFile>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonParseError>
@@ -40,19 +41,44 @@ TEST(LeetCodeDtoTest, ParsesProblemListFromFixture) {
   const auto page = alg::lc::parseProblemList(alg::lc::graphqlData(root));
 
   EXPECT_EQ(page.totalNum, 4406);
+  EXPECT_TRUE(page.hasMore);  // 分页标志（F12）
   ASSERT_EQ(page.problems.size(), 3);
 
   const auto& first = page.problems.at(0);
   EXPECT_EQ(first.frontendId, "1");
   EXPECT_EQ(first.title, "Two Sum");
+  EXPECT_EQ(first.titleCn, QStringLiteral("两数之和"));
   EXPECT_EQ(first.titleSlug, "two-sum");
   EXPECT_EQ(first.difficulty, "easy");
   ASSERT_EQ(first.tags.size(), 2);
   EXPECT_EQ(first.tags.at(0).slug, "array");
   EXPECT_EQ(first.tags.at(0).name, "Array");
+  EXPECT_EQ(first.tags.at(0).translatedName, QStringLiteral("数组"));
+  // 做题状态 / 会员专属字段（✅ 已做标记；null → 空串）
+  EXPECT_EQ(first.status, QStringLiteral("AC"));
+  EXPECT_FALSE(first.paidOnly);
 
   EXPECT_EQ(page.problems.at(1).difficulty, "medium");
+  EXPECT_EQ(page.problems.at(1).status, QStringLiteral("NOT_STARTED"));
   EXPECT_EQ(page.problems.at(2).difficulty, "hard");
+  EXPECT_TRUE(page.problems.at(2).status.isEmpty());  // null → 空串
+  EXPECT_FALSE(page.problems.at(2).paidOnly);
+}
+
+TEST(LeetCodeDtoTest, ProblemListToleratesMissingTitleCn) {
+  // com 站点无 titleCn：中文标题为空，displayTitle 回退英文
+  QJsonObject root;
+  root["data"] = QJsonObject{{"problemsetQuestionList",
+                              QJsonObject{{"total", 1},
+                                          {"questions",
+                                           QJsonArray{QJsonObject{{"frontendQuestionId", "1"},
+                                                                  {"title", "Two Sum"},
+                                                                  {"titleSlug", "two-sum"},
+                                                                  {"difficulty", "EASY"}}}}}}};
+  const auto page = alg::lc::parseProblemList(alg::lc::graphqlData(root));
+  ASSERT_EQ(page.problems.size(), 1);
+  EXPECT_TRUE(page.problems.at(0).titleCn.isEmpty());
+  EXPECT_EQ(page.problems.at(0).displayTitle(), QStringLiteral("Two Sum"));
 }
 
 TEST(LeetCodeDtoTest, ParsesQuestionDetailFromFixture) {
@@ -89,11 +115,59 @@ TEST(LeetCodeDtoTest, ParsesQuestionDetailFromFixture) {
   EXPECT_EQ(d.tags.at(0).translatedName, "数组");
 }
 
+TEST(LeetCodeDtoTest, ParsesMultilineExampleOutput) {
+  // 示例输出跨多行：收集 "Output:" 后至下一个大写标签行（Explanation:）为止，多行以换行连接。
+  const QString content = QStringLiteral(
+      "<pre>\n<strong>Input:</strong> grid = [[1,2],[3,4]]\n"
+      "<strong>Output:</strong> [1,2,\n3,4]\n"
+      "<strong>Explanation:</strong> just a demo.\n</pre>");
+  QJsonObject question{
+      {"questionId", "1"},
+      {"questionFrontendId", "1"},
+      {"title", "T"},
+      {"titleSlug", "t"},
+      {"content", content},
+      {"sampleTestCase", QStringLiteral("grid = [[1,2],[3,4]]")},
+      {"exampleTestcaseList", QJsonArray{QStringLiteral("grid = [[1,2],[3,4]]")}},
+  };
+  const QJsonObject root{{"data", QJsonObject{{"question", question}}}};
+  const auto d = alg::lc::parseQuestionDetail(alg::lc::graphqlData(root));
+  ASSERT_EQ(d.examples.size(), 1);
+  EXPECT_EQ(d.examples.at(0).output, QStringLiteral("[1,2,\n3,4]"));
+}
+
 TEST(LeetCodeDtoTest, ParsesUserStatusFromFixture) {
   const QJsonObject root = loadFixture("user_status.json");
   const auto s = alg::lc::parseUserStatus(alg::lc::graphqlData(root));
   EXPECT_TRUE(s.isSignedIn);
   EXPECT_EQ(s.username, "algoide-test-user");
+  EXPECT_EQ(s.displayName(), "algoide-test-user");  // 无 realName 时回退 username
+}
+
+TEST(LeetCodeDtoTest, UserStatusDisplayNamePrefersRealName) {
+  QJsonObject root;
+  root["data"] = QJsonObject{{"userStatus", QJsonObject{{"isSignedIn", true},
+                                                        {"username", "login-id"},
+                                                        {"realName", QStringLiteral("  张三  ")},
+                                                        {"userSlug", "zhangsan"}}}};
+  const auto s = alg::lc::parseUserStatus(alg::lc::graphqlData(root));
+  EXPECT_EQ(s.username, "login-id");
+  EXPECT_EQ(s.realName, QStringLiteral("  张三  "));
+  EXPECT_EQ(s.userSlug, "zhangsan");
+  EXPECT_EQ(s.displayName(), QStringLiteral("张三"));
+}
+
+TEST(LeetCodeDtoTest, ParsesUserPublicProfileCn) {
+  QJsonObject root;
+  root["data"] = QJsonObject{
+      {"userProfilePublicProfile",
+       QJsonObject{{"profile", QJsonObject{{"realName", QStringLiteral("在学C++的王某人")},
+                                           {"userAvatar", "https://example.com/a.png"},
+                                           {"userSlug", "re-shui-nuan-nan-wang-mou-ren"}}}}}};
+  const auto p = alg::lc::parseUserPublicProfile(alg::lc::graphqlData(root));
+  EXPECT_EQ(p.realName, QStringLiteral("在学C++的王某人"));
+  EXPECT_EQ(p.avatar, "https://example.com/a.png");
+  EXPECT_EQ(p.userSlug, "re-shui-nuan-nan-wang-mou-ren");
 }
 
 TEST(LeetCodeDtoTest, ParsesSubmitResponse) {
@@ -166,6 +240,78 @@ TEST(LeetCodeDtoTest, ToleratesMissingFields) {
   const auto r = alg::lc::parseJudgeResult(QJsonObject());
   EXPECT_FALSE(r.done);
   EXPECT_EQ(r.statusCode, 0);
+}
+
+TEST(LeetCodeDtoTest, ParsesStatusPageFromFixture) {
+  // V1.9：/api/problems/all/ 状态快刷——ac→AC、notac→TRIED、null→空
+  const QJsonDocument doc = QJsonDocument::fromJson(
+      R"({"num_total":4,"stat_status_pairs":[
+        {"stat":{"frontend_question_id":"1"},"status":"ac"},
+        {"stat":{"frontend_question_id":"2"},"status":"notac"},
+        {"stat":{"frontend_question_id":"3"},"status":null},
+        {"stat":{"frontend_question_id":"LCP 82"},"status":null}
+      ]})");
+  const auto page = alg::lc::parseStatusPage(doc);
+  EXPECT_TRUE(page.ok);
+  EXPECT_EQ(page.totalNum, 4);
+  ASSERT_EQ(page.items.size(), 4);
+  EXPECT_EQ(page.items.at(0).status, QStringLiteral("AC"));
+  EXPECT_EQ(page.items.at(1).status, QStringLiteral("TRIED"));
+  EXPECT_TRUE(page.items.at(2).status.isEmpty());
+  EXPECT_EQ(page.items.at(3).frontendId, QStringLiteral("LCP 82"));
+}
+
+TEST(LeetCodeDtoTest, ParsesStatusPageSlugTitleAndDifficultyFromFixture) {
+  const QJsonObject root = loadFixture("status_list.json");
+  const auto page = alg::lc::parseStatusPage(QJsonDocument(root));
+  EXPECT_TRUE(page.ok);
+  ASSERT_EQ(page.items.size(), 4);
+  EXPECT_EQ(page.items.at(0).titleSlug, QStringLiteral("two-sum"));
+  EXPECT_EQ(page.items.at(0).difficulty, QStringLiteral("easy"));
+  EXPECT_EQ(page.items.at(1).difficulty, QStringLiteral("medium"));
+  EXPECT_EQ(page.items.at(3).frontendId, QStringLiteral("LCP 82"));
+  EXPECT_EQ(page.items.at(3).titleSlug, QStringLiteral("cnHoX6"));
+}
+
+TEST(LeetCodeDtoTest, StatusPageSkipsHiddenQuestions) {
+  const QJsonDocument doc = QJsonDocument::fromJson(
+      R"({"num_total":2,"stat_status_pairs":[
+        {"stat":{"frontend_question_id":"1","question__title_slug":"two-sum","question__hide":true},"status":null},
+        {"stat":{"frontend_question_id":"2","question__title_slug":"add-two-numbers"},"status":"ac"}
+      ]})");
+  const auto page = alg::lc::parseStatusPage(doc);
+  ASSERT_EQ(page.items.size(), 1);
+  EXPECT_EQ(page.items.at(0).titleSlug, QStringLiteral("add-two-numbers"));
+}
+
+TEST(LeetCodeDtoTest, ParsesQuestionSummary) {
+  QJsonObject root;
+  root["data"] = QJsonObject{
+      {"question", QJsonObject{{"questionFrontendId", "1"},
+                               {"title", "Two Sum"},
+                               {"titleSlug", "two-sum"},
+                               {"translatedTitle", QStringLiteral("两数之和")},
+                               {"difficulty", "EASY"},
+                               {"paidOnly", false},
+                               {"topicTags", QJsonArray{QJsonObject{{"slug", "array"},
+                                                                    {"name", "Array"},
+                                                                    {"translatedName",
+                                                                     QStringLiteral("数组")}}}}}}};
+  const auto p = alg::lc::parseQuestionSummary(alg::lc::graphqlData(root));
+  EXPECT_EQ(p.frontendId, "1");
+  EXPECT_EQ(p.titleSlug, "two-sum");
+  EXPECT_EQ(p.titleCn, QStringLiteral("两数之和"));
+  EXPECT_EQ(p.difficulty, "easy");
+  ASSERT_EQ(p.tags.size(), 1);
+  EXPECT_EQ(p.tags.at(0).translatedName, QStringLiteral("数组"));
+}
+
+TEST(LeetCodeDtoTest, StatusPageToleratesBrokenResponse) {
+  EXPECT_FALSE(alg::lc::parseStatusPage(QJsonDocument()).ok);
+  EXPECT_FALSE(alg::lc::parseStatusPage(QJsonDocument::fromJson("{}")).ok);
+  EXPECT_FALSE(alg::lc::parseStatusPage(
+                   QJsonDocument::fromJson(R"({"stat_status_pairs":"bad"})"))
+                   .ok);
 }
 
 }  // namespace

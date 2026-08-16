@@ -14,7 +14,7 @@ namespace alg::lc {
 LeetCodeSessionStore::LeetCodeSessionStore(SecureStorage* storage, SqliteStore* store)
     : storage_(storage), store_(store) {}
 
-bool LeetCodeSessionStore::save(const QList<LeetCodeCookie>& cookies) {
+bool LeetCodeSessionStore::save(const QList<LeetCodeCookie>& cookies, const QString& username) {
   if (!isEnabled()) return false;
   const QByteArray plain = serializeCookies(cookies);
   if (plain.isEmpty()) return false;
@@ -24,22 +24,37 @@ bool LeetCodeSessionStore::save(const QList<LeetCodeCookie>& cookies) {
     return false;
   }
 
+  // 审计 C#15：expires_at 取 Cookie 最大过期时间（会话 Cookie 无过期则留空），不再恒 NULL
+  QDateTime maxExpiry;
+  for (const LeetCodeCookie& cookie : cookies) {
+    if (cookie.expires.isValid() && (!maxExpiry.isValid() || cookie.expires > maxExpiry))
+      maxExpiry = cookie.expires;
+  }
+  const QString expiresIso =
+      maxExpiry.isValid() ? maxExpiry.toUTC().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"))
+                          : QString();
+
   QSqlQuery query(store_->database());
   query.prepare(
-      QStringLiteral("INSERT INTO session(provider_id, encrypted_data, expires_at, created_at)"
-                     " VALUES(?, ?, NULL, ?)"
+      QStringLiteral("INSERT INTO session(provider_id, encrypted_data, expires_at, username,"
+                     " created_at) VALUES(?, ?, ?, ?, ?)"
                      " ON CONFLICT(provider_id) DO UPDATE SET"
                      " encrypted_data = excluded.encrypted_data,"
+                     " expires_at = excluded.expires_at,"
+                     " username = excluded.username,"
                      " created_at = excluded.created_at"));
   query.addBindValue(providerId_);
   query.addBindValue(encrypted);
+  query.addBindValue(expiresIso);
+  query.addBindValue(username);
   query.addBindValue(
       QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ")));
   if (!query.exec()) {
     LOG_ERROR("session upsert failed: {}", query.lastError().text().toStdString());
     return false;
   }
-  LOG_INFO("[LeetCode] session persisted ({} cookies, encrypted)", cookies.size());
+  LOG_INFO("[LeetCode] session persisted ({} cookies, encrypted, expires={})", cookies.size(),
+           expiresIso.toStdString());
   return true;
 }
 
@@ -68,6 +83,15 @@ QList<LeetCodeCookie> LeetCodeSessionStore::load() {
     clear();
   }
   return cookies;
+}
+
+QString LeetCodeSessionStore::username() const {
+  if (!store_ || !store_->isOpen()) return QString();
+  QSqlQuery query(store_->database());
+  query.prepare(QStringLiteral("SELECT username FROM session WHERE provider_id = ?"));
+  query.addBindValue(providerId_);
+  if (!query.exec() || !query.next()) return QString();
+  return query.value(0).toString();
 }
 
 void LeetCodeSessionStore::clear() {

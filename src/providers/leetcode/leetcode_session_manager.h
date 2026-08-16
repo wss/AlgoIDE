@@ -52,6 +52,8 @@ class LeetCodeSessionManager : public QObject {
   bool isLoggedIn() const { return state_ == LoginState::LoggedIn; }
   LoginState state() const { return state_; }
   QString username() const { return username_; }
+  QString userSlug() const { return userSlug_; }
+  QString avatarUrl() const { return avatarUrl_; }
   Site site() const { return site_; }
   bool isRestoring() const { return restoring_; }
 
@@ -87,7 +89,10 @@ class LeetCodeSessionManager : public QObject {
   void loginFailed(QString reason);
   void sessionExpired();
   void networkError(QString reason);
-  void userInfoChanged(const QString& username);
+  void userInfoChanged(const QString& username, const QString& avatarUrl, const QString& userSlug);
+  // 审计 C#9：启动恢复时网络不可达（本地会话保留、未通过在线校验），
+  // 携带上次落库用户名供组合根显示「账号 · {user}（离线）」；空串 = 无记录。
+  void restoredOffline(const QString& username);
 
  private:
   QWebEngineProfile* ensureWebEngine();
@@ -112,6 +117,8 @@ class LeetCodeSessionManager : public QObject {
   QList<LeetCodeCookie> cookies_;
   LoginState state_ = LoginState::NotLoggedIn;
   QString username_;
+  QString userSlug_;
+  QString avatarUrl_;
   Site site_ = Site::Cn;
   bool validationInFlight_ = false;
   bool restoring_ = false;  // 启动恢复校验进行中（sessionExpired 时用于区分来源）

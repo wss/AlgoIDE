@@ -36,12 +36,14 @@ bool ProblemFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex& sour
     if (d != difficulty_) return false;
   }
 
-  // 关键词：匹配题号或标题
+  // 关键词：匹配题号、英文标题或中文标题（PRD 8.1 V1.4：cn 用户可用中文搜索）
   if (!keyword_.isEmpty()) {
     const QString frontendId = source->data(idx, ProblemListModel::FrontendIdRole).toString();
     const QString title = source->data(idx, ProblemListModel::TitleRole).toString();
+    const QString titleCn = source->data(idx, ProblemListModel::TranslatedTitleRole).toString();
     if (!frontendId.contains(keyword_, Qt::CaseInsensitive) &&
-        !title.contains(keyword_, Qt::CaseInsensitive))
+        !title.contains(keyword_, Qt::CaseInsensitive) &&
+        !titleCn.contains(keyword_, Qt::CaseInsensitive))
       return false;
   }
 

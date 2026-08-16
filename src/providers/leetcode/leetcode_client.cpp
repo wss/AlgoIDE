@@ -12,7 +12,9 @@
 #include <QUrl>
 
 #include "infra/log_service.h"
+#include "providers/leetcode/leetcode_api_spec.h"
 #include "providers/leetcode/leetcode_cookie.h"
+#include "providers/leetcode/leetcode_dto.h"
 
 namespace alg::lc {
 
@@ -28,7 +30,6 @@ class LeetCodeCookieJar : public QNetworkCookieJar {
 const char* kUserAgent =
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
-const char* kUserStatusQuery = "query userStatus { userStatus { isSignedIn username } }";
 constexpr int kTimeoutMs = 20000;
 
 QString errorName(err::Code code) {
@@ -78,6 +79,8 @@ void LeetCodeClient::applyCookies(const QList<LeetCodeCookie>& cookies) {
 
 void LeetCodeClient::clearSession() {
   cookies_.clear();
+  awaitingProfile_ = false;
+  pendingAuth_ = {};
   if (cookieJar_) static_cast<LeetCodeCookieJar*>(cookieJar_)->replaceAll({});
   if (reply_) {
     suppressResult_ = true;
@@ -86,6 +89,49 @@ void LeetCodeClient::clearSession() {
   }
   timeoutTimer_->stop();
   LOG_INFO("[LeetCode] client session cleared");
+}
+
+void LeetCodeClient::postGraphql(const char* operationName, const char* query,
+                                 const QJsonObject& variables) {
+  const QUrl url(graphqlEndpoint(site_));
+  QNetworkRequest request(url);
+  request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
+  request.setRawHeader("User-Agent", kUserAgent);
+  const QByteArray origin = siteBaseUrl(site_).toUtf8();
+  request.setRawHeader("Origin", origin);
+  request.setRawHeader("Referer", origin + "/");
+
+  QJsonObject body;
+  body.insert(QStringLiteral("operationName"), QString::fromUtf8(operationName));
+  body.insert(QStringLiteral("query"), QString::fromUtf8(query));
+  body.insert(QStringLiteral("variables"), variables);
+
+  timedOut_ = false;
+  QNetworkReply* reply = nam_->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+  reply_ = reply;
+  connect(reply, &QNetworkReply::finished, this, [this, reply]() { onReplyFinished(reply); });
+  timeoutTimer_->start();
+}
+
+void LeetCodeClient::emitAuth(const AuthResult& result) {
+  awaitingProfile_ = false;
+  if (result.errorCode == err::Code::Ok) {
+    LOG_INFO("[LeetCode] Authentication succeeded (displayName={}, slug={})",
+             result.username.toStdString(), result.userSlug.toStdString());
+  } else {
+    LOG_WARN("[LeetCode] Authentication failed: {} (http {})",
+             errorName(result.errorCode).toStdString(), result.httpStatus);
+  }
+  emit validationFinished(result);
+}
+
+void LeetCodeClient::requestPublicProfile(const QString& slug) {
+  awaitingProfile_ = true;
+  const char* query =
+      site_ == Site::Com ? kUserPublicProfileQueryCom : kUserPublicProfileQueryCn;
+  const QJsonObject variables = site_ == Site::Com ? QJsonObject{{"username", slug}}
+                                                   : QJsonObject{{"userSlug", slug}};
+  postGraphql(kOpUserPublicProfile, query, variables);
 }
 
 void LeetCodeClient::validateSession() {
@@ -97,24 +143,9 @@ void LeetCodeClient::validateSession() {
     emit validationFinished(result);
     return;
   }
-
-  QNetworkRequest request(url);
-  request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-  request.setRawHeader("User-Agent", kUserAgent);
-  const QByteArray origin = siteBaseUrl(site_).toUtf8();
-  request.setRawHeader("Origin", origin);
-  request.setRawHeader("Referer", origin + "/");
-
-  QJsonObject body;
-  body.insert(QStringLiteral("operationName"), QStringLiteral("userStatus"));
-  body.insert(QStringLiteral("query"), QString::fromUtf8(kUserStatusQuery));
-  body.insert(QStringLiteral("variables"), QJsonObject());
-
-  timedOut_ = false;
-  QNetworkReply* reply = nam_->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
-  reply_ = reply;
-  connect(reply, &QNetworkReply::finished, this, [this, reply]() { onReplyFinished(reply); });
-  timeoutTimer_->start();
+  awaitingProfile_ = false;
+  pendingAuth_ = {};
+  postGraphql(kOpUserStatus, kUserStatusQuery, {});
 }
 
 void LeetCodeClient::onReplyFinished(QNetworkReply* reply) {
@@ -132,7 +163,26 @@ void LeetCodeClient::onReplyFinished(QNetworkReply* reply) {
   const QByteArray body = reply->readAll();
   reply->deleteLater();
 
-  if (suppress) return;  // 会话已清除，丢弃迟到结果
+  if (suppress) return;
+
+  if (awaitingProfile_) {
+    if (netError == QNetworkReply::NoError && httpStatus == 200) {
+      QJsonParseError parseError;
+      const QJsonDocument doc = QJsonDocument::fromJson(body, &parseError);
+      if (parseError.error == QJsonParseError::NoError && doc.isObject()) {
+        const UserPublicProfileDto profile = parseUserPublicProfile(graphqlData(doc.object()));
+        if (!profile.realName.trimmed().isEmpty())
+          pendingAuth_.username = profile.realName.trimmed();
+        if (!profile.avatar.isEmpty()) pendingAuth_.avatarUrl = profile.avatar;
+        if (!profile.userSlug.isEmpty()) pendingAuth_.userSlug = profile.userSlug;
+      }
+    } else {
+      LOG_WARN("[LeetCode] public profile skipped: {} (http {})", netErrorText.toStdString(),
+               httpStatus);
+    }
+    emitAuth(pendingAuth_);
+    return;
+  }
 
   AuthResult result;
   result.httpStatus = httpStatus;
@@ -140,28 +190,24 @@ void LeetCodeClient::onReplyFinished(QNetworkReply* reply) {
   if (timedOut_) {
     result.errorCode = err::Code::Network;
     LOG_WARN("[LeetCode] Authentication failed: timeout after {} ms", kTimeoutMs);
-    emit validationFinished(result);
+    emitAuth(result);
     return;
   }
 
   if (netError != QNetworkReply::NoError) {
-    if (httpStatus == 401) {
+    if (httpStatus == 401 || httpStatus == 403) {
       result.errorCode = err::Code::SessionExpired;
-    } else if (httpStatus == 403) {
-      result.errorCode = err::Code::AuthenticationFailed;
     } else {
       result.errorCode = err::Code::Network;
     }
     LOG_WARN("[LeetCode] Authentication failed: {} (http {})", netErrorText.toStdString(),
              httpStatus);
-    emit validationFinished(result);
+    emitAuth(result);
     return;
   }
 
-  if (httpStatus == 401) {
+  if (httpStatus == 401 || httpStatus == 403) {
     result.errorCode = err::Code::SessionExpired;
-  } else if (httpStatus == 403) {
-    result.errorCode = err::Code::AuthenticationFailed;
   } else if (httpStatus != 200) {
     result.errorCode = err::Code::LeetCodeUnavailable;
   } else {
@@ -176,19 +222,21 @@ void LeetCodeClient::onReplyFinished(QNetworkReply* reply) {
         status.isEmpty()) {
       result.errorCode = err::Code::InvalidResponse;
     } else {
-      result.signedIn = status.value(QStringLiteral("isSignedIn")).toBool(false);
-      result.username = status.value(QStringLiteral("username")).toString();
+      const UserStatusDto dto = parseUserStatus(graphqlData(doc.object()));
+      result.signedIn = dto.isSignedIn;
+      result.username = dto.displayName();
+      result.userSlug = dto.userSlug.isEmpty() ? dto.username : dto.userSlug;
+      result.avatarUrl = dto.avatar;
       if (!result.signedIn) result.errorCode = err::Code::AuthenticationFailed;
     }
   }
 
-  if (result.errorCode == err::Code::Ok) {
-    LOG_INFO("[LeetCode] Authentication succeeded");
-  } else {
-    LOG_WARN("[LeetCode] Authentication failed: {} (http {})",
-             errorName(result.errorCode).toStdString(), httpStatus);
+  if (result.errorCode == err::Code::Ok && result.signedIn && !result.userSlug.isEmpty()) {
+    pendingAuth_ = result;
+    requestPublicProfile(result.userSlug);
+    return;
   }
-  emit validationFinished(result);
+  emitAuth(result);
 }
 
 void LeetCodeClient::onTimeout() {

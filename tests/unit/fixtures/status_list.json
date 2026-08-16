@@ -1,0 +1,31 @@
+{
+  "user_name": "",
+  "num_solved": 1,
+  "num_total": 4,
+  "stat_status_pairs": [
+    {
+      "stat": {"question_id": 1000001, "frontend_question_id": "1", "question__title_slug": "two-sum"},
+      "status": "ac",
+      "difficulty": {"level": 1},
+      "paid_only": false
+    },
+    {
+      "stat": {"question_id": 1000002, "frontend_question_id": "2", "question__title_slug": "add-two-numbers"},
+      "status": "notac",
+      "difficulty": {"level": 2},
+      "paid_only": false
+    },
+    {
+      "stat": {"question_id": 1000003, "frontend_question_id": "3", "question__title_slug": "longest-substring-without-repeating-characters"},
+      "status": null,
+      "difficulty": {"level": 2},
+      "paid_only": false
+    },
+    {
+      "stat": {"question_id": 1000570, "frontend_question_id": "LCP 82", "question__title_slug": "cnHoX6"},
+      "status": null,
+      "difficulty": {"level": 3},
+      "paid_only": false
+    }
+  ]
+}

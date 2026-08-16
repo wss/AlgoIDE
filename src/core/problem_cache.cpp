@@ -16,7 +16,9 @@ namespace alg {
 
 namespace {
 
-constexpr const char* kListFetchedAtKey = "problem_list_fetched_at";
+// v2 = 全量分页拉取时代（V1.7）：旧键残留的"100 题缓存"不再视为新鲜，
+// 升级后首次启动会强制重拉全量（PRD 8.1 V1.4）。
+constexpr const char* kListFetchedAtKey = "problem_list_fetched_at_v2";
 constexpr const char* kIsoFormat = "yyyy-MM-ddTHH:mm:ss.zzzZ";
 
 QString nowIso() {
@@ -58,8 +60,11 @@ QVector<Problem> ProblemCache::list() const {
   QVector<Problem> out;
   if (!store_ || !store_->isOpen()) return out;
   QSqlQuery query(store_->database());
-  if (!query.exec(QStringLiteral("SELECT id, title, title_slug, difficulty, tags_json "
-                                 "FROM problem_cache ORDER BY CAST(id AS INTEGER)"))) {
+  // M9：离线排序与在线 problemIdLess 一致——纯数字题号升序在前，LCP/剑指等非数字题号殿后。
+  if (!query.exec(QStringLiteral(
+          "SELECT id, title, title_cn, title_slug, difficulty, tags_json, status "
+          "FROM problem_cache "
+          "ORDER BY (id GLOB '[0-9]*') DESC, CAST(id AS INTEGER) ASC, id ASC"))) {
     LOG_WARN("problem_cache list query failed: {}", query.lastError().text().toStdString());
     return out;
   }
@@ -67,9 +72,11 @@ QVector<Problem> ProblemCache::list() const {
     Problem p;
     p.frontendId = query.value(0).toString();
     p.title = query.value(1).toString();
-    p.titleSlug = query.value(2).toString();
-    p.difficulty = query.value(3).toString();
-    p.tags = tagsFromJson(query.value(4).toByteArray());
+    p.titleCn = query.value(2).toString();
+    p.titleSlug = query.value(3).toString();
+    p.difficulty = query.value(4).toString();
+    p.tags = tagsFromJson(query.value(5).toByteArray());
+    p.status = query.value(6).toString();  // 做题状态（列表右侧 ✅ 标记）
     out.push_back(std::move(p));
   }
   return out;
@@ -82,13 +89,15 @@ bool ProblemCache::putList(const QVector<Problem>& problems) {
   QSqlQuery query(store_->database());
   query.prepare(
       QStringLiteral("INSERT INTO problem_cache"
-                     " (id, title, title_slug, difficulty, tags_json, fetched_at)"
-                     " VALUES(?, ?, ?, ?, ?, ?)"
+                     " (id, title, title_cn, title_slug, difficulty, tags_json, status, fetched_at)"
+                     " VALUES(?, ?, ?, ?, ?, ?, ?, ?)"
                      " ON CONFLICT(id) DO UPDATE SET"
                      " title = excluded.title,"
+                     " title_cn = excluded.title_cn,"
                      " title_slug = excluded.title_slug,"
                      " difficulty = excluded.difficulty,"
                      " tags_json = excluded.tags_json,"
+                     " status = excluded.status,"
                      " fetched_at = excluded.fetched_at"));
 
   const QString now = nowIso();
@@ -96,9 +105,11 @@ bool ProblemCache::putList(const QVector<Problem>& problems) {
     if (!p.isValid()) continue;
     query.addBindValue(p.frontendId);
     query.addBindValue(p.title);
+    query.addBindValue(p.titleCn);
     query.addBindValue(p.titleSlug);
     query.addBindValue(p.difficulty);
     query.addBindValue(QString::fromUtf8(tagsToJson(p.tags)));
+    query.addBindValue(p.status);  // 做题状态（列表右侧 ✅ 标记）
     query.addBindValue(now);
     if (!query.exec()) {
       LOG_WARN("problem_cache upsert failed: {}", query.lastError().text().toStdString());
@@ -108,15 +119,68 @@ bool ProblemCache::putList(const QVector<Problem>& problems) {
   return setSettingValue(store_, QString::fromUtf8(kListFetchedAtKey), now);
 }
 
+int ProblemCache::problemCount() const {
+  if (!store_ || !store_->isOpen()) return 0;
+  QSqlQuery query(store_->database());
+  if (!query.exec(QStringLiteral("SELECT COUNT(*) FROM problem_cache"))) return 0;
+  return query.next() ? query.value(0).toInt() : 0;
+}
+
+QSet<QString> ProblemCache::titleSlugs() const {
+  QSet<QString> out;
+  if (!store_ || !store_->isOpen()) return out;
+  QSqlQuery query(store_->database());
+  if (!query.exec(QStringLiteral("SELECT title_slug FROM problem_cache"))) return out;
+  while (query.next()) {
+    const QString slug = query.value(0).toString();
+    if (!slug.isEmpty()) out.insert(slug);
+  }
+  return out;
+}
+
+bool ProblemCache::hasAnyStatus() const {
+  if (!store_ || !store_->isOpen()) return false;
+  QSqlQuery query(store_->database());
+  if (!query.exec(QStringLiteral(
+          "SELECT COUNT(*) FROM problem_cache WHERE status IN ('AC','TRIED')")))
+    return false;
+  return query.next() && query.value(0).toInt() > 0;
+}
+
+int ProblemCache::updateStatuses(const QVector<ProblemStatusItem>& items) {
+  if (!store_ || !store_->isOpen() || items.isEmpty()) return 0;
+  QSqlQuery query(store_->database());
+  // 批量 UPDATE 用事务提速（~4400 行），失败整体回滚
+  if (!store_->database().transaction()) return 0;
+  query.prepare(QStringLiteral("UPDATE problem_cache SET status = ? WHERE id = ?"));
+  int updated = 0;
+  for (const ProblemStatusItem& item : items) {
+    if (item.frontendId.isEmpty()) continue;
+    query.addBindValue(item.status);
+    query.addBindValue(item.frontendId);
+    if (!query.exec()) {
+      LOG_WARN("problem_cache status update failed: {}", query.lastError().text().toStdString());
+      store_->database().rollback();
+      return 0;
+    }
+    updated += query.numRowsAffected() > 0 ? 1 : 0;
+  }
+  if (!store_->database().commit()) {
+    LOG_WARN("problem_cache status transaction commit failed");
+    return 0;
+  }
+  return updated;
+}
+
 ProblemDetail ProblemCache::detail(const QString& titleSlug) const {
   ProblemDetail d;
   if (titleSlug.isEmpty() || !store_ || !store_->isOpen()) return d;
 
   QSqlQuery query(store_->database());
   query.prepare(
-      QStringLiteral("SELECT id, title, title_slug, difficulty, description,"
+      QStringLiteral("SELECT id, title, title_cn, title_slug, difficulty, description,"
                      " translated_content, meta_json, examples_json, tags_json,"
-                     " code_snippets_json"
+                     " code_snippets_json, question_id, status"
                      " FROM problem_cache WHERE title_slug = ?"));
   query.addBindValue(titleSlug);
   if (!query.exec()) {
@@ -127,27 +191,27 @@ ProblemDetail ProblemCache::detail(const QString& titleSlug) const {
 
   d.frontendId = query.value(0).toString();
   d.title = query.value(1).toString();
-  d.titleSlug = query.value(2).toString();
-  d.difficulty = query.value(3).toString();
-  d.content = query.value(4).toString();
-  d.translatedContent = query.value(5).toString();
-  d.metaData = query.value(6).toString();
-  d.examples = examplesFromJson(query.value(7).toString());
-  d.sampleTestCase = examplesToSample(query.value(7).toString());
-  d.tags = tagsFromJson(query.value(8).toByteArray());
-  d.codeSnippets = snippetsFromJson(query.value(9).toByteArray());
+  d.translatedTitle = query.value(2).toString();  // title_cn 列（详情面板中文标题）
+  d.titleSlug = query.value(3).toString();
+  d.difficulty = query.value(4).toString();
+  d.content = query.value(5).toString();
+  d.translatedContent = query.value(6).toString();
+  d.metaData = query.value(7).toString();
+  d.examples = examplesFromJson(query.value(8).toString());
+  d.sampleTestCase = examplesToSample(query.value(8).toString());
+  d.tags = tagsFromJson(query.value(9).toByteArray());
+  d.codeSnippets = snippetsFromJson(query.value(10).toByteArray());
 
   // 列表 putList 只会写入 id/title/slug 等摘要字段；无题面/模板时不算详情。
   // 否则 openProblem 会把列表行当成「新鲜详情」而跳过 GraphQL 拉取。
   if (d.content.isEmpty() && d.translatedContent.isEmpty() && d.codeSnippets.isEmpty())
     return {};
 
-  // 真实 questionId 仅在 putDetail 时写入；列表行的 id 是 frontendId。
-  // 若 meta/snippets 已在说明详情完整，用 frontendId 兜底以通过 isValid（历史行兼容）。
-  d.questionId = d.frontendId;
-  if (!d.metaData.isEmpty()) {
-    // meta 存在时仍可能缺独立 questionId 列；保持 frontendId 兜底
-  }
+  // M1：真实 questionId 仅在 putDetail 时写入；非空优先，否则回退 frontendId（历史行兼容）。
+  const QString questionId = query.value(11).toString();
+  d.questionId = questionId.isEmpty() ? d.frontendId : questionId;
+  // 详情行 status 回填（列表行写入后可见；详情行若无 status 则为空）。
+  d.status = query.value(12).toString();
   return d;
 }
 
@@ -161,12 +225,13 @@ bool ProblemCache::putDetail(const ProblemDetail& detail) {
   QSqlQuery query(store_->database());
   query.prepare(
       QStringLiteral("INSERT INTO problem_cache"
-                     " (id, title, title_slug, difficulty, tags_json, description,"
+                     " (id, title, title_cn, title_slug, difficulty, tags_json, description,"
                      "  translated_content, starter_code, code_snippets_json, meta_json,"
-                     "  examples_json, fetched_at)"
-                     " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                     "  question_id, examples_json, fetched_at)"
+                     " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                      " ON CONFLICT(id) DO UPDATE SET"
                      " title = excluded.title,"
+                     " title_cn = excluded.title_cn,"
                      " title_slug = excluded.title_slug,"
                      " difficulty = excluded.difficulty,"
                      " tags_json = excluded.tags_json,"
@@ -175,11 +240,14 @@ bool ProblemCache::putDetail(const ProblemDetail& detail) {
                      " starter_code = excluded.starter_code,"
                      " code_snippets_json = excluded.code_snippets_json,"
                      " meta_json = excluded.meta_json,"
+                     " question_id = excluded.question_id,"
                      " examples_json = excluded.examples_json,"
                      " fetched_at = excluded.fetched_at"));
 
   query.addBindValue(detail.frontendId);
   query.addBindValue(detail.title);
+  // 列表行来自 problemsetQuestionList（titleCn 字段）；详情行用 translatedTitle 兜底回填
+  query.addBindValue(detail.translatedTitle);
   query.addBindValue(detail.titleSlug);
   query.addBindValue(detail.difficulty);
   query.addBindValue(QString::fromUtf8(tagsToJson(detail.tags)));
@@ -188,6 +256,8 @@ bool ProblemCache::putDetail(const ProblemDetail& detail) {
   query.addBindValue(QString());  // starter_code：M1 未生成工作区模板
   query.addBindValue(QString::fromUtf8(snippetsToJson(detail.codeSnippets)));
   query.addBindValue(detail.metaData);
+  // M1：真实 questionId（提交接口需要），与 frontendId 分离落库。
+  query.addBindValue(detail.questionId);
   {
     // 兜底：调用方未填充 examples 时以 sampleTestCase 作为单组示例输入存储
     QVector<ProblemExample> examples = detail.examples;
@@ -203,13 +273,18 @@ bool ProblemCache::putDetail(const ProblemDetail& detail) {
   return true;
 }
 
-bool ProblemCache::isListFresh(int maxAgeHours) const {
+void ProblemCache::setListFreshnessMinutes(int minutes) {
+  listFreshnessMinutes_ = qMax(0, minutes);
+}
+
+bool ProblemCache::isListFresh() const {
   if (!store_ || !store_->isOpen()) return false;
   const QString value = settingValue(store_, QString::fromUtf8(kListFetchedAtKey));
   QDateTime fetched;
   if (!parseIso(value, &fetched)) return false;
   if (list().isEmpty()) return false;
-  return fetched.secsTo(QDateTime::currentDateTimeUtc()) < maxAgeHours * 3600;
+  // A-F10：按可配置的新鲜度间隔（分钟）判断。
+  return fetched.secsTo(QDateTime::currentDateTimeUtc()) < listFreshnessMinutes_ * 60;
 }
 
 bool ProblemCache::isDetailFresh(const QString& titleSlug, int maxAgeHours) const {
@@ -247,7 +322,10 @@ bool ProblemCache::isDetailFresh(const QString& titleSlug, int maxAgeHours) cons
 bool ProblemCache::clear() {
   if (!store_ || !store_->isOpen()) return false;
   if (!store_->exec(QStringLiteral("DELETE FROM problem_cache"))) return false;
-  return store_->exec(QStringLiteral("DELETE FROM settings WHERE key = 'problem_list_fetched_at'"));
+  // v1/v2 两个时代的 freshness 键都清掉
+  return store_->exec(QStringLiteral(
+      "DELETE FROM settings WHERE key IN ('problem_list_fetched_at', "
+      "'problem_list_fetched_at_v2')"));
 }
 
 QByteArray ProblemCache::tagsToJson(const QVector<ProblemTag>& tags) {

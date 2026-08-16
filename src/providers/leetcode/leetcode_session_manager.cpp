@@ -23,6 +23,29 @@ namespace {
 
 constexpr int kValidationDebounceMs = 800;
 
+// 审计 C#13：登录页导航域名白名单——仅允许 leetcode.cn / leetcode.com（含子域）与
+// about:/data: 内部页面；拒绝离开官方站点的导航（防钓鱼/离域跳转）。
+// 注意：内嵌浏览器禁用了新窗口（JavascriptCanOpenWindows=false），第三方 OAuth
+// 弹窗不会生效；如需第三方账号登录可放开对应域名（明示安全边界）。
+class LoginPage : public QWebEnginePage {
+ public:
+  using QWebEnginePage::QWebEnginePage;
+
+ protected:
+  bool acceptNavigationRequest(const QUrl& url, NavigationType type, bool isMainFrame) override {
+    if (!isMainFrame) return QWebEnginePage::acceptNavigationRequest(url, type, isMainFrame);
+    const QString scheme = url.scheme();
+    if (scheme == QLatin1String("about") || scheme == QLatin1String("data")) return true;
+    const QString host = url.host();
+    if (host.endsWith(QLatin1String("leetcode.cn")) ||
+        host.endsWith(QLatin1String("leetcode.com"))) {
+      return true;
+    }
+    LOG_WARN("[LeetCode] Navigation rejected (off-domain): {}", url.toString().toStdString());
+    return false;
+  }
+};
+
 QString errorReason(err::Code code) {
   switch (code) {
     case err::Code::LoginNotCompleted:
@@ -103,7 +126,7 @@ QWebEngineProfile* LeetCodeSessionManager::ensureWebEngine() {
   view_ = new QWebEngineView(container_);
   // 关键：QWebEngineView 默认使用 defaultProfile（持久化），必须绑定自定义 Profile，
   // 否则页面 Cookie 落入默认存储，cookieAdded 事件永远收不到（登录判定失效）
-  view_->setPage(new QWebEnginePage(profile_, view_));
+  view_->setPage(new LoginPage(profile_, view_));  // 审计 C#13：导航域名白名单
   view_->setAttribute(Qt::WA_OpaquePaintEvent, true);
   layout->addWidget(view_, 1);
   LOG_INFO("[LeetCode] WebEngine created (off-the-record profile, tuned settings)");
@@ -152,6 +175,8 @@ void LeetCodeSessionManager::logout() {
   if (profile_ && profile_->cookieStore()) profile_->cookieStore()->deleteAllCookies();
   cookies_.clear();
   username_.clear();
+  userSlug_.clear();
+  avatarUrl_.clear();
   validationInFlight_ = false;
   debounceTimer_->stop();
   store_.clear();
@@ -253,9 +278,11 @@ void LeetCodeSessionManager::onValidationFinished(const AuthResult& result) {
   if (result.errorCode != err::Code::Ok) {
     if (result.errorCode == err::Code::Network) {
       if (duringRestore) {
-        // 网络不可达：保留本地登录态（AC-02 会话过期除外），不打扰用户
+        // 网络不可达：保留本地登录态（AC-02 会话过期除外），不打扰用户；
+        // 审计 C#9：回显上次落库用户名 + 离线标记（口径明确，不再静默不显示）
         restoring_ = false;
         LOG_WARN("[LeetCode] Startup validation: network unreachable, keeping local state");
+        emit restoredOffline(store_.username());
         return;
       }
       setState(LoginState::NetworkError);
@@ -287,6 +314,8 @@ void LeetCodeSessionManager::onValidationFinished(const AuthResult& result) {
 
   if (result.signedIn) {
     username_ = result.username;
+    userSlug_ = result.userSlug;
+    avatarUrl_ = result.avatarUrl;
     const bool firstSuccess = !wasLoggedIn;
     if (firstSuccess) {
       setState(LoginState::LoggedIn);
@@ -295,7 +324,7 @@ void LeetCodeSessionManager::onValidationFinished(const AuthResult& result) {
     } else {
       emit stateChanged(LoginState::LoggedIn);
     }
-    emit userInfoChanged(username_);
+    emit userInfoChanged(username_, avatarUrl_, userSlug_);
     if (!duringRestore) persist();  // 登录/刷新成功即落库；恢复路径数据未变不重写
     restoring_ = false;
     LOG_INFO("[LeetCode] Authentication succeeded (username={})", username_.toStdString());
@@ -318,6 +347,8 @@ void LeetCodeSessionManager::expireSession() {
   if (profile_ && profile_->cookieStore()) profile_->cookieStore()->deleteAllCookies();
   cookies_.clear();
   username_.clear();
+  userSlug_.clear();
+  avatarUrl_.clear();
   validationInFlight_ = false;
   debounceTimer_->stop();
   store_.clear();
@@ -330,7 +361,7 @@ void LeetCodeSessionManager::expireSession() {
 
 void LeetCodeSessionManager::persist() {
   if (!store_.isEnabled() || cookies_.isEmpty()) return;
-  if (!store_.save(cookies_)) {
+  if (!store_.save(cookies_, username_)) {
     // 序列化/加密/写库失败：本次会话仍有效，但重启后需重新登录
     LOG_WARN("[LeetCode] Session persist failed");
     emit loginFailed(errorReason(err::Code::CookieError));

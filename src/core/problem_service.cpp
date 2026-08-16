@@ -1,6 +1,7 @@
 #include "core/problem_service.h"
 
 #include <QFutureWatcher>
+#include <QSet>
 
 #include "common/error_codes.h"
 #include "core/problem_cache.h"
@@ -8,18 +9,33 @@
 
 namespace alg {
 
+namespace {
+// 新题超过该数量时回退全量 GraphQL 分页（差分页太多不如一次拉满）。
+constexpr int kIncrementalMaxNew = 300;
+
+Problem problemFromStatusItem(const ProblemStatusItem& item) {
+  Problem p;
+  p.frontendId = item.frontendId;
+  p.titleSlug = item.titleSlug;
+  p.title = item.title;
+  p.status = item.status;
+  p.difficulty = item.difficulty;
+  p.paidOnly = item.paidOnly;
+  return p;
+}
+}  // namespace
+
 ProblemService::ProblemService(IProblemProvider* provider, ProblemCache* cache, QObject* parent)
     : QObject(parent), provider_(provider), cache_(cache) {}
 
-void ProblemService::refreshList() {
+void ProblemService::refreshList(bool force) {
   if (listRequestInFlight_ || !provider_) return;
-  // 缓存 24h 内新鲜：直接发缓存列表，避免无谓请求（TDD 6.3）。
-  if (cache_ && cache_->isListFresh()) {
-    const auto problems = cache_->list();
-    if (!problems.isEmpty()) {
-      emit listReady(ProblemListPage{0, problems});
-      return;
-    }
+  pendingForce_ = force;
+  // 有缓存：立刻展示本地列表（秒开），后台走状态快照 + slug 差分。
+  if (cache_ && cache_->problemCount() > 0) {
+    emitCachedList();
+    refreshStatusAndMaybeIncrement();
+    return;
   }
   fetchListInternal();
 }
@@ -49,23 +65,140 @@ const ProblemDetail* ProblemService::cachedDetail(const QString& titleSlug) cons
   return it == detailCache_.cend() ? nullptr : &it.value();
 }
 
+// 状态快照 + 增量判定（V1.9）：
+// 1) /api/problems/all/ 单请求刷做题状态（✅；匿名全空时保护不清缓存）；
+// 2) 按 titleSlug 差分，只 upsert 新题（≤kIncrementalMaxNew），过多则全量 GraphQL；
+// 3) 无新题 → 再发一次缓存列表（含刚刷新的状态）。
+void ProblemService::refreshStatusAndMaybeIncrement() {
+  listRequestInFlight_ = true;
+  if (!statusWatcher_) {
+    statusWatcher_ = new QFutureWatcher<ProblemStatusPage>(this);
+    connect(statusWatcher_, &QFutureWatcher<ProblemStatusPage>::finished, this, [this]() {
+      const ProblemStatusPage page = statusWatcher_->result();
+
+      if (page.ok) {
+        if (!page.items.isEmpty()) {
+          bool anySolved = false;
+          for (const ProblemStatusItem& item : page.items) {
+            if (!item.status.isEmpty()) {
+              anySolved = true;
+              break;
+            }
+          }
+          if (anySolved || !cache_->hasAnyStatus()) {
+            const int updated = cache_->updateStatuses(page.items);
+            LOG_INFO("problem status refresh applied: {} rows", updated);
+          } else {
+            LOG_WARN("status refresh looks anonymous (all empty), keep cached ✅ marks");
+          }
+        }
+
+        const QSet<QString> known = cache_->titleSlugs();
+        QVector<Problem> newcomers;
+        newcomers.reserve(16);
+        for (const ProblemStatusItem& item : page.items) {
+          if (item.titleSlug.isEmpty() || known.contains(item.titleSlug)) continue;
+          newcomers.push_back(problemFromStatusItem(item));
+        }
+        if (!newcomers.isEmpty() && newcomers.size() <= kIncrementalMaxNew) {
+          LOG_INFO("incremental upsert: {} new problems", newcomers.size());
+          pendingNewcomerStatus_.clear();
+          QVector<QString> slugs;
+          slugs.reserve(newcomers.size());
+          for (const Problem& p : newcomers) {
+            pendingNewcomerStatus_.insert(p.titleSlug, p.status);
+            slugs.push_back(p.titleSlug);
+          }
+          cache_->putList(newcomers);
+          emitCachedList();
+          fetchNewcomerSummaries(slugs);
+          return;
+        }
+        if (newcomers.size() > kIncrementalMaxNew) {
+          LOG_INFO("too many new problems ({}), fallback to full fetch", newcomers.size());
+          fetchListInternal();
+          return;
+        }
+        listRequestInFlight_ = false;
+        emitCachedList();
+        return;
+      }
+      // 状态接口不可用：force 且缓存不新鲜 → 全量兜底；否则保留已展示的缓存。
+      LOG_WARN("status refresh failed, fallback to cached data");
+      if (pendingForce_ && cache_ && !cache_->isListFresh()) {
+        fetchListInternal();
+        return;
+      }
+      listRequestInFlight_ = false;
+    });
+  }
+  statusWatcher_->setFuture(provider_->fetchAllProblemStatus());
+}
+
+void ProblemService::fetchNewcomerSummaries(const QVector<QString>& slugs) {
+  if (!summaryWatcher_) {
+    summaryWatcher_ = new QFutureWatcher<QVector<Problem>>(this);
+    connect(summaryWatcher_, &QFutureWatcher<QVector<Problem>>::finished, this, [this]() {
+      listRequestInFlight_ = false;
+      QVector<Problem> summaries = summaryWatcher_->result();
+      if (!summaries.isEmpty() && cache_) {
+        for (Problem& p : summaries) {
+          if (p.status.isEmpty()) p.status = pendingNewcomerStatus_.value(p.titleSlug);
+        }
+        cache_->putList(summaries);
+      }
+      pendingNewcomerStatus_.clear();
+      emitCachedList();
+    });
+  }
+  summaryWatcher_->setFuture(provider_->fetchProblemSummaries(slugs));
+}
+
+void ProblemService::emitCachedList() {
+  if (!cache_) return;
+  const auto problems = cache_->list();
+  if (!problems.isEmpty()) {
+    emit listReady(ProblemListPage{static_cast<int>(problems.size()), problems});
+    return;
+  }
+  fetchListInternal();
+}
+
 void ProblemService::fetchListInternal() {
   listRequestInFlight_ = true;
   if (!listWatcher_) {
-    listWatcher_ = new QFutureWatcher<ProblemListPage>(this);
-    connect(listWatcher_, &QFutureWatcher<ProblemListPage>::finished, this, [this]() {
+    listWatcher_ = new QFutureWatcher<ProblemListFetchResult>(this);
+    connect(listWatcher_, &QFutureWatcher<ProblemListFetchResult>::finished, this, [this]() {
       listRequestInFlight_ = false;
-      const auto page = listWatcher_->result();
-      if (!page.problems.isEmpty()) {
-        if (cache_) cache_->putList(page.problems);
-        emit listReady(page);
+      const ProblemListFetchResult result = listWatcher_->result();
+      // complete=true 才覆盖写缓存（H2：不完整结果不覆盖既有全量缓存）。
+      if (result.complete) {
+        if (cache_) cache_->putList(result.problems);
+        if (cache_)
+          emitCachedList();
+        else
+          emit listReady(
+              ProblemListPage{static_cast<int>(result.problems.size()), result.problems});
         return;
       }
-      // 在线失败/空响应：读缓存兜底（离线浏览，AC-03）；仍发 networkFailed 以便 UI 提示重试。
+      // 不完整但有部分结果：展示部分结果 + 提示网络失败；
+      // 仅当本地缓存为空时落库兜底（避免「永远无缓存」且不破坏 H2）。
+      if (!result.problems.isEmpty()) {
+        if (cache_) {
+          if (cache_->list().isEmpty()) cache_->putList(result.problems);
+          emitCachedList();
+        } else {
+          emit listReady(
+              ProblemListPage{static_cast<int>(result.problems.size()), result.problems});
+        }
+        emit networkFailed(static_cast<int>(err::Code::Network));
+        return;
+      }
+      // 完全失败/空响应：读缓存兜底（离线浏览，AC-03）；仍发 networkFailed 以便 UI 提示重试。
       if (cache_) {
-        const auto problems = cache_->list();
-        if (!problems.isEmpty()) {
-          emit listReady(ProblemListPage{0, problems});
+        const auto cached = cache_->list();
+        if (!cached.isEmpty()) {
+          emit listReady(ProblemListPage{static_cast<int>(cached.size()), cached});
           emit networkFailed(static_cast<int>(err::Code::Network));
           return;
         }
@@ -73,7 +206,11 @@ void ProblemService::fetchListInternal() {
       emit networkFailed(static_cast<int>(err::Code::Network));
     });
   }
-  listWatcher_->setFuture(provider_->fetchProblems(ProblemQuery{}));
+  // M8：拉取进度经信号转发（回调在 Provider 工作线程触发，emit 跨线程走 QueuedConnection）。
+  provider_->setListProgressCallback([this](int fetched, int total) {
+    emit listProgress(fetched, total);
+  });
+  listWatcher_->setFuture(provider_->fetchAllProblems());
 }
 
 void ProblemService::fetchDetailInternal(const QString& titleSlug) {

@@ -28,13 +28,15 @@ QVariant ProblemListModel::data(const QModelIndex& index, int role) const {
     case DifficultyRole:
       return p.difficulty.toLower();
     case TranslatedTitleRole:
-      return p.title;  // Problem 目前未携带中文标题，先回退英文（联调回填后修正）
+      return p.displayTitle();  // cn 有中文标题用中文，否则回退英文（PRD 8.1 V1.4）
     case TagsRole: {
       QStringList names;
       names.reserve(p.tags.size());
       for (const auto& t : p.tags) names << t.name;
       return names;
     }
+    case StatusRole:
+      return p.status;
     default:
       return {};
   }
@@ -42,9 +44,10 @@ QVariant ProblemListModel::data(const QModelIndex& index, int role) const {
 
 QHash<int, QByteArray> ProblemListModel::roleNames() const {
   return {
-      {TitleSlugRole, "titleSlug"}, {FrontendIdRole, "frontendId"},
-      {TitleRole, "title"},         {DifficultyRole, "difficulty"},
-      {TagsRole, "tags"},           {TranslatedTitleRole, "translatedTitle"},
+      {TitleSlugRole, "titleSlug"},     {FrontendIdRole, "frontendId"},
+      {TitleRole, "title"},             {DifficultyRole, "difficulty"},
+      {TagsRole, "tags"},               {TranslatedTitleRole, "translatedTitle"},
+      {StatusRole, "status"},
   };
 }
 

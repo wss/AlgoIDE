@@ -12,9 +12,11 @@
           "titleCn": "两数之和",
           "titleSlug": "two-sum",
           "difficulty": "EASY",
+          "paidOnly": false,
+          "status": "AC",
           "topicTags": [
-            { "slug": "array", "name": "Array" },
-            { "slug": "hash-table", "name": "Hash Table" }
+            { "slug": "array", "name": "Array", "nameTranslated": "数组" },
+            { "slug": "hash-table", "name": "Hash Table", "nameTranslated": "哈希表" }
           ]
         },
         {
@@ -24,9 +26,11 @@
           "titleCn": "两数相加",
           "titleSlug": "add-two-numbers",
           "difficulty": "MEDIUM",
+          "paidOnly": false,
+          "status": "NOT_STARTED",
           "topicTags": [
-            { "slug": "linked-list", "name": "Linked List" },
-            { "slug": "math", "name": "Math" }
+            { "slug": "linked-list", "name": "Linked List", "nameTranslated": "链表" },
+            { "slug": "math", "name": "Math", "nameTranslated": "数学" }
           ]
         },
         {
@@ -36,9 +40,11 @@
           "titleCn": "无重复字符的最长子串",
           "titleSlug": "longest-substring-without-repeating-characters",
           "difficulty": "HARD",
+          "paidOnly": false,
+          "status": null,
           "topicTags": [
-            { "slug": "hash-table", "name": "Hash Table" },
-            { "slug": "string", "name": "String" }
+            { "slug": "hash-table", "name": "Hash Table", "nameTranslated": "哈希表" },
+            { "slug": "string", "name": "String", "nameTranslated": "字符串" }
           ]
         }
       ]

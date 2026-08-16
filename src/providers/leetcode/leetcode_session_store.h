@@ -24,10 +24,13 @@ class LeetCodeSessionStore {
   bool isEnabled() const { return storage_ != nullptr && store_ != nullptr; }
 
   // 覆盖保存当前 provider 的会话；序列化/加密/写入任一失败返回 false。
-  bool save(const QList<LeetCodeCookie>& cookies);
+  // username（明文非敏感）与 Cookie 最大过期时间一并落库（审计 C#9/C#15）。
+  bool save(const QList<LeetCodeCookie>& cookies, const QString& username = QString());
   // 恢复：解密 + 解析。无记录 / 解密失败 / 非本格式 → 空列表（无效行会被清除，
   // 含旧版明文 Cookie 串格式——不迁移，重新登录一次）。
   QList<LeetCodeCookie> load();
+  // 读取落库的用户名（离线恢复回显，审计 C#9）；无记录返回空串。
+  QString username() const;
   // 删除当前 provider 的会话行。
   void clear();
 

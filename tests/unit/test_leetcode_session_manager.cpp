@@ -83,7 +83,7 @@ TEST(LeetCodeSessionManager, AuthenticatedResultTransitionsToLoggedIn) {
   QSignalSpy stateSpy(&manager, &LeetCodeSessionManager::stateChanged);
   QSignalSpy loggedSpy(&manager, &LeetCodeSessionManager::loginStateChanged);
   QSignalSpy successSpy(&manager, &LeetCodeSessionManager::loginSucceeded);
-  QSignalSpy userSpy(&manager, &LeetCodeSessionManager::userInfoChanged);
+  QSignalSpy userSpy(&manager, &LeetCodeSessionManager::userInfoChanged);  // displayName, avatarUrl, userSlug
 
   client.nextResult.signedIn = true;
   client.nextResult.username = QStringLiteral("alice");

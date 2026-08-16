@@ -20,7 +20,9 @@ enum class LoginState {
 
 struct AuthResult {
   bool signedIn = false;                // userStatus.isSignedIn
-  QString username;                     // userStatus.username（成功时有效）
+  QString username;                     // 展示名：资料 realName 优先
+  QString userSlug;                     // 主页 /u/{slug}/
+  QString avatarUrl;                    // 头像 URL，可空
   err::Code errorCode = err::Code::Ok;  // Ok = 请求成功解析；非 Ok 见 error_codes.h
   int httpStatus = 0;                   // 0 = 未收到 HTTP 响应
 };

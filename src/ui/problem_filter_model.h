@@ -4,6 +4,7 @@
 
 // 题目列表过滤 Proxy（TDD 6.12.5 MVD：Proxy 层）。
 // 关键词匹配题号/标题，难度与标签过滤；UI 输入只改本 Proxy 的过滤状态，不碰 Model。
+// 说明：QSortFilterProxyModel::data() 默认透传源模型全部角色（含 StatusRole），无需额外映射。
 
 namespace alg {
 

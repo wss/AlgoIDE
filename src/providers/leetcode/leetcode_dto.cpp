@@ -1,6 +1,7 @@
 #include "providers/leetcode/leetcode_dto.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 
 namespace alg::lc {
 
@@ -22,7 +23,9 @@ QVector<ProblemTag> parseTags(const QJsonArray& arr) {
     ProblemTag t;
     t.slug = safeString(o, "slug");
     t.name = safeString(o, "name");
-    t.translatedName = safeString(o, "translatedName");
+    // 列表接口字段为 nameTranslated（联调回填 2026-08-14）；questionData 用 translatedName。
+    t.translatedName = safeString(o, "nameTranslated");
+    if (t.translatedName.isEmpty()) t.translatedName = safeString(o, "translatedName");
     tags.push_back(std::move(t));
   }
   return tags;
@@ -64,13 +67,34 @@ QStringList extractPreBlocks(const QString& html) {
 QStringList parseExampleOutputs(const QString& html) {
   QStringList outputs;
   if (html.isEmpty()) return outputs;
+  static const QRegularExpression outputLineRe(
+      QStringLiteral("^\\s*Output\\s*:\\s*(.*)$"));
+  // 下一个"大写标签行"（Explanation:/Constraints:/Note:/Input: 等）：
+  // 行首为大写字母、由字母/空格组成的词后跟冒号。
+  static const QRegularExpression labelLineRe(
+      QStringLiteral("^\\s*[A-Z][A-Za-z]*(\\s+[A-Za-z]+)*\\s*:\\s*"));
   const QStringList blocks = extractPreBlocks(html);
   for (const QString& block : blocks) {
-    static const QRegularExpression outputRe(
-        QStringLiteral("(?m)^\\s*Output\\s*:\\s*(.+)$"));
-    const QRegularExpressionMatch m = outputRe.match(block);
-    // 只收录含 Output 行的 <pre> 块，避免非示例块（如输入格式说明）破坏对齐
-    if (m.hasMatch()) outputs << m.captured(1).trimmed();
+    const QStringList lines = block.split(QLatin1Char('\n'));
+    for (int i = 0; i < lines.size(); ++i) {
+      const QRegularExpressionMatch m = outputLineRe.match(lines.at(i));
+      // 只收录含 Output 行的 <pre> 块，避免非示例块（如输入格式说明）破坏对齐
+      if (!m.hasMatch()) continue;
+      // 收集 "Output:" 行剩余内容，直至下一个大写标签行或块结束；多行以换行连接。
+      QStringList outLines;
+      outLines << m.captured(1).trimmed();
+      for (int j = i + 1; j < lines.size(); ++j) {
+        const QString raw = lines.at(j);
+        const QString next = raw.trimmed();
+        if (next.isEmpty()) continue;           // 跳过标签间空行
+        if (labelLineRe.match(raw).hasMatch()) break;  // 下一个标签行 → 停止收集
+        outLines << next;
+      }
+      // 去除末尾空串（部分题面 Output 行后紧跟空行）
+      while (!outLines.isEmpty() && outLines.last().isEmpty()) outLines.removeLast();
+      outputs << outLines.join(QLatin1Char('\n'));
+      break;  // 每个 <pre> 块只取一个 Output
+    }
   }
   return outputs;
 }
@@ -87,6 +111,8 @@ ProblemListPage parseProblemList(const QJsonObject& data) {
   // 联调回填（2026-08-12 leetcode.cn）：真实 schema 为 total / frontendQuestionId；
   // 保留 totalNum / questionFrontendId 兜底兼容旧基线。
   page.totalNum = list.value("total").toInt(list.value("totalNum").toInt());
+  // 分页标志（仅日志参考，终止条件仍以 skip>=total 为准）。
+  page.hasMore = list.value("hasMore").toBool();
   const QJsonArray questions = list.value("questions").toArray();
   page.problems.reserve(questions.size());
   for (const auto& v : questions) {
@@ -95,8 +121,17 @@ ProblemListPage parseProblemList(const QJsonObject& data) {
     p.frontendId = safeString(o, "frontendQuestionId");
     if (p.frontendId.isEmpty()) p.frontendId = safeString(o, "questionFrontendId");
     p.title = safeString(o, "title");
+    // 联调回填（2026-08-14 leetcode.cn）：列表中文标题字段为 titleCn（PRD 8.1 V1.4）；
+    // leetcode.com 无此字段（空 → UI 回退英文标题）。
+    p.titleCn = safeString(o, "titleCn");
+    if (p.titleCn.isEmpty()) p.titleCn = safeString(o, "translatedTitle");
     p.titleSlug = safeString(o, "titleSlug");
     p.difficulty = safeString(o, "difficulty").toLower();
+    // 做题状态：值 "AC"/"NOT_STARTED"/"TRIED"；null 或缺失记空串（列表右侧 ✅ 标记）。
+    const QJsonValue statusVal = o.value("status");
+    p.status = statusVal.isString() ? statusVal.toString() : QString();
+    // 会员专属题（leetcode.cn 全为 false）。
+    p.paidOnly = o.value("paidOnly").toBool();
     p.tags = parseTags(o.value("topicTags").toArray());
     page.problems.push_back(std::move(p));
   }
@@ -155,6 +190,28 @@ UserStatusDto parseUserStatus(const QJsonObject& data) {
   UserStatusDto d;
   d.isSignedIn = u.value("isSignedIn").toBool(false);
   d.username = safeString(u, "username");
+  d.realName = safeString(u, "realName");
+  d.userSlug = safeString(u, "userSlug");
+  d.avatar = safeString(u, "avatar");
+  return d;
+}
+
+QString UserStatusDto::displayName() const {
+  const QString nick = realName.trimmed();
+  if (!nick.isEmpty()) return nick;
+  if (!username.isEmpty()) return username;
+  return userSlug;
+}
+
+UserPublicProfileDto parseUserPublicProfile(const QJsonObject& data) {
+  UserPublicProfileDto d;
+  QJsonObject profile = data.value("userProfilePublicProfile").toObject().value("profile").toObject();
+  if (profile.isEmpty())
+    profile = data.value("matchedUser").toObject().value("profile").toObject();
+  d.realName = safeString(profile, "realName");
+  d.avatar = safeString(profile, "userAvatar");
+  if (d.avatar.isEmpty()) d.avatar = safeString(profile, "avatar");
+  d.userSlug = safeString(profile, "userSlug");
   return d;
 }
 
@@ -195,6 +252,59 @@ JudgeResult parseJudgeResult(const QJsonObject& obj) {
   r.compileError = safeString(obj, "compile_error");
   r.done = (r.state == "SUCCESS");
   return r;
+}
+
+Problem parseQuestionSummary(const QJsonObject& data) {
+  const QJsonObject q = data.value("question").toObject();
+  Problem p;
+  p.frontendId = safeString(q, "questionFrontendId");
+  p.title = safeString(q, "title");
+  p.titleCn = safeString(q, "translatedTitle");
+  if (p.titleCn.isEmpty()) p.titleCn = safeString(q, "titleCn");
+  p.titleSlug = safeString(q, "titleSlug");
+  p.difficulty = safeString(q, "difficulty").toLower();
+  p.paidOnly = q.value("paidOnly").toBool();
+  p.tags = parseTags(q.value("topicTags").toArray());
+  return p;
+}
+
+ProblemStatusPage parseStatusPage(const QJsonDocument& doc) {
+  ProblemStatusPage page;
+  if (doc.isNull() || !doc.isObject()) return page;  // ok=false
+  const QJsonObject root = doc.object();
+  const QJsonValue pairs = root.value(QLatin1String("stat_status_pairs"));
+  if (!pairs.isArray()) return page;
+  page.totalNum = safeInt(root, "num_total");
+  const QJsonArray arr = pairs.toArray();
+  page.items.reserve(arr.size());
+  for (const QJsonValue& v : arr) {
+    if (!v.isObject()) continue;
+    const QJsonObject obj = v.toObject();
+    const QJsonObject stat = obj.value(QLatin1String("stat")).toObject();
+    if (stat.value(QLatin1String("question__hide")).toBool()) continue;
+    ProblemStatusItem item;
+    item.frontendId = safeString(stat, "frontend_question_id");
+    item.titleSlug = safeString(stat, "question__title_slug");
+    item.title = safeString(stat, "question__title");
+    if (item.frontendId.isEmpty()) continue;
+    // status：登录后为 "ac"/"notac"/null；匿名恒空。映射与列表契约一致（TDD 6.2.1）。
+    const QString raw = safeString(obj, "status").toLower();
+    if (raw == QLatin1String("ac"))
+      item.status = QStringLiteral("AC");
+    else if (raw == QLatin1String("notac"))
+      item.status = QStringLiteral("TRIED");
+    const int level = obj.value(QLatin1String("difficulty")).toObject().value(QLatin1String("level")).toInt();
+    if (level == 1)
+      item.difficulty = QStringLiteral("easy");
+    else if (level == 2)
+      item.difficulty = QStringLiteral("medium");
+    else if (level == 3)
+      item.difficulty = QStringLiteral("hard");
+    item.paidOnly = obj.value(QLatin1String("paid_only")).toBool();
+    page.items.push_back(std::move(item));
+  }
+  page.ok = true;
+  return page;
 }
 
 }  // namespace alg::lc

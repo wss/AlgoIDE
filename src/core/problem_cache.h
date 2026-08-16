@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSet>
 #include <QVector>
 
 #include "common/problem.h"
@@ -16,14 +17,26 @@ class ProblemCache {
 
   QVector<Problem> list() const;
   bool putList(const QVector<Problem>& problems);
+  // 缓存中的题目行数（空库判定 / 首次全量拉取）。
+  int problemCount() const;
+  // V1.9 快路径：本地已有 title_slug 集合，与 REST 快照做差分检测新题。
+  QSet<QString> titleSlugs() const;
+  // 缓存中是否存在任何非空做题状态（✅ 标记保护：匿名状态快刷全空时不清已有 ✅）
+  bool hasAnyStatus() const;
+  // V1.9 状态快刷：批量更新 status 列（仅 UPDATE，不动其他字段），返回更新行数。
+  // 事务批量执行（~4400 行），失败回滚。
+  int updateStatuses(const QVector<ProblemStatusItem>& items);
 
   // 返回缓存详情；未命中/解析失败时返回 isValid() == false。
   ProblemDetail detail(const QString& titleSlug) const;
   bool hasDetail(const QString& titleSlug) const;
   bool putDetail(const ProblemDetail& detail);
 
-  bool isListFresh(int maxAgeHours = 24) const;
+  bool isListFresh() const;
   bool isDetailFresh(const QString& titleSlug, int maxAgeHours = 24) const;
+
+  // 列表新鲜度间隔（分钟），默认 24*60。isListFresh 据此判断（A-F10，缓存间隔可配置）。
+  void setListFreshnessMinutes(int minutes);
 
   bool clear();
 
@@ -38,6 +51,7 @@ class ProblemCache {
   static QString examplesToSample(const QString& examplesJson);
 
   SqliteStore* store_ = nullptr;
+  int listFreshnessMinutes_ = 24 * 60;  // 默认 24 小时（A-F10）
 };
 
 }  // namespace alg
