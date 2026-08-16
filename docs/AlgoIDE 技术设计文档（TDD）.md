@@ -1,7 +1,7 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V1.7（草案）  
-**关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.1（正式版）  
+**文档版本：** V1.12（草案）  
+**关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.5（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
 
@@ -9,6 +9,9 @@
 
 | 版本 | 日期 | 修订说明 |
 |---|---|---|
+| V1.12 | 2026-08-16 | 日志：文件 UTF-8；控制台 sink 与 AllocConsole 仅 Debug，并设 CP_UTF8 避免中文乱码。Debugger/QML：规格草案（GDB/MI V0.2、QML 绑现有 MVD），ADR-11 修订为允许 QML 壳、禁止核心热卸载。 |
+| V1.11 | 2026-08-16 | 发布与外观：CPack 改为 Qt IFW（若有 binarycreator）+ ZIP；菜单补文件/工具/帮助与关于框；SettingsService 增加 IDE/编辑器字号与编辑器正文色。ADR-11：V0.x 不把核心业务拆成可卸载插件。 |
+| V1.10 | 2026-08-16 | 本地编译 STL prelude：新增 `algoide_stl.h`（常用 STL + `using namespace std`），选题时随 `lc_support.h` 刷新到工作区；`CompilerService` 经 `g++ -include` 注入，不改写题面 `solution.cpp`（提交仍只交用户代码）。 |
 | V0.1 | 2026-08-11 | 初稿：模块级设计 |
 | V0.2 | 2026-08-11 | 回填评审结论：Run/Test 双模式协议（6.4.2 / 6.7 / 9.3）、类级设计（6.12）、LeetCode 接口基线契约与联调工作包（6.2.1 / 6.2.2）、登录回调安全基线（6.1 / 6.1.1） |
 | V0.3 | 2026-08-11 | M0 落地：技术基线 Qt 改为 6.8 LTS（本机 6.8.2 mingw_64）；开发编译器改为与 Qt ABI 匹配的自带 MinGW 13.1 |
@@ -26,7 +29,10 @@
 | V1.4 | 2026-08-13 | M3 缺陷修复：① 选题链路正式生成 main.cpp（6.4.2 此前仅单测覆盖，workspace 缺驱动致编译失败）并分发 lc_support.h，旧 metadata 回填 questionId；② TestPanel「运行全部用例」按钮接线（此前仅工具栏有接线）；③ 用例一致性：meta.json enabled 为权威，.in/.in.disabled 矛盾自修复，停用示例用例重开不重建，source=custom 不被示例回填干预；④ v1 examples_json（无期望输出）视为过期触发一次重拉（AC-05）；⑤ OutputPanel 改造：内部「输出」（运行结果）+「编译」（g++ 原始 stdout/stderr + 可点击错误列表）双页，编译中/运行中进行中反馈（7.1）；⑥ Debug 构建挂接开发控制台（可见运行时日志）+ DEBUG 级日志与链路埋点 |
 | V1.5 | 2026-08-13 | 实现 6.4.2 单用例模式：生成驱动 main.cpp 增加 `--case` 分支（lc_support.h 新增 `CaseReader::readFromStream`，stdin 管道读取一组输入，解析失败明确报错并退出码 2）；Run 输入框有内容 → 单用例、留空 → 批量（tests/*.in），输出页头部展示运行模式说明；驱动模板版本 v2 + metadata 记录 driverHash（模板升级按快照确定性重生成，用户手写不覆盖）；lc_support.h 改为按内容比对随包刷新（应用升级后避免工作区残留旧副本）；集成测试补 --case 真实编译运行与错误输入场景 |
 | V1.6 | 2026-08-14 | M4 编辑器与插件系统落地：① 新增 6.13 编辑器插件系统（Qt Plugin：editor_plugin_api 接口 SDK + PluginManager + 内置插件 cpp_highlight/cpp_completion，动态库随包分发到 plugins/editor/，与第三方插件同通道加载）；② CodeEditorView 升级：行号区、当前行/错误行/括号匹配高亮、自动缩进（回车续缩进/右花括号回退/Tab 缩进块）、neovim 风格补全弹窗（自动触发≥2 字符 + Ctrl+Space 手动 + Up/Down/Enter/Tab/Esc 交互）、FindBar 查找替换（Ctrl+F/H）；③ UI 修复与对齐 PRD 20.2：快捷键改 F6 编译运行 / F7 本地测试（原 F5/F6）、新增 Ctrl+S 保存 / Ctrl+F 查找 / Ctrl+H 替换 / Ctrl+Tab 循环底部面板、编辑/运行菜单；Submit 面板提交按钮接线修复（此前点击无响应）；自动保存接线（60s 去抖，PRD 8.2）；状态栏新增光标行列与 C++17 标准；Log 标签页实现为滚动日志 tail 视图；TestPanel 选中联动按钮/双击编辑；ProblemsPanel 刷新按钮 + Esc 清空搜索；theme_palette 增加编辑器语义色并同步两套 QSS；6.12 类/文件/信号表同步 |
+| V1.7 | 2026-08-14 | 题目列表全量与中文标题（PRD 8.1 V1.4）+ 补全增强：① 列表改为分页拉取全量免费题（fetchAllProblems：每波 4 页并发 + QtFuture::whenAll 续波直至 skip≥total，实测 cn 共 4406 题；首波失败收尾由缓存兜底；结果按题号升序）；② 列表契约回填 titleCn/nameTranslated/hasMore/paidOnly（6.2.1），problem_cache 增 title_cn 列（ALTER 迁移），列表展示/搜索/详情标题优先中文；③ 补全增强：代码片段（$0 光标占位）、常用库函数表、std/容器成员扩充、注释/字符串内抑制、子序列模糊匹配兜底、弹窗前缀加粗；CompletionCandidate 增 cursorOffset；6.13.4 同步 |
 | V1.7 | 2026-08-14 | 登录内存优化（6.1 / 6.1.2）：WebEngine 改按需惰性创建——启动 restore 校验走 QNAM，恢复成功整个运行期零 WebEngine 占用；登录成功 / 登出 / 会话失效即整体销毁 WebEngine 渲染进程（releaseLoginPage 的 about:blank 方案升级为 teardownWebEngine 全量释放，会话 Cookie 已同步内存列表与 QNAM Jar，销毁不影响已登录会话）；Application 接线改为 connectRequested/retryRequested 时挂载视图容器，attachWebView 幂等；leetcode_probe 新增 `--probe-login` 登录可行性探测（GET 登录页 → 提取 csrfmiddlewaretoken → 验证码/风控特征检测，可选 POST 密码登录 + 独立 Cookie Jar 校验 userStatus），实测结论：登录页客户端渲染无静态 csrfmiddlewaretoken + 内嵌阿里云验证码（aliyun-captcha-el），纯 QNAM 密码登录不可行，维持 WebEngine 唯一主通道（ADR-02 不变） |
+| V1.8 | 2026-08-15 | V0.1 审计修复与体验打磨（对应 PRD V1.5）：① 题目系统——列表右侧 ✅ 已做标记（6.2.1 status 字段 + problem_cache.status 列）、分页中途失败重试与不完整结果不覆盖缓存（6.2.1/6.3）、手动刷新强制重拉、question_id 列持久化、离线排序与在线一致、拉取进度提示、标签筛选 UI、详情示例输入/输出渲染、ProblemQuery 死字段清理、hasMore/paidOnly 解析；② 网络与提交——NetworkClient 指数退避重试（2s/4s/8s×3，仅传输类失败）与超时 abort、0xE00C ServerError 区分 HTTP 错误、401/403 统一 SessionExpired、判题轮询断网不误报超时（JudgeResult.networkError）、提交失败分级 + SubmitPanel 内联展示、历史提交详情（loadRecord）、切换题目取消在途轮询（cancel 代数）、Session 死字段清理、expires_at/username 落库、离线恢复回显用户名、登录恢复不弹横幅、WebEngine 导航域名白名单、错误码统一目录 errorText()；③ 核心引擎——Job Object 入 job 失败 taskkill 兜底、TaskExecutor 析构护栏、时间戳统一 UTC、日志目录迁 %APPDATA%/AlgoIDE/logs + 打开日志目录入口、workspace.last_open_at 更新、停用示例用例重开复用、删除示例用例 tombstone 不复活、编译错误列号解析、TypeCodec 注册表核对（LC 元数据类型已全覆盖）、测试结果携带耗时/退出码/超时/崩溃标志；④ 编辑器与 UI——主题切换全组件刷新（高亮器 reloadColors 改 slot）、选题前保存草稿、编辑器只读态、FindBar 全词 + 全匹配高亮 + 关闭焦点回编辑器、补全弹窗滚动/失焦行为、Ctrl+Enter 显式处理、自动保存判脏、编辑器未保存圆点、插件重复 ID/IID 校验、ToolchainOverlay 打开诊断日志、状态栏 Ready/UTF-8/工具链名、Manual Mode 横幅、仅编译动作（Ctrl+B）；⑤ 设置与发布——SettingsService 落地（6.11 状态标注）+ 设置页、CPack 打包（ZIP/NSIS 可选 + 内置 MinGW-w64 工具链，AC-01）、启动耗时/内存测量日志（AC-08 数据基线）、build-msvc 残留清理 | wss |
+| V1.9 | 2026-08-16 | 题库快路径 + 登录展示名：有缓存时启动/登录/刷新立刻展示 SQLite 列表，后台 `GET /api/problems/all/` 刷 ✅，按 `titleSlug` 差分只 upsert 新题并按 slug 补中文标题/标签；全量 GraphQL 分页仅空库或新题过多（>300）时执行。`userStatus` 增 `realName`/`userSlug`，UI 展示 `realName` 优先（cn 站昵称，而非登录 ID）。 |
 
 ---
 
@@ -111,7 +117,7 @@ V0.1 范围：
 | 数据库 | SQLite 3（Qt SQL） | |
 | 日志 | spdlog | 滚动文件日志 |
 | 单元测试 | GoogleTest + Qt Test | |
-| 打包 | NSIS 3（安装包）/ 便携版 Zip | |
+| 打包 | Qt IFW（安装包，需 binarycreator）/ 便携版 Zip | 无 IFW 时仅 ZIP；不维护 NSIS 作为主通道 |
 | CI | GitHub Actions（windows-latest） | 构建、测试、打包 |
 
 ---
@@ -281,16 +287,19 @@ Cookie 注入与失效联动：
 
 ## 6.2 ProblemProvider 与 LeetCodeProvider
 
-Provider 接口（Core 层定义）：
+Provider 接口（Core 层定义；V1.8 修订：`fetchAllProblems` 返回 `ProblemListFetchResult{problems, complete}`，`setListProgressCallback` 供拉取进度；`ProblemQuery` 仅剩 offset/limit——关键词/难度/标签筛选在客户端 `ProblemFilterModel` 完成，服务端 filters 恒为空）：
 
 ```cpp
 struct ProblemQuery
 {
-    QString keyword;        // 题号或标题，模糊搜索
-    QString difficulty;     // easy / medium / hard / 空
-    QStringList tags;
     int offset = 0;
     int limit = 100;
+};
+
+struct ProblemListFetchResult
+{
+    QVector<Problem> problems;
+    bool complete = false;   // 全部拉满为 true；中途失败提前收尾为 false
 };
 
 class IProblemProvider
@@ -298,19 +307,22 @@ class IProblemProvider
 public:
     virtual ~IProblemProvider() = default;
     virtual QFuture<ProblemListPage> fetchProblems(const ProblemQuery& q) = 0;
+    // 分页拉取全部题目（默认实现退化为单页）
+    virtual QFuture<ProblemListFetchResult> fetchAllProblems();
+    virtual void setListProgressCallback(std::function<void(int,int)> cb) {}
     virtual QFuture<ProblemDetail> fetchProblemDetail(const QString& titleSlug) = 0;
-    virtual QFuture<SubmissionResult> submit(const Submission& s) = 0;
-    virtual QFuture<JudgeStatus> pollSubmission(const QString& submissionId) = 0;
+    virtual QFuture<SubmitResponse> submit(const Submission& s) = 0;
+    virtual QFuture<JudgeResult> pollSubmission(const QString& submissionId) = 0;
 };
 ```
 
 LeetCodeProvider 实现说明：
 
 - 默认 Base URL：`https://leetcode.cn`，可在设置中切换 `leetcode.com`；
-- 题目列表使用 GraphQL `problemsetQuestionList`；题目详情使用 `questionData`；提交与轮询使用网页提交接口 `submitCode` / `checkResult`；
-- 所有请求携带 Session Cookie，请求失败按错误类型交给 `ErrorRecovery`；
+- 题目列表使用 GraphQL `problemsetQuestionList`；题目详情使用 `questionData`；提交与轮询使用网页提交接口 `submit` / `check`（TDD 6.2.1 契约）；
+- 所有请求携带 Session Cookie；列表/详情请求走 NetworkClient 指数退避重试（2s/4s/8s×3，仅传输类失败）；提交为写操作不自动重试；
 - 接口细节收敛在 `LeetCodeProvider` 内部，变化时只改该模块；
-- 搜索实现：V0.1 在已缓存列表上做题号/标题模糊过滤 + 远端分页拉取合并；
+- 搜索实现：V0.1 在已缓存列表上做题号/标题模糊过滤 + 远端分页拉取合并；标签/难度筛选同样在客户端（`ProblemFilterModel`）；
 - 题目详情必须返回 LeetCode 的 `metaData` 元数据（方法名、参数名与类型、返回类型），它是本地测试驱动生成的关键输入，并写入 `problem_cache` 缓存。
 
 ### 6.2.1 LeetCode 接口契约（基线，需实测复核）
@@ -320,11 +332,12 @@ LeetCodeProvider 实现说明：
 | 功能 | 方法 / URL | 认证与请求头 | 请求体 / 参数 | 响应关键字段 |
 |---|---|---|---|---|
 | GraphQL 入口 | POST `/graphql/` | Cookie（LEETCODE_SESSION、csrftoken）、浏览器 UA | `{query, variables}` | 见各 operation |
-| 题目列表 | 同上，operation `problemsetQuestionList` | 可匿名 | `variables: {categorySlug:"", skip, limit, filters}` | `data.problemsetQuestionList.{total, questions[]}`，问题含 `frontendQuestionId / title / titleSlug / difficulty / topicTags[]` |
+| 题目列表 | 同上，operation `problemsetQuestionList` | 可匿名 | `variables: {categorySlug:"", skip, limit, filters}` | `data.problemsetQuestionList.{total, hasMore, questions[]}`，问题含 `frontendQuestionId / title / titleCn / titleSlug / difficulty / paidOnly / status / topicTags[{slug,name,nameTranslated}]`（V1.8：`status` 用于列表 ✅ 已做标记） |
 | 题目详情 | 同上，operation `questionData` | 可匿名 | `variables: {titleSlug}` | `data.question.{content, translatedContent, metaData(JSON 字符串), sampleTestCase, exampleTestcaseList[], codeSnippets[], questionFrontendId}` |
 | 提交 | POST `/problems/{slug}/submit/` | Cookie、`x-csrftoken`、Referer `/problems/{slug}/submissions/`、Origin、浏览器 UA | JSON `{lang, question_id, typed_code}` | `{submission_id}`（实测 leetcode.cn 为 JSON 数字，非字符串） |
 | 轮询判题 | GET `/submissions/detail/{id}/check/` | Cookie | - | `{state, status_msg, status_code, total_correct, total_testcases, status_runtime, memory, status_memory, code_output, code_answer, runtime_error, compile_error}`（实测 leetcode.cn `memory` 为字节数字，人类可读文案在 `status_memory`） |
-| 登录态校验 | 同上 GraphQL，operation `userStatus` | Cookie | - | `data.userStatus.{isSignedIn, username, ...}` |
+| 登录态校验 | 同上 GraphQL，operation `userStatus` | Cookie | - | `data.userStatus.{isSignedIn, username, realName, userSlug}`；UI 展示名 `realName` → `username` → `userSlug`（cn 站网页顶栏是昵称 `realName`） |
+| 题目状态快照 | GET `/api/problems/all/` | 可匿名（status 为空）；登录后 status 为 ac/notac/null | - | `{num_total, stat_status_pairs[]}`，条目含 `stat.{frontend_question_id, question__title_slug, question__title, question__hide}`、`status`、`difficulty.level`、`paid_only`。V1.9 快路径：刷 ✅ + 按 slug 差分补新题；无 since-timestamp 增量接口 |
 
 status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer，12 = Memory Limit Exceeded，15 = Runtime Error，20 = Compile Error，30 = Time Limit Exceeded。
 
@@ -335,7 +348,7 @@ status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer�
 
 联调回填记录（2026-08-12，leetcode.cn 真实登录态）：
 
-- `userStatus`：已验证，Cookie 有效时返回 `data.userStatus.{isSignedIn, username}`；
+- `userStatus`：已验证，Cookie 有效时返回 `data.userStatus.{isSignedIn, username}`；V1.9 增询 `realName`/`userSlug`，UI 展示名优先 `realName`（cn 站昵称）；
 - `questionData`：已验证，字段与基线一致（difficulty 为 `Easy`，DTO 统一转小写）；
 - `problemsetQuestionList`：已回填差异——真实 schema 为 `total` / `frontendQuestionId`，难度返回大写（`EASY`），无 `totalNum` / `questionFrontendId`（基线命名来自 leetcode.com）；
 - `submit` / `check`：2026-08-13 已真实联调（见下）。
@@ -347,6 +360,17 @@ status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer�
 - `check`：已验证。判题秒级完成（实测提交后约 2s 内可查，`elapsed_time` 23ms 量级）；响应字段与基线一致（`state="SUCCESS"` 完成、`status_msg`、`status_code`、`total_correct/total_testcases`、`status_runtime`、`code_output/code_answer/compile_error/runtime_error` 在 AC 时为空串）；**差异**：`memory` 为字节数字（如 `15108000`），人类可读文案在 `status_memory`（"14.8 MB"）——DTO 取 `status_memory` 优先、数字 `memory` 换算 MB、字符串形态兼容；另有 `compare_result`（逐用例位图）、`finished`、`fast_submit`、`lang`、`pretty_lang`、`submission_id` 等字段；
 - `status_code` 映射：10 = Accepted 实测一致；其余码值（11 WA / 12 MLE / 15 RE / 20 CE / 30 TLE）沿用基线，待出现对应判题结果时复核；
 - 产品侧轮询策略按实测判题耗时回填为「2s 快轮询 + 60s×5 兜底」，见 6.9。
+
+联调回填记录（2026-08-14，leetcode.cn 真实登录态，probe-out/problemset_list.json 原始响应）：
+
+- `problemsetQuestionList` 增补字段：**`titleCn`**（中文标题，如 "两数之和"；leetcode.com 无此字段 → UI 回退英文）、**`nameTranslated`**（topicTags 中文标签名）、`hasMore`（分页标志）、`paidOnly`（leetcode.cn 全为 false）；`total` 实测 4406（全量题目，cn 无会员墙）；
+- 分页策略落地：单页 `limit=100` 实测可用；`fetchAllProblems()` 每波并发 4 页（`QtFuture::whenAll`）逐波拉取直至 `skip >= total`（4406 题 ≈ 45 页 ≈ 12 波），结果按题号升序（数字题号优先，LCP 等非数字题号字典序殿后）；首波失败（total 未知）立即收尾由缓存兜底；`problem_cache` 增 `title_cn` 列（ALTER 迁移，旧行回退英文标题）；列表展示/搜索/详情标题均优先中文（PRD 8.1 V1.4）。
+
+联调回填记录（2026-08-15，V1.8 审计修复）：
+
+- `status`：列表问题含做题状态（`AC` / `NOT_STARTED` / `TRIED`），DTO 解析为 Problem.status，`problem_cache` 增 `status` 列（ALTER 迁移），列表右侧对 `AC` 显示 ✅、未做留空（PRD 8.1 V1.5）；离线时读缓存 status；
+- 分页失败策略修订：中途波某页失败不再静默丢题——失败页重试一次，仍失败则提前收尾并标记结果不完整（`ProblemListFetchResult.complete=false`），ProblemService 只在完整成功时覆盖缓存，否则保留旧缓存并提示（修复审计 H2）；
+- `questionId` 持久化：`problem_cache` 增 `question_id` 列，`putDetail` 写入真实 questionId（提交用），`detail()` 读取，旧行 NULL 回退 frontendId（修复审计 M1）。
 
 ### 6.2.2 接口 DTO 与联调工作包
 
@@ -363,7 +387,10 @@ status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer�
 
 - 表：`problem_cache`（见 8.2）；
 - 首次在线拉取后写缓存，离线时读取缓存；
-- 列表刷新策略：缓存超过 24 小时且在线时自动刷新（间隔可配置）；
+- 列表刷新策略（V1.9 快路径）：
+  - 本地已有题目：立刻展示缓存；后台 `GET /api/problems/all/` 更新 `status`，按 `titleSlug` 集合差分 upsert 新题（REST 摘要入库后按 slug 拉 `questionTitle` 补中文标题/标签）；
+  - 全量 GraphQL `problemsetQuestionList` 分页仅在缓存为空，或新题超过 300 道，或手动刷新且状态快照失败、缓存已过期时执行；
+  - 登录成功 / 启动 restore 走同一条快路径，不再为刷 ✅ 全量翻页；
 - 示例用例随题目详情写入 `examples_json`，供 `TestDriverGenerator` 使用。
 
 ---
@@ -578,9 +605,10 @@ ToolchainStatus { found: true, version: "12.2.0", path: "C:/AlgoIDE/toolchains/m
 - 通过 `TaskExecutor` 在后台执行：
 
 ```text
-g++ -std=c++17 -O2 -pipe -Wall solution.cpp main.cpp -o main.exe
+g++ -std=c++17 -O2 -pipe -Wall -include algoide_stl.h solution.cpp main.cpp -o main.exe
 ```
 
+- `algoide_stl.h`（`src/resources/`）：常用 STL 头 + `using namespace std`，选题时与 `lc_support.h` 一并按内容比对刷新到工作区；编译时用 `-include` 注入每个 TU 顶部。目的是对齐 OJ「题面可不写 `#include`」的体验，**不改写** `solution.cpp`；提交接口仍只上传用户代码。工作区缺失时回退随包源路径（开发构建 / 单测）。
 - 捕获 stdout / stderr / exit code / duration，生成 `BuildResult`；
 - 从 stderr 解析错误条目：
 
@@ -681,36 +709,32 @@ Waiting（提交后约 2s 首轮快轮询，未出结果则每 60s 轮询，最�
 | 磁盘空间不足 | DiskNotify | 暂停写盘任务 | 清理缓存/日志或修改目录 |
 | 判题超时 | SubmitPanel | 已停止轮询，不自动重试 | 本地保留记录，手动重新提交 |
 
-错误码：
-
-```text
-0xE001 Toolchain 损坏
-0xE002 网络失败
-0xE003 Session 失效
-0xE004 提交失败
-0xE005 磁盘空间不足
-0xE006 判题超时
-```
+错误码：统一目录 `err::errorText()`（`common/error_codes.h`，全量映射 0xE001~0xE00C，UI 提示优先取自该目录），详见 16 附录；场景 → 错误码的映射见上表组件列，非 1:1。
 
 ---
 
 ## 6.11 SettingsService
 
-存储于 SQLite `settings` 表，V0.1 默认值：
+存储于 SQLite `settings` 表（KV，`SettingsService` 类型化读写，V1.8 落地），V0.1 默认值：
 
-| 配置项 | 默认值 |
-|---|---|
-| workspaceDir | `Documents/AlgoIDE/workspaces`（可改） |
-| compilerStd | `c++17` |
-| compilerFlags | `-O2 -pipe -Wall` |
-| autoSaveIntervalSec | 60 |
-| submitAutoTest | true |
-| judgePollIntervalSec | 60 |
-| judgeMaxRetries | 5 |
-| runTimeoutMs | 15000 |
-| siteBaseUrl | `https://leetcode.cn` |
-| logLevel | info |
-| proxyMode | auto（P1 提供切换） |
+| 配置项 | 默认值 | 状态 |
+|---|---|---|
+| autoSaveIntervalSec | 60 | 已落地（设置页可调 30~600s） |
+| runTimeoutMs | 15000 | 已落地（设置页可调） |
+| compileTimeoutMs | 30000 | 已落地（设置页可调） |
+| judgeFastPollMs / judgePollIntervalSec / judgeMaxRetries | 2000 / 60 / 5 | 已落地（设置页可调，对应 PRD 8.6 轮询策略） |
+| listFreshnessHours | 24 | 已落地（题目列表缓存新鲜度，V1.8） |
+| themeMode | dark | 已落地（视图菜单切换持久化，V1.8） |
+| ideFontPointSize | 10 | 已落地（界面字体 pt，8~16） |
+| editorFontPointSize | 12 | 已落地（编辑器等宽 pt，10~24） |
+| editorFgColor | （空=跟随主题） | 已落地（编辑器正文 #RRGGBB；语法高亮仍走主题 token） |
+| submitAutoTest | true | 提交面板勾选项（暂未持久化，P1） |
+| workspaceDir | `Documents/AlgoIDE/workspaces`（可改） | P1 |
+| compilerStd | `c++17` | 固定（ADR-04 跟随判题环境），P1 再议 |
+| compilerFlags | `-O2 -pipe -Wall` | 固定，P1 再议 |
+| siteBaseUrl | `https://leetcode.cn` | 固定（Site::Cn），国际版切换 P1 |
+| logLevel | info | 固定，P1 |
+| proxyMode | auto（P1 提供切换） | P1 |
 
 ---
 
@@ -773,6 +797,7 @@ src/infra/
   task_executor.h/.cpp         # QThreadPool 封装
 src/resources/
   lc_support.h                 # 随安装包分发的运行时头（parse / print / CaseReader）
+  algoide_stl.h                # 本地编译 STL prelude（-include，含 using namespace std）
 src/ui/
   code_editor_view.h/.cpp  output_panel.h/.cpp  toolchain_overlay.h/.cpp  status_bar.h/.cpp
   error_list_model.h/.cpp      # QAbstractListModel：编译错误列表（MVD）
@@ -1021,7 +1046,7 @@ class ICompletionProvider {
 | 插件 | pluginId | 能力 | 核心逻辑 | 说明 |
 |---|---|---|---|---|
 | C++ 语法高亮 | builtin.cpp_highlight | SyntaxHighlight | CppHighlighter（QSyntaxHighlighter 子类） | 关键字/类型/函数/字符串/字符/数字/常量/注释（含跨行）/预处理器；颜色取自 theme 调色板（dark/light 双套），主题切换经 reloadColors + rehighlight 刷新 |
-| C++ 自动补全 | builtin.cpp_completion | Completion | CppCompletionEngine（纯函数） | 候选来源：关键字/类型/常量、文档标识符（频次加权、函数识别）、`std::` 限定成员、`.`/`->` 成员访问（容器成员 + 检测到 ListNode/TreeNode 时给 LC 结构成员）；过滤排序去重：精确前缀 > kind 权重 > 长度 > 字典序 |
+| C++ 自动补全 | builtin.cpp_completion | Completion | CppCompletionEngine（纯函数） | 候选来源：代码片段（fori/forr/ifs/while/main/classs/lnode/tnode/sortv/dbg/twoptr/lambda，模板内 `$0` 标记接受后光标位置）、关键字/类型/常量、常用库函数（cmath/cstring/cstdio/cstdlib/algorithm/numeric，detail 标头文件）、`std::` 限定成员、`.`/`->` 成员访问（容器/string/map/unordered_map 成员 + 检测到 ListNode/TreeNode 时给 LC 结构成员）、文档标识符（频次加权、函数识别）；排序去重：精确前缀 > kind 权重（片段最前）> 长度 > 字典序；同 display 的片段覆盖关键字（neovim 习惯）；光标位于注释/字符串内不补全；精确前缀候选不足时按子序列模糊匹配兜底（前缀 ≥3 字符，detail 标注"模糊"） |
 
 ### 6.13.5 编辑器接入（CodeEditorView，M4）
 
@@ -1121,15 +1146,19 @@ CREATE TABLE IF NOT EXISTS settings (
 CREATE TABLE IF NOT EXISTS session (
     provider_id    TEXT PRIMARY KEY,
     encrypted_data BLOB NOT NULL,
-    expires_at     TEXT,
+    expires_at     TEXT,               -- Cookie 最大过期时间（V1.8 起落库，不再恒空）
+    username       TEXT,               -- 离线恢复回显用户名（V1.8 增补）
     created_at     TEXT NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS problem_cache (
     id                   TEXT PRIMARY KEY,   -- 题号
     title                TEXT NOT NULL,
+    title_cn             TEXT,               -- cn 中文标题（V1.7 增补，旧行回退英文）
     title_slug           TEXT NOT NULL,
     difficulty           TEXT,
+    status               TEXT,               -- AC/NOT_STARTED/TRIED（V1.8 增补，列表 ✅ 标记）
+    question_id          TEXT,               -- 真实 questionId（V1.8 增补，提交用；旧行 NULL 回退 id）
     tags_json            TEXT,
     description          TEXT,
     translated_content   TEXT,               -- 离线展示中文描述（V0.5 增补）
@@ -1300,7 +1329,7 @@ PRD 第 30 章 AC-01 ~ AC-09 全部纳入 Release 检查清单。
 | M1 题目与登录 | 联调工作包（tools/leetcode_probe + 契约表回填，第一张任务卡）、WebEngine 登录（LeetCodeSessionManager + LeetCodeSessionStore 持久化）、SecureStorage、LeetCodeProvider、ProblemCache、ProblemsPanel、LoginWidget |
 | M2 编辑与编译运行 | WorkspaceManager、TestDriverGenerator、CodeEditorView、ToolchainManager、CompilerService、RunnerEngine |
 | M3 测试与提交 | TestEngine、SubmissionService、测试/提交面板、判题轮询与超时 |
-| M4 打磨与发布 | 编辑器插件系统（6.13：插件 SDK + PluginManager + 内置高亮/补全插件）、编辑器交互完善（行号/补全/缩进/查找替换）、UI 逻辑修复与快捷键对齐 PRD 20.2、Log 面板、ErrorRecovery 全量接入、性能测量、NSIS 打包、README/截图、AC-01~09 验收 |
+| M4 打磨与发布 | 编辑器插件系统（6.13）、编辑器交互完善、UI 修复、Log 面板、性能测量、Qt IFW + ZIP 打包、README/截图、AC-01~09 验收 |
 
 ---
 
@@ -1352,7 +1381,7 @@ PRD 第 30 章 AC-01 ~ AC-09 全部纳入 Release 检查清单。
 
 - 提交信息遵循 Conventional Commits：`feat / fix / docs / refactor / test / chore / build / ci`；
 - 分支策略：主干开发（trunk-based），功能分支 + PR 合并，PR 至少 1 人评审（个人项目以自评 + CI 门禁兜底）；
-- 版本号遵循 Semantic Versioning；
+- 版本号遵循 Semantic Versioning。`CMakeLists.txt` 的 `project(... VERSION x.y.z)` 是**唯一产品版本源**；日常功能提交不改该号。发版时改 VERSION、配置 `-DALGOIDE_RELEASE=ON`、打 git tag `vx.y.z` 并跑 `package`。未发版构建版本串为 `x.y.z-dev`（`algoide --version` / `QApplication::applicationVersion()`）。文档版本（PRD/TDD 头部）与产品版本独立。
 - PR 门禁：格式化检查、静态检查、单元测试、集成测试全部通过后才可合并；
 - 代码评审关注：接口设计、错误处理、资源生命周期、线程安全、与 PRD/TDD 的一致性。
 
@@ -1361,6 +1390,18 @@ PRD 第 30 章 AC-01 ~ AC-09 全部纳入 Release 检查清单。
 - 产品与设计文档统一放在 `docs/`（PRD、TDD 等），文档版本与产品里程碑对应；
 - 新增技术决策在 PRD 第 40 章 ADR 或 TDD 中记录，保持“决策可追溯”；
 - README 使用中英双语（中文为主），贡献指南（CONTRIBUTING.md）提供开发环境搭建与提交流程。
+
+## 15.5 ADR-11：宿主形态（V0.x）
+
+**决策：**
+
+- **核心业务**保持 `Application` 组合根 + `algoide_core` 静态库，**不**把编译/题目/提交做成可热卸载插件（卸掉即不可用，同进程 DLL 仍能读会话，攻击面变大）。
+- **能力插件**维持现状：编辑器高亮/补全 DLL；日后格式化、第二语言适配器也可插件化。
+- **界面栈：** 允许用 **QML + 现有 C++ Model/View** 逐步替换 QWidget 壳（见 `docs/superpowers/specs/2026-08-16-qml-ui-migration-design.md`）。QML 的 `ListView`/`TableView` 直接绑 `QAbstractItemModel`，不是两套数据层。编辑器与 WebEngine 登录可后迁。
+
+**Debugger：** V0.2 按 PRD 9.1/15 做 GDB/MI（规格 `docs/superpowers/specs/2026-08-16-gdb-debugger-design.md`），本轮只设计不实现。
+
+**不做：** Qt IFW MaintenanceTool 在线升级仓库（安装包/ZIP 已另案）。
 
 ---
 
@@ -1379,3 +1420,4 @@ PRD 第 30 章 AC-01 ~ AC-09 全部纳入 Release 检查清单。
 | 0xE009 | LeetCodeUnavailable（429 / 5xx / 风控） | LoginWidget 内联 + Retry |
 | 0xE00A | InvalidResponse（响应无法解析） | LoginWidget 内联 |
 | 0xE00B | CookieError（Cookie 转换/注入异常） | LoginWidget 内联 |
+| 0xE00C | ServerError（HTTP 4xx/5xx，V1.8：与 Network 传输错误区分） | 顶部横幅 + 状态栏 |

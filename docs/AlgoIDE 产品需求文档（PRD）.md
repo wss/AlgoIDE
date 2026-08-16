@@ -1,6 +1,6 @@
 # AlgoIDE 产品需求文档（PRD）
 
-**文档版本：** V1.3（正式版）  
+**文档版本：** V1.6（正式版）  
 **项目名称：** AlgoIDE  
 **产品类型：** Native Windows Algorithm IDE  
 **产品阶段：** V0.1 / MVP 正式版  
@@ -8,7 +8,7 @@
 **主要开发语言：** C++20  
 **GUI：** Qt 6 Widgets  
 **项目性质：** 开源项目 / 个人技术作品 / 面试 Demo  
-**文档状态：** 已评审定稿（V1.1 修订：登录方式变更为应用内 WebEngine 登录唯一主通道）
+**文档状态：** 已评审定稿（V1.1 修订：登录方式变更为应用内 WebEngine 登录唯一主通道；V1.5 修订：V0.1 审计修复与体验打磨）
 
 ---
 
@@ -27,6 +27,9 @@
 | V1.1（正式版） | 2026-08-12 | 登录方式变更：应用内 WebEngine 内嵌登录成为唯一主通道（ADR-02 修订），移除"浏览器链接导入 + 手动粘贴 Cookie"旧通道；会话经 DPAPI 加密持久化，重启自动恢复口径不变（AC-02 同步）；8.1.1 / 第 27 章同步 | wss |
 | V1.2（正式版） | 2026-08-13 | M3 联调回填：8.6 判题轮询策略修订——实测判题秒级完成，改为"提交后约 2 秒首次快速轮询，未完成则每 60 秒轮询一次、最多 5 次"；其余口径不变 | wss |
 | V1.3（正式版） | 2026-08-14 | M4 编辑器与插件系统：22 章补充"编辑器能力插件化"方案（ADR-07 新增）——QPlainTextEdit 核心 + Qt Plugin 插件体系，高亮/补全为内置插件随包分发，与第三方插件同通道加载；8.2 补全能力说明（行号/高亮/自动补全/自动缩进/查找替换/自动保存）；20.2 快捷键确认实现口径（F6 编译并运行 / F7 本地测试 / Ctrl+S / Ctrl+F / Ctrl+H / Ctrl+Tab）并补充编辑器内补全快捷键 | wss |
+| V1.4（正式版） | 2026-08-14 | 题目列表全量与中文标题：8.1 修订——题目列表分页拉取免费用户可见的全部题目（实测 leetcode.cn 共 4406 题，原仅 100 题）；cn 站点题目标题/标签优先展示中文（titleCn/nameTranslated 字段，本地缓存迁移），支持中文搜索；8.2 补全增强修订——代码片段（fori/forr/if/while/ListNode/TreeNode/Solution 等模板，接受后光标定位占位符）、常用库函数（cmath/cstring/cstdio/cstdlib/algorithm/numeric）、std/容器成员扩充、注释字符串内不提示、模糊匹配兜底 | wss |
+| V1.6（正式版） | 2026-08-16 | 发布形态改为 Qt IFW 安装包 + ZIP 便携包（不再以 NSIS 为主通道）；菜单补全文件/工具/帮助；设置增加界面/编辑器字体；ADR-11：V0.x 不整体插件化核心、不 QML 重写主界面 | wss |
+| V1.5（正式版） | 2026-08-15 | V0.1 审计修复与体验打磨（V1.5 范围）：8.1 增补已做标记（列表右侧 ✅，status 字段全链路）+ 标签筛选 UI；8.3/8.4/8.5 增补仅编译动作（Ctrl+B）、测试结果期望/实际对比与耗时/退出码展示、超时与崩溃显性化；8.6 增补提交失败分级内联提示、历史提交详情、判题断网不误报超时；25.4/25.5 落地——网络失败指数退避重试 3 次（2s/4s/8s）、磁盘空间检查、日志目录迁用户数据目录、错误码统一目录（0xE001~0xE00C）、时间戳统一 UTC；新增设置页（FR-12：自动保存间隔/运行与编译超时/判题轮询/缓存新鲜度/主题持久化）；AC-01 打包落地（CPack ZIP 便携包 + NSIS 可选 + 内置 MinGW-w64 工具链）；20.2 快捷键补 Ctrl+B；28 章数据模型按实现同步 | wss |
 
 ## 0.3 术语表
 
@@ -59,11 +62,11 @@
 | 题目搜索 | 支持题号或标题模糊搜索 |
 | 自动保存 | 默认每 1 分钟一次，间隔后续可在设置中调整 |
 | Session 失效 | 模态弹窗提示，点击后自动打开系统浏览器重新导入 Cookie，返回原页面并恢复草稿 |
-| 判题轮询 | 每 1 分钟轮询一次，最多 5 次；超时停止并保留本地记录，可手动重新提交 |
+| 判题轮询 | 提交后约 2 秒首次快轮询；未完成则每 60 秒轮询一次、最多 5 次；超时停止并保留本地记录，可手动重新提交（V1.2 修订） |
 | 错误处理 | 按类型分级提示：横幅 / 模态框 / 全屏遮罩 / 内联 / 气泡，并定义自动恢复策略 |
 | 凭据存储 | 不保存明文密码；Session 使用 Windows DPAPI 加密 |
 | V0.1 Debug | 不提供完整 Debugger；仅提供编译错误、运行输出与退出码 |
-| 发布形态 | 安装包（NSIS）为主，便携版为辅 |
+| 发布形态 | 安装包（Qt IFW）为主，便携版 ZIP 为辅 |
 
 # 1. 产品概述
 
@@ -441,10 +444,11 @@ MVP 的原则：
 支持：
 
 - 登录题库
-- 获取题目
-- 题目搜索（支持题号或标题模糊搜索）
+- 获取题目（V1.4 修订：分页拉取免费用户可见的**全部题目**——leetcode.cn 无会员墙，总数随题库动态增长，实测 4407 题；原仅拉取前 100 题）
+- 题目搜索（支持题号、英文标题、中文标题模糊搜索；cn 站点标题优先展示中文）
 - 难度筛选
 - 标签筛选
+- 已做标记（V1.5 新增：列表右侧对已完成题目显示 ✅，未做留空）
 - 题目详情
 - 题目描述
 - 示例输入
@@ -473,7 +477,7 @@ MVP 的原则：
 - Syntax Highlight（C++ 关键字/类型/字符串/注释/预处理器着色，dark/light 双主题）
 - 行号（当前行强调）
 - 自动缩进（回车续缩进、右花括号回退缩进、Tab/Shift+Tab 缩进块）
-- 自动补全（输入 ≥2 字符自动弹出 / Ctrl+Space 手动；关键字、类型、std 成员、容器与 LeetCode 结构成员、当前文档标识符；Up/Down 导航、Enter/Tab 接受、Esc 关闭）
+- 自动补全（输入 ≥2 字符自动弹出 / Ctrl+Space 手动；关键字、类型、代码片段——fori/forr/if/while/main/ListNode/TreeNode/Solution 等模板且接受后光标定位占位符、常用库函数（cmath/cstring/cstdio/cstdlib/algorithm/numeric）、std 成员、容器与 LeetCode 结构成员、当前文档标识符；注释与字符串内不提示；精确前缀不足时模糊匹配兜底；Up/Down 导航、Enter/Tab 接受、Esc 关闭）
 - 括号匹配（配对高亮、未配对红色提示）
 - 查找（Ctrl+F）/ 替换（Ctrl+H）
 - Undo / Redo
@@ -1058,6 +1062,7 @@ V0.1 主要数据表（建议）：
 |---|---|
 | 编译并运行 | F6 |
 | 本地测试 | F7 |
+| 仅编译（V1.5 新增，FR-07 Build 动作） | Ctrl + B |
 | 提交 | Ctrl + Enter |
 | 保存 | Ctrl + S |
 | 查找 | Ctrl + F |
@@ -1129,7 +1134,7 @@ V0.1 决策：
 | Network | Qt Network |
 | JSON | Qt JSON |
 | Test | Qt Test / GoogleTest |
-| Packaging | NSIS（安装包）/ 便携版 |
+| Packaging | Qt IFW（安装包）/ 便携版 ZIP |
 | Logging | spdlog 或 Qt Logging |
 | Version Control | Git |
 | CI | GitHub Actions |
@@ -1341,38 +1346,55 @@ Test Engine
 
 # 28. 核心数据模型
 
+> 注：以下为示意模型（`std::string` 等为示意类型，实现为 Qt 值类型，见 TDD 8.1/8.2 与 `src/common/*.h`）。V1.5 按实现同步字段。
+
 ## Problem
 
 ```cpp
 struct Problem
 {
-    std::string id;
-    std::string title;
-    std::string description;
-    Difficulty difficulty;
-
-    std::vector<std::string> tags;
-
-    std::string starterCode;
+    std::string frontendId;   // 题号（LCP 等非数字题号殿后排序）
+    std::string title;        // 英文标题
+    std::string titleCn;      // 中文标题（cn 站点；空 = 回退英文展示）
+    std::string titleSlug;    // 唯一标识，URL / 工作区路径用
+    std::string difficulty;   // easy / medium / hard
+    std::string status;       // AC / NOT_STARTED / TRIED（列表 ✅ 已做标记）
+    bool paidOnly = false;    // cn 站点会员题标记
+    std::vector<Tag> tags;
 };
 ```
 
----
+## ProblemDetail（题目详情）
+
+```cpp
+struct ProblemDetail
+{
+    std::string questionId;   // 数字 ID，提交接口必需（与 frontendId 不同，持久化到缓存）
+    std::string frontendId;
+    std::string title;
+    std::string titleSlug;
+    std::string translatedTitle;
+    std::string difficulty;
+    std::string content;              // HTML 题干
+    std::string translatedContent;
+    std::string sampleTestCase;       // 首组示例，TestDriver 种子
+    std::string metaData;             // JSON，签名解析输入
+    std::vector<CodeSnippet> codeSnippets;
+    std::vector<Tag> tags;
+    std::vector<Example> examples;    // 示例输入/期望输出
+};
+```
 
 ## Submission
 
 ```cpp
 struct Submission
 {
-    ProblemId problemId;
-
-    std::string language;
-
-    std::string sourceCode;
+    std::string titleSlug;
+    std::string questionId;   // 提交接口用（非 frontendId）
+    std::string code;         // solution.cpp 全文
 };
 ```
-
----
 
 ## BuildResult
 
@@ -1396,10 +1418,11 @@ struct BuildResult
 ```cpp
 struct TestCase
 {
-    std::string id;
+    std::string file;        // case_NNN（tests/ 文件为权威存储，表仅 UI 索引）
     std::string input;
     std::string expectedOutput;
     bool enabled;
+    std::string source;      // custom / example
 };
 ```
 
@@ -1408,11 +1431,15 @@ struct TestCase
 ```cpp
 struct TestResult
 {
+    int caseIndex;
     std::string caseId;
     bool passed;
+    std::string expected;
     std::string actualOutput;
     double durationMs;
     int exitCode;
+    bool timedOut;   // V1.5：超时显性化（不再一律判 Fail）
+    bool crashed;    // V1.5：异常退出显性化
 };
 ```
 
@@ -1448,7 +1475,8 @@ struct Session
 {
     std::string providerId;
     std::string encryptedData;   // DPAPI 加密后的 Cookie/Session
-    std::string expiresAt;
+    std::string expiresAt;       // Cookie 最大过期时间（V1.5 起落库，不再恒空）
+    std::string username;        // V1.5：离线恢复时回显上次用户名
 };
 ```
 
@@ -1989,7 +2017,7 @@ MinGW 编译
 | ADR-07 | 本地用例来源 | A. 仅示例；B. 示例+自定义；C. 自动生成 | 示例 + 自定义，自动生成 P1 | 覆盖核心验证闭环，避免 P0 范围膨胀 |
 | ADR-08 | 离线能力 | A. 完全在线；B. 缓存离线；C. 完全离线 | 题目缓存离线，提交需联网 | 保证“写代码/本地测试”不被网络阻断 |
 | ADR-09 | 凭据存储 | 明文 / 常规加密 / DPAPI | DPAPI 加密，不存明文密码 | 最小化泄露风险，符合桌面应用惯例 |
-| ADR-10 | V0.1 Debug | A. 完整 Debugger；B. 基础运行诊断；C. 无 | 仅基础运行诊断，完整 Debugger 延后 V0.2 | 聚焦“选题→编码→编译→测试→提交”核心闭环 |
+| ADR-11 | 宿主与 UI 栈（V1.6） | A. 核心全插件化 + QML 壳；B. 保持静态库 + QWidget，仅编辑器能力插件化；C. 立刻双栈 | 采用 B；A 列为 V1+ 研究项 | 热卸载核心无用户收益且扩大 DLL 攻击面；QML 重写等于重做已落地 UI。新能力再插件化，单面板可试点 QML |
 
 ---
 

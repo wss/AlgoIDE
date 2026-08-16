@@ -1,38 +1,96 @@
-# Build
+# ========== 构建产物 ==========
 build/
 build-*/
 out/
+cmake-build-*/
+_CPack_Packages/
+CPackConfig.cmake
+CPackSourceConfig.cmake
+install_manifest.txt
+compile_commands.json
 
-# CMake
-CMakeUserPresets.json
+# CMake 生成物（若误在源码树配置）
 CMakeCache.txt
+CMakeFiles/
 cmake_install.cmake
+CTestTestfile.cmake
+Testing/
+DartConfiguration.tcl
+*.ninja
+.ninja_deps
+.ninja_log
 
-# IDE
+# 编译中间 / 链接产物（根目录或误生成）
+*.o
+*.obj
+*.a
+*.lib
+*.dll
+*.exe
+*.pdb
+*.ilk
+*.exp
+*.idb
+*.ipdb
+*.iobj
+*.aps
+
+# ========== CMake 用户预设 ==========
+CMakeUserPresets.json
+
+# ========== IDE / 编辑器 ==========
+.vs/
 .vscode/
 .idea/
 *.user
+*.user.*
 *.suo
 *.VC.db
+*.VC.opendb
+*.sln.docstates
+*.code-workspace
 
-# Qt
+# ========== Qt ==========
 *.qmake.stash
+moc_*.cpp
+ui_*.h
+qrc_*.cpp
+*_automoc.cpp
+*_autogen/
 
-# Logs / runtime data
+# ========== 日志 / 运行时 ==========
 logs/
 *.log
+*.dmp
 
-# leetcode_probe 联调产物
+# leetcode_probe / 登录探测产物
 probe-out/
 *.cookie
+*.session
 
-# OS
+# 用户数据目录镜像（勿把本机 AppData 拷进仓库）
+AppData/
+Roaming/
+
+# ========== OS ==========
 Thumbs.db
+Desktop.ini
 .DS_Store
+ehthumbs.db
 
-# Brainstorm visual companion sessions
+# ========== AI / 本地会话 ==========
+# Brainstorm visual companion
 .superpowers/
-
-# AI 编程工具本地会话目录（.zcode 计划文件）
+# AI 编程工具本地会话（计划草稿等）
 .zcode/
 
+# ========== Python（GDB pretty printer 探测等） ==========
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# ========== 第三方源码（本地克隆，不入库；见 third_party/README.md） ==========
+third_party/spdlog/
+third_party/googletest/
+!third_party/README.md

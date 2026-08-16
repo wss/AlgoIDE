@@ -1,0 +1,59 @@
+name: Release
+
+# 打 tag（如 v0.1.0）后打包并创建 GitHub Release。
+# CI 默认只出 ZIP（不安装 Qt IFW）。带安装向导的 .exe 请在本机装 Qt IFW 后
+# -DALGOIDE_RELEASE=ON 执行 cmake --build build --target package，再挂到同一 Release。
+on:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  zip:
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: "6.8.2"
+          arch: win64_msvc2022_64
+          modules: qtwebengine
+          tools: tools_ninja
+          cache: true
+
+      - name: Setup MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure
+        shell: pwsh
+        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DALGOIDE_BUILD_TESTS=ON -DALGOIDE_RELEASE=ON
+
+      - name: Build
+        shell: pwsh
+        run: cmake --build build --config Release
+
+      - name: Test
+        shell: pwsh
+        run: ctest --test-dir build --output-on-failure
+
+      - name: Package ZIP
+        shell: pwsh
+        run: cmake --build build --target package
+
+      - name: Upload GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          $assets = Get-ChildItem -Path build -File | Where-Object {
+            $_.Extension -in ".zip", ".exe"
+          }
+          if (-not $assets) { throw "未找到 CPack 产物（.zip/.exe）" }
+          $names = $assets | ForEach-Object { $_.FullName }
+          gh release create "$env:GITHUB_REF_NAME" @names --title "$env:GITHUB_REF_NAME" --generate-notes
