@@ -7,6 +7,8 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QScrollBar>
+#include <QSizePolicy>
+#include <QTextBlock>
 #include <QTextCursor>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -29,6 +31,8 @@ QColor levelColor(const QString& line) {
 }  // namespace
 
 LogPanel::LogPanel(QWidget* parent) : QWidget(parent) {
+  setMinimumHeight(0);
+  setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(6, 4, 6, 4);
 
@@ -46,7 +50,11 @@ LogPanel::LogPanel(QWidget* parent) : QWidget(parent) {
   view_ = new QPlainTextEdit(this);
   view_->setObjectName(QStringLiteral("logView"));
   view_->setReadOnly(true);
+  view_->setCursorWidth(0);
+  view_->setMinimumHeight(0);
+  view_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   view_->setFont(QFont(QStringLiteral("Consolas"), 9));
+  view_->setPlaceholderText(tr("尚无日志。运行、网络与提交事件会出现在这里。"));
   view_->setMaximumBlockCount(5000);  // 显示上限，防内存膨胀
   layout->addWidget(view_, 1);
 
@@ -113,6 +121,19 @@ void LogPanel::appendLine(const QString& line) {
   QTextCharFormat format;
   format.setForeground(levelColor(line));
   cursor.insertText(line + QLatin1Char('\n'), format);
+}
+
+void LogPanel::refreshTheme() {
+  // 已插入的日志行颜色在插入时固化；主题切换后按行内容重取 level 色并回填。
+  if (!view_) return;
+  QTextCursor cursor(view_->document());
+  for (QTextBlock block = view_->document()->begin(); block.isValid(); block = block.next()) {
+    cursor.setPosition(block.position());
+    cursor.movePosition(QTextCursor::EndOfBlock, QTextCursor::KeepAnchor);
+    QTextCharFormat format;
+    format.setForeground(levelColor(block.text()));
+    cursor.mergeCharFormat(format);
+  }
 }
 
 }  // namespace alg

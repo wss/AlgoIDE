@@ -4,6 +4,7 @@
 
 #include "core/compile_error.h"
 
+class QLabel;
 class QListView;
 class QPlainTextEdit;
 class QTabWidget;
@@ -30,13 +31,18 @@ class OutputPanel : public QWidget {
   void showBuildResult(const BuildResult& result);
   // 运行结束：刷新「输出」页并切换过去。
   void showRunResult(const RunResult& result, const QString& modeText = {});
+  void beginDebugOutput();
+  void appendOutput(const QString& text);
   QString customInput() const;
   void setCustomInput(const QString& text);
+  // 主题切换：重设内联固化过的颜色（M16）
+  void refreshTheme();
 
  signals:
   void errorClicked(alg::CompileErrorItem item);
 
  private:
+  QLabel* inputLabel_ = nullptr;
   QPlainTextEdit* inputEdit_ = nullptr;
   QPlainTextEdit* outputView_ = nullptr;
   QPlainTextEdit* buildView_ = nullptr;

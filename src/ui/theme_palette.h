@@ -145,6 +145,12 @@ inline QColor codeCurrentLineBg() {  // 当前行背景
 inline QColor codeErrorLineBg() {  // 编译错误定位行背景（2.5s 临时高亮）
   return isDark() ? QColor(0x33, 0x1C, 0x1C) : QColor(0xF2, 0xD4, 0xD0);
 }
+inline QColor codeDebugLineBg() {
+  return isDark() ? QColor(0x1C, 0x2A, 0x33) : QColor(0xD0, 0xE4, 0xF2);
+}
+inline QColor codeBreakpoint() {
+  return isDark() ? QColor(0xF8, 0x51, 0x49) : QColor(0xC0, 0x2B, 0x1E);
+}
 inline QColor completionBorder() {
   return isDark() ? QColor(0x3A, 0x3A, 0x3A) : QColor(0xC0, 0xC0, 0xBC);
 }

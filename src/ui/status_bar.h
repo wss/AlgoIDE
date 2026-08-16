@@ -21,15 +21,27 @@ class StatusBar : public QStatusBar {
   void setLanguageStandard(const QString& standard);
   void setSessionStatus(const QString& username);
   void setToolchainStatus(const QString& text);
+  // 工具链名（如 "MinGW 13.1.0"；父代理喂值，常驻显示）
+  void setToolchainName(const QString& name);
+  // 忙时 Ready 绿点变琥珀并显示「运行中…」（编译/运行/提交期间）
+  void setBusy(bool busy);
   // 空文本 = 隐藏网络标签（网络恢复正常时清空）
   void setNetworkStatus(const QString& text);
+  // 主题切换：重新取回内联样式固化过的颜色（M16）
+  void refreshTheme();
 
  private:
+  void applyColors();
+  void updateStatusIndicator();
+
+  QLabel* statusLabel_ = nullptr;
   QLabel* cursorLabel_ = nullptr;
   QLabel* standardLabel_ = nullptr;
+  QLabel* encodingLabel_ = nullptr;
   QLabel* sessionLabel_ = nullptr;
   QLabel* toolchainLabel_ = nullptr;
   QLabel* networkLabel_ = nullptr;
+  bool busy_ = false;
 };
 
 }  // namespace alg

@@ -159,20 +159,32 @@ QToolButton#primaryToolButton:pressed {
 }
 
 QToolButton#accountToolButton {
-    border: 1px solid #333333;
-    color: #A8A8A4;
-    padding: 5px 12px;
+    border: none;
+    padding: 0;
+    margin: 4px 8px;
+    min-width: 32px;
+    max-width: 32px;
+    min-height: 32px;
+    max-height: 32px;
+    background: transparent;
 }
 
 QToolButton#accountToolButton:hover {
-    border-color: #F2F2F0;
-    color: #F2F2EE;
-    background-color: #1A1A1A;
+    background: transparent;
 }
 
 QToolButton#accountToolButton[networkError="true"] {
-    border-color: #F85149;
+    background: transparent;
+}
+
+QLabel#accountMenuName {
+    font-weight: 600;
     color: #F2F2EE;
+}
+
+QLabel#accountMenuHint {
+    color: #7A7A76;
+    font-size: 11px;
 }
 
 QTabWidget::pane {

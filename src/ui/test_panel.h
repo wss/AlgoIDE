@@ -7,14 +7,14 @@
 
 class QLabel;
 class QListView;
+class QPlainTextEdit;
 class QPushButton;
 
 namespace alg {
 
 class CaseListModel;
-class TestResultListModel;
 
-// 测试面板（TDD 7.1 / 6.12.2 / PRD 8.5）：用例管理 + 运行全部用例 + 结果列表。
+// 测试面板：左用例列表（色点状态）+ 右选中详情（输入/期望/实际）。
 // 用例 CRUD 只发信号，由 Application 经 WorkspaceManager 落盘后 setCases 回灌。
 class TestPanel : public QWidget {
   Q_OBJECT
@@ -25,11 +25,13 @@ class TestPanel : public QWidget {
   void setResults(QVector<TestResult> results);
   void setCases(QVector<TestCase> cases);
   void setCaseCount(int count);
+  // 主路径进行中文案（P1）：编译中 / 测试中…
+  void showProgress(const QString& text);
   int passedCount() const;
+  void refreshTheme();
 
  signals:
   void testRequested();
-  // 保存用例：file 为空 = 新增（Application 分配编号）；非空 = 覆盖。
   void caseSaveRequested(const alg::TestCase& c);
   void caseDeleteRequested(const QString& file);
   void caseToggleRequested(const QString& file, bool enabled);
@@ -37,6 +39,9 @@ class TestPanel : public QWidget {
  private:
   TestCase selectedCase() const;
   void openEditDialog(const TestCase* preset);
+  void updateDetail();
+  void applySummaryStyle();
+  void applyDetailChrome();
 
   QPushButton* runButton_ = nullptr;
   QPushButton* addButton_ = nullptr;
@@ -45,9 +50,18 @@ class TestPanel : public QWidget {
   QPushButton* toggleButton_ = nullptr;
   QLabel* summaryLabel_ = nullptr;
   QListView* caseList_ = nullptr;
-  QListView* resultList_ = nullptr;
+  QLabel* detailStatus_ = nullptr;
+  QLabel* inputLabel_ = nullptr;
+  QLabel* expectedLabel_ = nullptr;
+  QLabel* actualLabel_ = nullptr;
+  QPlainTextEdit* inputView_ = nullptr;
+  QPlainTextEdit* expectedView_ = nullptr;
+  QPlainTextEdit* actualView_ = nullptr;
   CaseListModel* caseModel_ = nullptr;
-  TestResultListModel* resultModel_ = nullptr;
+
+  bool hasResults_ = false;
+  bool lastHadTimeout_ = false;
+  bool lastHadCrash_ = false;
 };
 
 }  // namespace alg

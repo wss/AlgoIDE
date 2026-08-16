@@ -18,6 +18,8 @@ class LogPanel : public QWidget {
 
   // 追加系统信息（插件加载结果等），时间戳由调用方提供
   void appendSystemInfo(const QStringList& lines);
+  // 主题切换：按行内容重取 level 颜色（M16 全组件刷新）
+  void refreshTheme();
 
  private:
   void pollFile();
