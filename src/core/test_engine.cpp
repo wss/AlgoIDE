@@ -14,7 +14,7 @@ void TestEngine::runAll(const RunResult& run, const QVector<QString>& expectedOu
   QVector<TestResult> results;
   const QVector<QString> actualCases = splitCases(run.stdoutData);
   const int count = qMax(actualCases.size(), expectedOutputs.size());
-  results.reserve(count);
+  results.reserve(count + 1);
   for (int i = 0; i < count; ++i) {
     TestResult result;
     result.caseIndex = i;
@@ -22,7 +22,25 @@ void TestEngine::runAll(const RunResult& run, const QVector<QString>& expectedOu
     result.expected = i < expectedOutputs.size() ? expectedOutputs.at(i) : QString();
     result.actual = i < actualCases.size() ? actualCases.at(i) : QString();
     result.passed = linesEqual(result.expected, result.actual);
+    // 审计 H7：运行元信息回填，超时/崩溃显性化。
+    // 崩溃判定：exitCode > 0（-1 = 未启动哨兵值，不视为崩溃）。
+    result.durationMs = run.durationMs;
+    result.exitCode = run.exitCode;
+    result.timedOut = run.timedOut;
+    result.crashed = !run.timedOut && run.exitCode > 0;
+    if (result.timedOut) result.passed = false;
     results.push_back(std::move(result));
+  }
+  // 审计 H7：程序超时/崩溃/无输出时也要有一条汇总结果，UI 可展示原因
+  if (run.timedOut || run.exitCode > 0 || results.isEmpty()) {
+    TestResult summary;
+    summary.caseIndex = -1;
+    summary.durationMs = run.durationMs;
+    summary.exitCode = run.exitCode;
+    summary.timedOut = run.timedOut;
+    summary.crashed = !run.timedOut && run.exitCode > 0;
+    summary.passed = false;
+    results.push_back(std::move(summary));
   }
   emit finished(results);
 }

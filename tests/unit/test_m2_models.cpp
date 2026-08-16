@@ -37,6 +37,8 @@ TEST(TestResultListModelTest, SetResultsExposesPassedAndText) {
   failed.passed = false;
   failed.expected = "[1,0]";
   failed.actual = "[0,1]";
+  failed.exitCode = 1;
+  failed.durationMs = 12.5;
   model.setResults({passed, failed});
 
   ASSERT_EQ(model.rowCount(), 2);
@@ -46,6 +48,37 @@ TEST(TestResultListModelTest, SetResultsExposesPassedAndText) {
   EXPECT_FALSE(model.data(model.index(1), alg::TestResultListModel::PassedRole).toBool());
   EXPECT_EQ(model.data(model.index(0), alg::TestResultListModel::ExpectedRole).toString(), "[0,1]");
   EXPECT_EQ(model.data(model.index(1), alg::TestResultListModel::ActualRole).toString(), "[0,1]");
+  // 新增字段角色（H7）
+  EXPECT_EQ(model.data(model.index(1), alg::TestResultListModel::ExitCodeRole).toInt(), 1);
+  EXPECT_DOUBLE_EQ(
+      model.data(model.index(1), alg::TestResultListModel::DurationRole).toDouble(), 12.5);
+  EXPECT_FALSE(model.data(model.index(1), alg::TestResultListModel::TimedOutRole).toBool());
+  EXPECT_FALSE(model.data(model.index(1), alg::TestResultListModel::CrashedRole).toBool());
+}
+
+TEST(TestResultListModelTest, TimeoutAndCrashSuffixInDisplay) {
+  alg::TestResultListModel model;
+  alg::TestResult timedOut;
+  timedOut.caseIndex = 0;
+  timedOut.passed = false;
+  timedOut.timedOut = true;
+  timedOut.expected = "1";
+  timedOut.actual = "2";
+  alg::TestResult crashed;
+  crashed.caseIndex = 1;
+  crashed.passed = false;
+  crashed.crashed = true;
+  crashed.exitCode = 3;
+  crashed.expected = "1";
+  crashed.actual = "2";
+  model.setResults({timedOut, crashed});
+
+  ASSERT_EQ(model.rowCount(), 2);
+  EXPECT_TRUE(model.data(model.index(0), Qt::DisplayRole).toString().contains("超时"));
+  EXPECT_TRUE(model.data(model.index(1), Qt::DisplayRole).toString().contains("异常退出"));
+  EXPECT_TRUE(model.data(model.index(0), alg::TestResultListModel::TimedOutRole).toBool());
+  EXPECT_TRUE(model.data(model.index(1), alg::TestResultListModel::CrashedRole).toBool());
+  EXPECT_EQ(model.data(model.index(1), alg::TestResultListModel::ExitCodeRole).toInt(), 3);
 }
 
 TEST(CaseListModelTest, SetCasesExposesRoles) {
@@ -68,10 +101,25 @@ TEST(CaseListModelTest, SetCasesExposesRoles) {
   EXPECT_EQ(model.data(model.index(0), alg::CaseListModel::FileRole).toString(), "case_001");
   EXPECT_EQ(model.data(model.index(0), alg::CaseListModel::SourceRole).toString(), "sample");
   EXPECT_TRUE(model.data(model.index(0), alg::CaseListModel::EnabledRole).toBool());
-  EXPECT_TRUE(model.data(model.index(0), Qt::DisplayRole).toString().contains("示例"));
+  EXPECT_EQ(model.data(model.index(0), Qt::DisplayRole).toString(),
+            QStringLiteral("case_001 · 示例"));
   EXPECT_FALSE(model.data(model.index(1), alg::CaseListModel::EnabledRole).toBool());
-  EXPECT_TRUE(model.data(model.index(1), Qt::DisplayRole).toString().contains("[✗]"));
+  EXPECT_EQ(model.data(model.index(1), Qt::DisplayRole).toString(),
+            QStringLiteral("case_002 · 自定义 · 已停用"));
+  EXPECT_EQ(model.data(model.index(1), alg::CaseListModel::RunStatusRole).toInt(),
+            static_cast<int>(alg::CaseListModel::RunStatus::Disabled));
   EXPECT_EQ(model.caseAt(0).expectedOutput, "[0,1]");
+
+  alg::TestResult pass;
+  pass.caseIndex = 0;
+  pass.caseId = "case_001";
+  pass.passed = true;
+  pass.expected = "[0,1]";
+  pass.actual = "[0,1]";
+  model.setResults({pass});
+  EXPECT_EQ(model.data(model.index(0), alg::CaseListModel::RunStatusRole).toInt(),
+            static_cast<int>(alg::CaseListModel::RunStatus::Passed));
+  EXPECT_EQ(model.passedCount(), 1);
 }
 
 TEST(SubmissionListModelTest, SetRecordsExposesRoles) {

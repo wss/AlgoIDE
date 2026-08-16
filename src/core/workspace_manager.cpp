@@ -39,7 +39,29 @@ QByteArray readFile(const QString& path) {
 }
 
 QString nowIso() {
-  return QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzz+08:00"));
+  // 审计 M10：统一 UTC 时间戳（此前 +08:00 硬编码在非东八区系统产生错误时间）
+  return QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
+}
+
+// 随包运行时头 → 工作区：缺失或内容落后于随包副本时覆盖刷新。
+void refreshBundledHeader(const QString& dir, const QString& fileName) {
+#ifndef ALGOIDE_SOURCE_DIR
+#error "ALGOIDE_SOURCE_DIR 未定义（CMake 注入）"
+#endif
+  const QString target = dir + QLatin1Char('/') + fileName;
+  const QString bundled =
+      QString::fromUtf8(ALGOIDE_SOURCE_DIR) + QStringLiteral("/src/resources/") + fileName;
+  if (!QFileInfo::exists(bundled)) {
+    LOG_WARN("bundled {} not found: {}", fileName.toStdString(), bundled.toStdString());
+    return;
+  }
+  if (QFileInfo::exists(target) && readFile(target) == readFile(bundled)) return;
+  QFile::remove(target);
+  if (QFile::copy(bundled, target)) {
+    LOG_INFO("{} refreshed into workspace: {}", fileName.toStdString(), dir.toStdString());
+  } else {
+    LOG_WARN("{} refresh failed: {}", fileName.toStdString(), target.toStdString());
+  }
 }
 
 }  // namespace
@@ -83,6 +105,8 @@ Workspace WorkspaceManager::createWorkspace(const ProblemDetail& detail) {
       ws.questionId = detail.questionId;
       writeMetadata(ws);
     }
+    // 审计 E-F6：打开即刷新 last_open_at（最近打开时间，此前有列无写）
+    touchLastOpen(ws);
     writeSampleCase(ws, detail);
     prepareDriverFiles(dir, detail, &ws);
     return ws;
@@ -103,28 +127,14 @@ Workspace WorkspaceManager::createWorkspace(const ProblemDetail& detail) {
 
 // 选题驱动文件（TDD 6.4.2）：
 // - main.cpp 缺失或模板升级（且未被用户修改）时按签名确定性重生成；
-// - lc_support.h 为随包运行时头，按内容比对刷新（应用升级后驱动引用新 API 时
-//   同步更新，避免工作区残留旧副本导致编译失败）。
+// - lc_support.h / algoide_stl.h 为随包运行时头，按内容比对刷新（应用升级后
+//   避免工作区残留旧副本导致编译失败）。
 void WorkspaceManager::prepareDriverFiles(const QString& dir, const ProblemDetail& detail,
                                           Workspace* ws) const {
   if (!ws) return;
 
-#ifndef ALGOIDE_SOURCE_DIR
-#error "ALGOIDE_SOURCE_DIR 未定义（CMake 注入）"
-#endif
-  const QString lcTarget = dir + QStringLiteral("/lc_support.h");
-  const QString bundled =
-      QString::fromUtf8(ALGOIDE_SOURCE_DIR) + QStringLiteral("/src/resources/lc_support.h");
-  if (!QFileInfo::exists(bundled)) {
-    LOG_WARN("bundled lc_support.h not found: {}", bundled.toStdString());
-  } else if (!QFileInfo::exists(lcTarget) || readFile(lcTarget) != readFile(bundled)) {
-    QFile::remove(lcTarget);
-    if (QFile::copy(bundled, lcTarget)) {
-      LOG_INFO("lc_support.h refreshed into workspace: {}", dir.toStdString());
-    } else {
-      LOG_WARN("lc_support.h refresh failed: {}", lcTarget.toStdString());
-    }
-  }
+  refreshBundledHeader(dir, QStringLiteral("lc_support.h"));
+  refreshBundledHeader(dir, QStringLiteral("algoide_stl.h"));
 
   const QString mainPath = dir + QStringLiteral("/main.cpp");
   const alg::test_driver::GeneratedDriver driver =
@@ -273,6 +283,21 @@ int WorkspaceManager::workspaceDbId(const QString& problemId) const {
   return query.value(0).toInt();
 }
 
+void WorkspaceManager::touchLastOpen(const Workspace& ws) const {
+  if (!store_ || !store_->isOpen() || ws.problemId.isEmpty()) return;
+  QSqlQuery query(store_->database());
+  query.prepare(QStringLiteral("UPDATE workspace SET last_open_at = ? WHERE problem_id = ?"));
+  query.addBindValue(nowIso());
+  query.addBindValue(ws.problemId);
+  if (!query.exec())
+    LOG_WARN("workspace touch failed: {}", query.lastError().text().toStdString());
+}
+
+QString WorkspaceManager::metadataMode(const QString& titleSlug) const {
+  if (titleSlug.isEmpty()) return QString();
+  return fromMetadata(slugDir(titleSlug)).mode;
+}
+
 QString WorkspaceManager::cppStarterCode(const ProblemDetail& detail) {
   for (const CodeSnippet& snippet : detail.codeSnippets) {
     if (snippet.langSlug == QStringLiteral("cpp") || snippet.lang == QStringLiteral("C++")) {
@@ -298,10 +323,14 @@ bool WorkspaceManager::writeSampleCase(const Workspace& ws, const ProblemDetail&
     const QString outPath = base + QStringLiteral(".out");
     const QString metaPath = base + QStringLiteral(".meta.json");
 
-    // 用户自定义用例（source=custom）不干预；示例用例尊重停用态（disabled 时不重建 .in）。
+    // 用户自定义用例（source=custom）不干预；示例用例尊重停用态（disabled 时不重建 .in）；
+    // 已删除的示例用例（tombstone）不重建（审计：删除的示例用例重开不复活）。
     const QJsonObject meta =
         QJsonDocument::fromJson(readFile(metaPath)).object();
-    if (!meta.isEmpty() && meta.value("source").toString() != QStringLiteral("sample")) continue;
+    if (!meta.isEmpty() &&
+        (meta.value("source").toString() != QStringLiteral("sample") ||
+         meta.value("deleted").toBool()))
+      continue;
 
     // 期望输出为空时用解析结果回填（M3，AC-05）；停用用例也回填，启用后即可用。
     if (!QFileInfo::exists(outPath) || readFile(outPath).trimmed().isEmpty()) {
@@ -430,10 +459,22 @@ bool WorkspaceManager::saveCase(const Workspace& ws, const TestCase& c) {
 bool WorkspaceManager::deleteCase(const Workspace& ws, const QString& file) {
   if (file.isEmpty()) return false;
   const QString dir = testsDir(ws);
+  // 示例用例删除 → 写 tombstone（meta.json 保留 deleted:true），重开题目不复活；
+  // 自定义用例删除 → 全部清理。
+  const QString metaPath = dir + QStringLiteral("/") + file + QStringLiteral(".meta.json");
+  const QJsonObject meta = QJsonDocument::fromJson(readFile(metaPath)).object();
+  const bool wasSample = meta.value("source").toString() == QStringLiteral("sample");
   QFile::remove(dir + QStringLiteral("/") + file + QStringLiteral(".in"));
   QFile::remove(dir + QStringLiteral("/") + file + QStringLiteral(".in.disabled"));
   QFile::remove(dir + QStringLiteral("/") + file + QStringLiteral(".out"));
-  QFile::remove(dir + QStringLiteral("/") + file + QStringLiteral(".meta.json"));
+  if (wasSample) {
+    QJsonObject tomb{{"source", QStringLiteral("sample")},
+                     {"enabled", false},
+                     {"deleted", true}};
+    writeTextFile(metaPath, QJsonDocument(tomb).toJson(QJsonDocument::Indented));
+  } else {
+    QFile::remove(metaPath);
+  }
   deleteCaseRow(ws, file);
   return true;
 }

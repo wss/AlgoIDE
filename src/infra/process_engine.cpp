@@ -8,6 +8,8 @@
 #include <mutex>
 #include <utility>
 
+#include "infra/log_service.h"
+
 #ifdef Q_OS_WIN
 // clang-format off
 #include <windows.h>
@@ -34,13 +36,21 @@ QFuture<ProcessResult> ProcessEngine::run(const ProcessRequest& request) {
   if (state->jobHandle) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION jobInfo{};
     jobInfo.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-    SetInformationJobObject(static_cast<HANDLE>(state->jobHandle),
-                            JobObjectExtendedLimitInformation, &jobInfo, sizeof(jobInfo));
+    // 审计 M14：检查 SetInformationJobObject 返回值，失败时记录告警
+    if (!SetInformationJobObject(static_cast<HANDLE>(state->jobHandle),
+                                 JobObjectExtendedLimitInformation, &jobInfo, sizeof(jobInfo))) {
+      LOG_WARN("process engine: SetInformationJobObject failed (err={})", GetLastError());
+    }
     process->setCreateProcessArgumentsModifier([state](QProcess::CreateProcessArguments* args) {
-      if (state->jobHandle && args->processInformation->hProcess) {
-        AssignProcessToJobObject(static_cast<HANDLE>(state->jobHandle),
-                                 args->processInformation->hProcess);
-      }
+      if (!state->jobHandle || !args->processInformation->hProcess) return;
+      state->pid = static_cast<qint64>(args->processInformation->dwProcessId);
+      // 审计 M14：入 job 失败（如宿主已在不允许嵌套的 Job 中）→ 记录并启用 taskkill 兜底
+      state->jobAssigned =
+          AssignProcessToJobObject(static_cast<HANDLE>(state->jobHandle),
+                                   args->processInformation->hProcess) != 0;
+      if (!state->jobAssigned)
+        LOG_WARN("process engine: AssignProcessToJobObject failed (err={}), 将使用 taskkill 兜底",
+                 GetLastError());
     });
   }
 #endif
@@ -94,7 +104,22 @@ QFuture<ProcessResult> ProcessEngine::run(const ProcessRequest& request) {
     if (state->timedOut) return;
     state->timedOut = true;
 #ifdef Q_OS_WIN
-    if (state->jobHandle) TerminateJobObject(static_cast<HANDLE>(state->jobHandle), 1);
+    if (state->jobHandle && state->jobAssigned) {
+      TerminateJobObject(static_cast<HANDLE>(state->jobHandle), 1);
+    } else if (state->pid > 0) {
+      // 审计 M14：入 job 失败时的兜底——taskkill 整树终止（/T），不等待超过 5s
+      QProcess* killer = new QProcess(process);
+      killer->setProgram(QStringLiteral("taskkill"));
+      killer->setArguments({QStringLiteral("/PID"), QString::number(state->pid),
+                            QStringLiteral("/T"), QStringLiteral("/F")});
+      QObject::connect(killer, &QProcess::finished, killer, &QObject::deleteLater);
+      killer->start();
+      QTimer::singleShot(5000, killer, [killer]() {
+        if (killer->state() != QProcess::NotRunning) killer->kill();
+      });
+      LOG_WARN("process engine: job 分配失败，已用 taskkill /T /F 终止进程树 pid={}",
+               state->pid);
+    }
 #endif
     process->kill();  // 触发 finished → 以 timedOut 结算
     // 兜底：极端情况下 finished 未触发时直接结算（once_flag 保证只结算一次）。

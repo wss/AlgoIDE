@@ -296,12 +296,14 @@ TEST(WorkspaceManagerTest, GeneratesDriverAndCopiesLcSupport) {
   const auto ws = manager.createWorkspace(makeDetail("two-sum"));
   ASSERT_TRUE(ws.isValid());
 
-  // TDD 6.4.2：选题自动生成 main.cpp（签名驱动）+ 分发 lc_support.h
+  // TDD 6.4.2：选题自动生成 main.cpp（签名驱动）+ 分发 lc_support.h / algoide_stl.h
   const QString mainCpp = readFile(ws.path + "/main.cpp");
   EXPECT_TRUE(mainCpp.contains("lc::CaseReader"));
   EXPECT_TRUE(mainCpp.contains("twoSum"));
   EXPECT_TRUE(mainCpp.contains("#include \"solution.cpp\""));
   EXPECT_TRUE(QFileInfo::exists(ws.path + "/lc_support.h"));
+  EXPECT_TRUE(QFileInfo::exists(ws.path + "/algoide_stl.h"));
+  EXPECT_TRUE(readFile(ws.path + "/algoide_stl.h").contains("using namespace std"));
   EXPECT_EQ(ws.mode, "auto");
 }
 

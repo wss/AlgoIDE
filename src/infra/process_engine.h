@@ -50,6 +50,8 @@ class ProcessEngine : public QObject {
     QElapsedTimer timer;
 #ifdef Q_OS_WIN
     void* jobHandle = nullptr;
+    bool jobAssigned = false;  // 审计 M14：入 job 失败时用 taskkill 兜底
+    qint64 pid = 0;
 #endif
   };
 };

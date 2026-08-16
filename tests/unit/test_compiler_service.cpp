@@ -89,6 +89,41 @@ TEST(CompilerServiceTest, ReportsCompileErrors) {
   EXPECT_GE(result.errors.at(0).line, 1);
 }
 
+TEST(CompilerServiceTest, BuildsWithoutExplicitStlIncludes) {
+  alg::ToolchainManager toolchain;
+  if (toolchain.detect(candidates()).status != alg::ToolchainStatus::Ready)
+    GTEST_SKIP() << "当前环境没有可用 g++，跳过编译测试";
+
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  ASSERT_TRUE(QDir(dir.path()).mkpath("build"));
+  // 故意不写 #include：依赖 CompilerService -include algoide_stl.h
+  ASSERT_TRUE(writeFile(dir.filePath("solution.cpp"),
+                        "class Solution {\n"
+                        "public:\n"
+                        "    int sizeOf(vector<int>& a) { return (int)a.size(); }\n"
+                        "};\n"));
+  ASSERT_TRUE(writeFile(dir.filePath("main.cpp"),
+                        "#include \"solution.cpp\"\n"
+                        "int main() {\n"
+                        "  Solution s;\n"
+                        "  vector<int> a{1,2,3};\n"
+                        "  return s.sizeOf(a) == 3 ? 0 : 1;\n"
+                        "}\n"));
+
+  alg::ProcessEngine process;
+  alg::TaskExecutor executor;
+  alg::CompilerService compiler(&toolchain, &process, &executor);
+  QSignalSpy spy(&compiler, &alg::CompilerService::compileFinished);
+
+  compiler.build(dir.path());
+  ASSERT_TRUE(spy.wait(60000));
+  ASSERT_EQ(spy.count(), 1);
+  const auto result = spy.at(0).at(0).value<alg::BuildResult>();
+  EXPECT_TRUE(result.success) << result.stderrData.toStdString();
+  EXPECT_EQ(result.exitCode, 0);
+}
+
 TEST(CompilerServiceTest, ReportsMissingToolchain) {
   alg::ToolchainManager toolchain;  // 未 detect → compilerPath 为空
   alg::ProcessEngine process;

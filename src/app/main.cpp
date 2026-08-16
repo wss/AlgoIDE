@@ -7,14 +7,22 @@
 #endif
 
 #ifdef QT_DEBUG
-// 开发模式（Debug 构建）：把日志接到可见控制台，便于直接运行 exe 观察运行时行为。
-// 已有父控制台（如从终端启动）则挂接父控制台，否则分配新控制台窗口。
+// 开发模式（Debug 构建）：把日志接到可见控制台。
+// 已有父控制台则挂接，否则分配新窗口。输出码页设为 UTF-8，避免中文乱码。
 static void attachDevConsole() {
 #ifdef Q_OS_WIN
   if (AttachConsole(ATTACH_PARENT_PROCESS) || AllocConsole()) {
     FILE* fp = nullptr;
     freopen_s(&fp, "CONOUT$", "w", stdout);
     freopen_s(&fp, "CONOUT$", "w", stderr);
+    SetConsoleOutputCP(CP_UTF8);
+    SetConsoleCP(CP_UTF8);
+    HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+    if (out && out != INVALID_HANDLE_VALUE) {
+      DWORD mode = 0;
+      if (GetConsoleMode(out, &mode))
+        SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
+    }
   }
 #else
   Q_UNUSED(0);

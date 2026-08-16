@@ -23,7 +23,7 @@ void RunnerEngine::run(const QString& programPath, const QString& workingDirecto
   request.programPath = programPath;
   request.workingDirectory = workingDirectory;
   request.stdinData = stdinData;
-  request.timeoutMs = timeoutMs;
+  request.timeoutMs = timeoutMs > 0 ? timeoutMs : timeoutMs_;  // -1 → 默认/设置值
   request.args = dispatchArgs(stdinData, mode, manualMode) + extraArgs;
 
   auto* watcher = new QFutureWatcher<ProcessResult>(this);

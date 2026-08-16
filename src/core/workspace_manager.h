@@ -39,6 +39,10 @@ class WorkspaceManager {
   Workspace createWorkspace(const ProblemDetail& detail);
   bool openWorkspace(const QString& titleSlug, Workspace* out) const;
 
+  // Manual Mode 标记（TDD 6.4.5）：读 metadata.json mode，供 UI 顶部横幅展示；
+  // 无 metadata 时返回空串（调用方按 auto 处理）。
+  QString metadataMode(const QString& titleSlug) const;
+
   QString solutionPath(const Workspace& ws) const;
   QString testsDir(const Workspace& ws) const;
   QString buildDir(const Workspace& ws) const;
@@ -63,10 +67,12 @@ class WorkspaceManager {
   Workspace fromMetadata(const QString& dir) const;
   Workspace makeWorkspace(const ProblemDetail& detail, const QString& dir) const;
   bool upsertRow(const Workspace& ws) const;
+  // 审计 E-F6：打开工作区时刷新 last_open_at
+  void touchLastOpen(const Workspace& ws) const;
   static QString cppStarterCode(const ProblemDetail& detail);
   bool writeSampleCase(const Workspace& ws, const ProblemDetail& detail) const;
   // 选题驱动文件（TDD 6.4.2）：main.cpp 缺失时按签名生成（不覆盖用户手写），
-  // lc_support.h 缺失时从随包资源复制；mode（auto/manual）变化时回写 metadata。
+  // lc_support.h / algoide_stl.h 缺失或落后时从随包资源刷新；mode 变化时回写 metadata。
   void prepareDriverFiles(const QString& dir, const ProblemDetail& detail, Workspace* ws) const;
   void syncCaseRow(const Workspace& ws, const TestCase& c) const;
   void deleteCaseRow(const Workspace& ws, const QString& file) const;

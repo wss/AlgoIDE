@@ -28,6 +28,7 @@ const char* kSchemaStatements[] = {
     "CREATE TABLE IF NOT EXISTS problem_cache ("
     " id                    TEXT PRIMARY KEY,"
     " title                 TEXT NOT NULL,"
+    " title_cn              TEXT,"
     " title_slug            TEXT NOT NULL,"
     " difficulty            TEXT,"
     " tags_json             TEXT,"
@@ -128,23 +129,46 @@ bool SqliteStore::exec(const QString& sql) {
   return true;
 }
 
+namespace {
+// ALTER 补列：旧库无此列时补上；新库建表已含该列，报 duplicate column 视为已迁移。
+bool addColumnIfMissing(QSqlQuery& query, const char* sql, const char* name) {
+  if (query.exec(QString::fromUtf8(sql))) return true;
+  const QString error = query.lastError().text();
+  if (error.contains(QStringLiteral("duplicate column"), Qt::CaseInsensitive)) return true;
+  LOG_ERROR("sqlite migrate failed ({}): {}", name, error.toStdString());
+  return false;
+}
+}  // namespace
+
 bool SqliteStore::migrate() {
   if (!exec(QStringLiteral("PRAGMA foreign_keys = ON"))) return false;
   for (const char* statement : kSchemaStatements) {
     if (!exec(QString::fromUtf8(statement))) return false;
   }
-  // M3 迁移：test_case 增加 file_name 列（tests/ 文件为权威存储，表为 UI 索引）。
-  // 旧库无此列 → ALTER 补列；新库建表已含该列，报 duplicate column 视为已迁移。
   QSqlQuery query(database());
-  if (!query.exec(QStringLiteral("ALTER TABLE test_case ADD COLUMN file_name TEXT NOT NULL DEFAULT ''"))) {
-    const QString error = query.lastError().text();
-    if (error.contains(QStringLiteral("duplicate column"), Qt::CaseInsensitive)) {
-      // 已迁移
-    } else {
-      LOG_ERROR("sqlite migrate failed (test_case.file_name): {}", error.toStdString());
-      return false;
-    }
-  }
+  // M3 迁移：test_case 增加 file_name 列（tests/ 文件为权威存储，表为 UI 索引）。
+  if (!addColumnIfMissing(query,
+                          "ALTER TABLE test_case ADD COLUMN file_name TEXT NOT NULL DEFAULT ''",
+                          "test_case.file_name"))
+    return false;
+  // M4 迁移：problem_cache 增加 title_cn 列（cn 站点中文标题，PRD 8.1 V1.4）。
+  // 旧行 title_cn 为空 → 回退显示英文标题；下次列表刷新时回填。
+  if (!addColumnIfMissing(query, "ALTER TABLE problem_cache ADD COLUMN title_cn TEXT",
+                          "problem_cache.title_cn"))
+    return false;
+  // M4.5 迁移：problem_cache 增加 status 列（AC/NOT_STARTED/TRIED，列表右侧 ✅ 已做标记）。
+  if (!addColumnIfMissing(query, "ALTER TABLE problem_cache ADD COLUMN status TEXT",
+                          "problem_cache.status"))
+    return false;
+  // 审计修复 M1：problem_cache 增加 question_id 列（真实 questionId，提交用；
+  // 旧行无该列 → NULL，读取时回退 frontendId 兼容历史缓存）。
+  if (!addColumnIfMissing(query, "ALTER TABLE problem_cache ADD COLUMN question_id TEXT",
+                          "problem_cache.question_id"))
+    return false;
+  // 审计修复 C#9：session 增加 username 列（离线启动时回显上次用户名）。
+  if (!addColumnIfMissing(query, "ALTER TABLE session ADD COLUMN username TEXT",
+                          "session.username"))
+    return false;
   // test_case 行唯一键：workspace_id + file_name（saveCase 的 upsert 冲突目标）
   if (!exec(QStringLiteral(
           "CREATE UNIQUE INDEX IF NOT EXISTS idx_test_case_ws_file"

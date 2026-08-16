@@ -36,7 +36,11 @@ class RunnerEngine : public QObject {
   explicit RunnerEngine(ProcessEngine* process, QObject* parent = nullptr);
 
   void run(const QString& programPath, const QString& workingDirectory, const QByteArray& stdinData,
-           RunMode mode, bool manualMode, int timeoutMs = 15000, const QStringList& extraArgs = {});
+           RunMode mode, bool manualMode, int timeoutMs = -1, const QStringList& extraArgs = {});
+
+  // 运行超时（毫秒）；设置页可调（TDD 6.11），-1 表示用默认 15s
+  void setTimeoutMs(int ms) { timeoutMs_ = ms; }
+  int timeoutMs() const { return timeoutMs_; }
 
   // 参数分发规则（TDD 6.7）：Run + 输入非空 + 非 Manual → --case；其余为空。
   static QStringList dispatchArgs(const QByteArray& stdinData, RunMode mode, bool manualMode);
@@ -46,6 +50,7 @@ class RunnerEngine : public QObject {
 
  private:
   ProcessEngine* process_ = nullptr;
+  int timeoutMs_ = 15000;  // 审计 H6/F7：集中为具名成员，设置页可调
 };
 
 }  // namespace alg
