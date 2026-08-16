@@ -74,13 +74,18 @@ AlgoIDE/
 3. spdlog / GoogleTest：可选执行 `pwsh -File third_party/fetch-deps.ps1` 拉到 `third_party/`；也可本机预编译或由 CMake FetchContent 兜底（详见 [third_party/README.md](third_party/README.md)）
 
 ```powershell
-# 进入 VS2022 x64 环境后配置（请改成你的 Qt / spdlog / Ninja 路径）
-cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S . -B build -G Ninja -DCMAKE_MAKE_PROGRAM=`"E:/Microsoft Visual Studio/2022/Enterprise/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe`" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=`"E:/CPPLibs/Qt/6.8.2/msvc2022_64;E:/CPPLibs/spdlog/release`" -DALGOIDE_BUILD_TESTS=ON"
+# 在 VS2022 x64 开发者环境中执行；将 <Qt> / <spdlog>（可选）换成你的安装路径
+# 若 PATH 上有其它 ninja，可加：-DCMAKE_MAKE_PROGRAM="<VS>/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe"
+cmake -S . -B build -G Ninja `
+  -DCMAKE_BUILD_TYPE=Debug `
+  -DCMAKE_PREFIX_PATH="<Qt>/6.8.2/msvc2022_64;<spdlog>/release" `
+  -DALGOIDE_BUILD_TESTS=ON
 
-cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake --build build"
+cmake --build build
 
 # 跑测试前把 Qt bin 加入 PATH，否则缺 DLL（0xc0000135）
-cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && set `"PATH=E:/CPPLibs/Qt/6.8.2/msvc2022_64/bin;%PATH%`" && ctest --test-dir build --output-on-failure"
+$env:PATH = "<Qt>/6.8.2/msvc2022_64/bin;$env:PATH"
+ctest --test-dir build --output-on-failure
 ```
 
 产物：`build/algoide.exe`。日常开发版本串为 `x.y.z-dev`；发版加 `-DALGOIDE_RELEASE=ON`。
@@ -103,7 +108,7 @@ CI：push / PR 走 `.github/workflows/ci.yml`；打 `v*` tag 走 release 工作�
 | [docs/AlgoIDE 产品需求文档（PRD）.md](docs/AlgoIDE%20产品需求文档（PRD）.md) | 范围、优先级、验收（AC）、ADR |
 | [docs/AlgoIDE 技术设计文档（TDD）.md](docs/AlgoIDE%20技术设计文档（TDD）.md) | 架构与模块设计 |
 | [docs/README.md](docs/README.md) | 文档目录索引 |
-| [AGENTS.md](AGENTS.md) | 协作约定、本机路径、勿踩坑清单 |
+| [AGENTS.md](AGENTS.md) | 协作约定、构建口径、勿踩坑清单 |
 
 ---
 

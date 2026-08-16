@@ -23,20 +23,28 @@
   - 用户代码 C++17、应用 C++20、Qt 6.8 LTS；GDB/MI 调试已落地（见 specs/plans）；Session 用 DPAPI。
 
 ## 本机构建（Windows）
-- 必须用与 Qt 预编译库 ABI 匹配的 MSVC 2022（Qt kit 为 `E:/CPPLibs/Qt/6.8.2/msvc2022_64`）。Qt WebEngine 在 Windows 只发行 MSVC 预编译库，MinGW kit 无 WebEngine，因此不要再切回 MinGW 构建。
-- 配置命令（先进入 VS2022 x64 开发环境；本机 build/ 缓存已把 CMAKE_MAKE_PROGRAM 显式指向 VS 自带 Ninja——PATH 里 D:\xlings 的 MinGW ninja 会挂起，重配缓存时务必带上该参数）：
+- 必须用与 Qt 预编译库 ABI 匹配的 **MSVC 2022**（kit 形如 `<Qt>/6.8.x/msvc2022_64`）。Qt WebEngine 在 Windows 只发行 MSVC 预编译库，MinGW kit 无 WebEngine，因此不要再切回 MinGW 构建。
+- 配置前先进入 VS2022 **x64** 开发者环境（「x64 Native Tools Command Prompt」，或手动 `call` 对应的 `vcvars64.bat`）。若 PATH 上另有 MinGW 的 `ninja`，请显式指定 VS 自带 Ninja，避免配置挂起：
   ```powershell
-  cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake -S . -B build -G Ninja -DCMAKE_MAKE_PROGRAM=`"E:/Microsoft Visual Studio/2022/Enterprise/Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe`" -DCMAKE_BUILD_TYPE=Debug -DCMAKE_PREFIX_PATH=`"E:/CPPLibs/Qt/6.8.2/msvc2022_64;E:/CPPLibs/spdlog/release`" -DALGOIDE_BUILD_TESTS=ON"
-  cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake --build build"
+  # 将 <Qt>、<spdlog>（可选）、<Ninja> 换成你本机路径
+  cmake -S . -B build -G Ninja `
+    -DCMAKE_MAKE_PROGRAM="<Ninja>/ninja.exe" `
+    -DCMAKE_BUILD_TYPE=Debug `
+    -DCMAKE_PREFIX_PATH="<Qt>/6.8.2/msvc2022_64;<spdlog>/release" `
+    -DALGOIDE_BUILD_TESTS=ON
+
+  cmake --build build
   ```
+  Ninja 常见位置：Visual Studio 安装目录下 `Common7/IDE/CommonExtensions/Microsoft/CMake/Ninja/ninja.exe`。未单独装 spdlog 时可只传 Qt 路径，或先执行 `pwsh -File third_party/fetch-deps.ps1`。
 - 登录可行性探测（QNAM 密码登录通道评估，TDD 6.1 实测结论：不可行）：`build\algoide-probe.exe --probe-login [--login-user u --login-pass p]`，输出 `probe-out/login_probe.json`（登录页客户端渲染无静态 csrfmiddlewaretoken + 内嵌阿里云验证码）。
-- 运行产物（algoide.exe / algoide_tests.exe）前需把 Qt 的 bin 加入 PATH，否则报 0xc0000135（DLL 缺失）：
+- 运行产物（algoide.exe / algoide_tests.exe）前需把 Qt 的 `bin` 加入 PATH，否则报 0xc0000135（DLL 缺失）：
   ```powershell
-  cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && set `"PATH=E:/CPPLibs/Qt/6.8.2/msvc2022_64/bin;%PATH%`" && ctest --test-dir build --output-on-failure"
+  $env:PATH = "<Qt>/6.8.2/msvc2022_64/bin;$env:PATH"
+  ctest --test-dir build --output-on-failure
   ```
 - 第三方依赖集中在 `third_party/README.md`（含上游 GitHub 链接与固定版本）。CMake 优先 `third_party/spdlog`、`third_party/googletest`，其次本机 `find_package`，再次 FetchContent。可用 `pwsh -File third_party/fetch-deps.ps1` 浅克隆。本机预编译 spdlog 是 MSVC 构建的，MSVC 下可直接使用；`WIN32 AND MINGW` 专属的选项清理与 `-USPDLOG_FWRITE_UNLOCKED` 仅对 MinGW 生效。
 - 构建目录统一为 `build/`（MSVC 基线，原 build-msvc 重命名）；历史 MinGW 构建目录与 2026-08-15 发现的 `build-msvc` 残留均已删除。
-- 打包（AC-01，`cmake/Packaging.cmake`）：`cmake --build build` 后 `cmake --build build --target package` 生成 ZIP 便携包；本机安装 Qt Installer Framework（`binarycreator`）时同时生成 IFW `.exe` 安装向导（组件 `com.algoide.app` + 可选 `com.algoide.toolchain`）。发版请 `-DALGOIDE_RELEASE=ON` 并固定 `-DALGOIDE_MINGW_ROOT=`。GitHub tag `v*` 走 `.github/workflows/release.yml` 上传 ZIP（CI 不出 IFW；安装包可本机打完后挂到同一 Release）。产品版本只在发版时改 `CMakeLists.txt` 的 `project(... VERSION ...)`。开发构建为 `x.y.z-dev`。
+- 打包（AC-01，`cmake/Packaging.cmake`）：`cmake --build build` 后 `cmake --build build --target package` 生成 ZIP 便携包；本机安装 Qt Installer Framework（`binarycreator`，或设环境变量 `QTIFWDIR`）时同时生成 IFW `.exe` 安装向导（组件 `com.algoide.app` + 可选 `com.algoide.toolchain`）。发版请 `-DALGOIDE_RELEASE=ON` 并固定 `-DALGOIDE_MINGW_ROOT=`。GitHub tag `v*` 走 `.github/workflows/release.yml` 上传 ZIP（CI 不出 IFW；安装包可本机打完后挂到同一 Release）。产品版本只在发版时改 `CMakeLists.txt` 的 `project(... VERSION ...)`。开发构建为 `x.y.z-dev`。
 
 ## 文档更新约定
 - 改 PRD/TDD 后同步版本号并追加"修订记录"表行（两文档头部均有该表）；新增技术决策按 TDD 15.4 记入 ADR 或 TDD。

@@ -9,14 +9,13 @@ namespace {
 
 QStringList candidateDirs() {
   QStringList dirs;
+  // 可选：ALGOIDE_TEST_GXX 指向 g++.exe 或其所在 bin
   const QString fromEnv = qEnvironmentVariable("ALGOIDE_TEST_GXX");
   if (!fromEnv.isEmpty())
     dirs << (fromEnv.endsWith(QStringLiteral("g++.exe"), Qt::CaseInsensitive) ? fromEnv : fromEnv);
   const QString path = qEnvironmentVariable("PATH");
   for (const QString& entry : path.split(';', Qt::SkipEmptyParts))
     dirs << QDir::fromNativeSeparators(entry.trimmed());
-  // 本机开发工具链（AGENTS.md）：与 Qt 预编译库 ABI 匹配的 MinGW。
-  dirs << QStringLiteral("E:/CPPLibs/Qt/Tools/mingw1310_64/bin");
   return dirs;
 }
 

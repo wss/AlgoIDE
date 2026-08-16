@@ -36,10 +36,10 @@ git clone --depth 1 --branch v1.16.0 https://github.com/google/googletest.git th
 2. 否则 `find_package`（`CMAKE_PREFIX_PATH` 本机预编译）
 3. 否则 `FetchContent` 下载同版本 zip（未克隆时 CI / 本机仍可编）
 
-本机 Qt + 预编译 spdlog 示例：
+本机 Qt + 预编译 spdlog 示例（路径按本机替换）：
 
 ```text
--DCMAKE_PREFIX_PATH="E:/CPPLibs/Qt/6.8.2/msvc2022_64;E:/CPPLibs/spdlog/release"
+-DCMAKE_PREFIX_PATH="<Qt>/6.8.2/msvc2022_64;<spdlog>/release"
 ```
 
 ## License 提示

@@ -80,9 +80,8 @@ if(_algoide_has_toolchain)
 endif()
 
 set(CPACK_GENERATOR "ZIP")
-file(GLOB _algoide_ifw_bins
-  "C:/Qt/Tools/QtInstallerFramework/*/bin"
-  "E:/CPPLibs/Qt/Tools/QtInstallerFramework/*/bin")
+# 探测 Qt IFW：优先 QTIFWDIR；再扫常见默认安装前缀（无个人盘符）。
+file(GLOB _algoide_ifw_bins "C:/Qt/Tools/QtInstallerFramework/*/bin")
 find_program(ALGOIDE_BINARYCREATOR NAMES binarycreator binarycreator.exe
   HINTS
     "$ENV{QTIFWDIR}/bin"

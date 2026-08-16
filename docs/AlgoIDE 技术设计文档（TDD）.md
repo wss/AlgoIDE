@@ -595,7 +595,7 @@ namespace lc {
 检测结果样例：
 
 ```text
-ToolchainStatus { found: true, version: "12.2.0", path: "C:/AlgoIDE/toolchains/mingw/bin" }
+ToolchainStatus { found: true, version: "12.2.0", path: "<install>/toolchains/mingw/bin" }
 ```
 
 ---

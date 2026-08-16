@@ -21,10 +21,16 @@ bool writeFile(const QString& path, const QString& content) {
 
 QStringList candidates() {
   QStringList dirs;
+  const QString fromEnv = qEnvironmentVariable("ALGOIDE_TEST_GXX");
+  if (!fromEnv.isEmpty()) {
+    if (fromEnv.endsWith(QStringLiteral("g++.exe"), Qt::CaseInsensitive))
+      dirs << QFileInfo(fromEnv).absolutePath();
+    else
+      dirs << fromEnv;
+  }
   const QString path = qEnvironmentVariable("PATH");
   for (const QString& entry : path.split(';', Qt::SkipEmptyParts))
     dirs << QDir::fromNativeSeparators(entry.trimmed());
-  dirs << QStringLiteral("E:/CPPLibs/Qt/Tools/mingw1310_64/bin");
   return dirs;
 }
 

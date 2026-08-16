@@ -189,7 +189,9 @@ Light 对称：边框/文字用 light token。
 - [ ] **Step 1: MSVC 构建 + 相关测试**
 
 ```powershell
-cmd /c "call `"E:\Microsoft Visual Studio\2022\Enterprise\VC\Auxiliary\Build\vcvars64.bat`" && cmake --build build && set `"PATH=E:/CPPLibs/Qt/6.8.2/msvc2022_64/bin;%PATH%`" && ctest --test-dir build --output-on-failure -R `"LoginWidget|Problem`""
+# 在 VS2022 x64 开发者环境中；$env:PATH 需含 Qt msvc2022_64/bin
+cmake --build build
+ctest --test-dir build --output-on-failure -R "LoginWidget|Problem"
 ```
 
 - [ ] **Step 2: 手工验收清单（对照 spec §6）**
