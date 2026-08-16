@@ -31,6 +31,10 @@ FindBar::FindBar(QWidget* parent) : QWidget(parent) {
   caseCheck_->setToolTip(tr("区分大小写"));
   layout->addWidget(caseCheck_);
 
+  wholeWordCheck_ = new QCheckBox(tr("全词"), this);
+  wholeWordCheck_->setToolTip(tr("全词匹配（仅命中完整单词）"));
+  layout->addWidget(wholeWordCheck_);
+
   prevButton_ = new QPushButton(tr("上一个"), this);
   nextButton_ = new QPushButton(tr("下一个"), this);
   replaceButton_ = new QPushButton(tr("替换"), this);
@@ -49,18 +53,21 @@ FindBar::FindBar(QWidget* parent) : QWidget(parent) {
   layout->addWidget(closeButton_);
 
   connect(nextButton_, &QPushButton::clicked, this, [this]() {
-    emit findRequested(findEdit_->text(), caseCheck_->isChecked(), true);
+    emit findRequested(findEdit_->text(), caseCheck_->isChecked(), wholeWordCheck_->isChecked(),
+                       true);
   });
   connect(prevButton_, &QPushButton::clicked, this, [this]() {
-    emit findRequested(findEdit_->text(), caseCheck_->isChecked(), false);
+    emit findRequested(findEdit_->text(), caseCheck_->isChecked(), wholeWordCheck_->isChecked(),
+                       false);
   });
   connect(findEdit_, &QLineEdit::returnPressed, nextButton_, &QPushButton::click);
   connect(replaceButton_, &QPushButton::clicked, this, [this]() {
-    emit replaceCurrentRequested(findEdit_->text(), replaceEdit_->text(),
-                                 caseCheck_->isChecked());
+    emit replaceCurrentRequested(findEdit_->text(), replaceEdit_->text(), caseCheck_->isChecked(),
+                                 wholeWordCheck_->isChecked());
   });
   connect(replaceAllButton_, &QPushButton::clicked, this, [this]() {
-    emit replaceAllRequested(findEdit_->text(), replaceEdit_->text(), caseCheck_->isChecked());
+    emit replaceAllRequested(findEdit_->text(), replaceEdit_->text(), caseCheck_->isChecked(),
+                             wholeWordCheck_->isChecked());
   });
   connect(closeButton_, &QPushButton::clicked, this, &FindBar::close);
 
@@ -95,9 +102,11 @@ void FindBar::keyPressEvent(QKeyEvent* event) {
   }
   if (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter) {
     if (event->modifiers() & Qt::ShiftModifier) {
-      emit findRequested(findEdit_->text(), caseCheck_->isChecked(), false);
+      emit findRequested(findEdit_->text(), caseCheck_->isChecked(), wholeWordCheck_->isChecked(),
+                         false);
     } else {
-      emit findRequested(findEdit_->text(), caseCheck_->isChecked(), true);
+      emit findRequested(findEdit_->text(), caseCheck_->isChecked(), wholeWordCheck_->isChecked(),
+                         true);
     }
     event->accept();
     return;

@@ -164,3 +164,155 @@ TEST(CppCompletionEngine, ExactCasePrefixBeatsCaseInsensitive) {
   ASSERT_EQ(result.size(), 2);
   EXPECT_EQ(result[0].text, QStringLiteral("vector"));
 }
+
+// ============================ 代码片段（M4 补全增强） ============================
+
+TEST(CppCompletionEngine, ForiSnippetWithCursorOffset) {
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(QStringLiteral("fori"), 4);
+  ASSERT_FALSE(candidates.isEmpty());
+  const CompletionCandidate& c = candidates.first();
+  EXPECT_EQ(c.kind, QStringLiteral("snippet"));
+  EXPECT_EQ(c.display, QStringLiteral("fori"));
+  EXPECT_TRUE(c.text.startsWith(QStringLiteral("for (int i = 0; i < n; ++i) {")));
+  EXPECT_FALSE(c.text.contains(QStringLiteral("$0")));  // 占位符已被移除
+  EXPECT_GT(c.cursorOffset, 0);                         // 光标落在循环体
+}
+
+TEST(CppCompletionEngine, LeetCodeStructSnippets) {
+  const QVector<CompletionCandidate> lnode =
+      CppCompletionEngine::complete(QStringLiteral("lnode"), 5);
+  ASSERT_FALSE(lnode.isEmpty());
+  EXPECT_EQ(lnode.first().kind, QStringLiteral("snippet"));
+  EXPECT_TRUE(lnode.first().text.contains(QStringLiteral("struct ListNode")));
+  EXPECT_TRUE(lnode.first().text.contains(QStringLiteral("next")));
+
+  const QVector<CompletionCandidate> tnode =
+      CppCompletionEngine::complete(QStringLiteral("tnode"), 5);
+  ASSERT_FALSE(tnode.isEmpty());
+  EXPECT_TRUE(tnode.first().text.contains(QStringLiteral("struct TreeNode")));
+  EXPECT_TRUE(tnode.first().text.contains(QStringLiteral("left")));
+  EXPECT_TRUE(tnode.first().text.contains(QStringLiteral("right")));
+}
+
+TEST(CppCompletionEngine, WhileSnippetReplacesPlainKeyword) {
+  // 同 display 的代码片段优先于关键字（neovim 习惯）：输入 while 只留一个片段候选
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(QStringLiteral("while"), 5);
+  int whileDisplayCount = 0;
+  for (const CompletionCandidate& c : candidates)
+    if (c.display == QStringLiteral("while")) ++whileDisplayCount;
+  EXPECT_EQ(whileDisplayCount, 1);
+  bool sawSnippet = false;
+  for (const CompletionCandidate& c : candidates)
+    if (c.display == QStringLiteral("while") && c.kind == QStringLiteral("snippet") &&
+        c.text.contains(QStringLiteral("while (cond)")))
+      sawSnippet = true;
+  EXPECT_TRUE(sawSnippet);
+}
+
+TEST(CppCompletionEngine, IfKeywordAndIfsSnippetCoexist) {
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(QStringLiteral("if"), 2);
+  EXPECT_TRUE(contains(candidates, QStringLiteral("if")));  // 关键字
+  bool sawSnippet = false;
+  for (const CompletionCandidate& c : candidates)
+    if (c.display == QStringLiteral("ifs") && c.kind == QStringLiteral("snippet")) sawSnippet = true;
+  EXPECT_TRUE(sawSnippet);
+}
+
+// ============================ 库函数 / 成员扩充 ============================
+
+TEST(CppCompletionEngine, LibraryFunctionsWithHeaderDetail) {
+  const QVector<CompletionCandidate> sqrtCandidates =
+      CppCompletionEngine::complete(QStringLiteral("sqr"), 3);
+  bool sawSqrt = false;
+  for (const CompletionCandidate& c : sqrtCandidates)
+    if (c.text == QStringLiteral("sqrt") && c.detail == QStringLiteral("<cmath>")) sawSqrt = true;
+  EXPECT_TRUE(sawSqrt);
+
+  const QVector<CompletionCandidate> memsetCandidates =
+      CppCompletionEngine::complete(QStringLiteral("mems"), 4);
+  bool sawMemset = false;
+  for (const CompletionCandidate& c : memsetCandidates)
+    if (c.text == QStringLiteral("memset") && c.detail == QStringLiteral("<cstring>"))
+      sawMemset = true;
+  EXPECT_TRUE(sawMemset);
+}
+
+TEST(CppCompletionEngine, ExpandedStdMembers) {
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(QStringLiteral("std::nex"), 8);
+  EXPECT_TRUE(contains(candidates, QStringLiteral("next_permutation")));
+
+  const QVector<CompletionCandidate> clamp =
+      CppCompletionEngine::complete(QStringLiteral("std::cl"), 7);
+  EXPECT_TRUE(contains(clamp, QStringLiteral("clamp")));
+
+  const QVector<CompletionCandidate> stoi =
+      CppCompletionEngine::complete(QStringLiteral("std::sto"), 8);
+  EXPECT_TRUE(contains(stoi, QStringLiteral("stoi")));
+  EXPECT_TRUE(contains(stoi, QStringLiteral("stoll")));
+}
+
+TEST(CppCompletionEngine, ExpandedContainerMembers) {
+  const QString code = QStringLiteral("string s; s.sta");
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(code, code.size());
+  EXPECT_TRUE(contains(candidates, QStringLiteral("starts_with")));
+  EXPECT_TRUE(contains(candidates, QStringLiteral("starts_with")));
+
+  const QString code2 = QStringLiteral("vector<int> v; v.con");
+  const QVector<CompletionCandidate> candidates2 =
+      CppCompletionEngine::complete(code2, code2.size());
+  EXPECT_TRUE(contains(candidates2, QStringLiteral("contains")));
+}
+
+// ============================ 上下文抑制 / 模糊匹配 ============================
+
+TEST(CppCompletionEngine, SuppressedInsideLineComment) {
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(QStringLiteral("// ret"), 6);
+  EXPECT_TRUE(candidates.isEmpty());
+}
+
+TEST(CppCompletionEngine, SuppressedInsideBlockComment) {
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(QStringLiteral("/* ret */ int x;"), 6);
+  EXPECT_TRUE(candidates.isEmpty());
+}
+
+TEST(CppCompletionEngine, SuppressedInsideStringLiteral) {
+  const QString text = QStringLiteral("string s = \"ret\";");
+  // 光标位于字符串字面量 "ret" 内部（indexOf("ret")+2 = 'e' 之后）
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(text, text.indexOf(QStringLiteral("ret")) + 2);
+  EXPECT_TRUE(candidates.isEmpty());
+}
+
+TEST(CppCompletionEngine, NotSuppressedInCode) {
+  const QString text = QStringLiteral("int x; // 注释\nret");
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(text, text.size());
+  EXPECT_FALSE(candidates.isEmpty());
+  EXPECT_TRUE(contains(candidates, QStringLiteral("return")));
+}
+
+TEST(CppCompletionEngine, FuzzyMatchAppendsWhenNoExactHit) {
+  // "lob" 无精确前缀候选 → 子序列匹配 lower_bound 兜底
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(QStringLiteral("lob"), 3);
+  bool sawFuzzy = false;
+  for (const CompletionCandidate& c : candidates)
+    if (c.text == QStringLiteral("lower_bound") && c.detail.contains(QStringLiteral("模糊")))
+      sawFuzzy = true;
+  EXPECT_TRUE(sawFuzzy);
+}
+
+TEST(CppCompletionEngine, FuzzyNotTriggeredForShortPrefix) {
+  // 前缀 <3 字符不启用模糊：'so' 精确前缀已有 sort 等，不应混入子序列候选
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(QStringLiteral("so"), 2);
+  for (const CompletionCandidate& c : candidates)
+    EXPECT_FALSE(c.detail.contains(QStringLiteral("模糊")));
+}

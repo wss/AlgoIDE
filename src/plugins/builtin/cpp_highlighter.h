@@ -15,7 +15,9 @@ class CppHighlighter : public QSyntaxHighlighter {
  public:
   explicit CppHighlighter(QTextDocument* document);
 
-  // 重新读取主题调色板（主题切换时由编辑器调用，随后 rehighlight）。
+ public slots:
+  // 重新读取主题调色板（主题切换时由编辑器经 QMetaObject::invokeMethod 调用，
+  // 因此必须注册进元对象系统——声明为 slot 后 indexOfMethod/invokeMethod 才能命中）。
   void reloadColors();
 
  protected:

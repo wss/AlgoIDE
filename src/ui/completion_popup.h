@@ -17,24 +17,29 @@ class CompletionListModel : public QAbstractListModel {
  public:
   enum Roles {
     TextRole = Qt::UserRole + 1,
-    DisplayRole,  // 展示文本
-    KindRole,     // keyword/type/function/variable/member/constant
-    DetailRole,   // 右侧灰字
+    DisplayRole,       // 展示文本
+    KindRole,          // snippet/keyword/type/function/variable/member/constant
+    DetailRole,        // 右侧灰字
+    PrefixLenRole,     // 展示文本中已输入前缀的长度（加粗渲染）
+    CursorOffsetRole,  // 接受后光标偏移（-1 = 文本末尾）
   };
 
   explicit CompletionListModel(QObject* parent = nullptr);
 
-  void setCandidates(QVector<alg::editor::CompletionCandidate> candidates);
+  // prefixLen：当前输入前缀长度（-1 = 不高亮前缀）
+  void setCandidates(QVector<alg::editor::CompletionCandidate> candidates, int prefixLen = -1);
 
   int rowCount(const QModelIndex& parent = QModelIndex()) const override;
   QVariant data(const QModelIndex& index, int role) const override;
   QString textAt(int row) const;
+  int cursorOffsetAt(int row) const;
 
  private:
   QVector<alg::editor::CompletionCandidate> candidates_;
+  int prefixLen_ = -1;
 };
 
-// 补全候选绘制：文本 + kind 徽标（语义色）+ detail 灰字右对齐。
+// 补全候选绘制：左侧 kind 色块字母 + 主文本（前缀加粗）+ 右侧灰字 meta（无描边框）。
 class CompletionItemDelegate : public QStyledItemDelegate {
   Q_OBJECT
 
@@ -55,10 +60,12 @@ class CompletionPopup : public QWidget {
  public:
   explicit CompletionPopup(QWidget* editor);
 
-  void setCandidates(const QVector<alg::editor::CompletionCandidate>& candidates);
+  void setCandidates(const QVector<alg::editor::CompletionCandidate>& candidates,
+                     int prefixLen = -1);
   void selectFirst();
   void selectNext(int delta);  // +1 下 / -1 上
   QString currentText() const;
+  int currentCursorOffset() const;  // 接受后光标偏移（-1 = 文本末尾）
   bool hasCandidates() const;
   int visibleRows() const;
   void refreshTheme();

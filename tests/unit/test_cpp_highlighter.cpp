@@ -112,6 +112,12 @@ TEST_F(CppHighlighterTest, HandlesMultiLineComment) {
   EXPECT_TRUE(hasFormatWithColor(second, 0, closePos + 2, alg::theme::syntaxComment()));
 }
 
+TEST_F(CppHighlighterTest, ReloadColorsIsInvokableViaMetaObject) {
+  // H4：reloadColors 必须注册进元对象系统，编辑器才能经 QMetaObject::invokeMethod 命中。
+  const QMetaObject* mo = highlighter_->metaObject();
+  EXPECT_GE(mo->indexOfMethod("reloadColors()"), 0);
+}
+
 TEST_F(CppHighlighterTest, ReloadColorsFollowsTheme) {
   setCode(QStringLiteral("return 1;"));
   alg::theme::setMode(alg::theme::Mode::Light);

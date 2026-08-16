@@ -26,10 +26,11 @@ class FindBar : public QWidget {
   void setMatchStatus(int current, int total);
 
  signals:
-  void findRequested(const QString& text, bool caseSensitive, bool forward);
+  void findRequested(const QString& text, bool caseSensitive, bool wholeWord, bool forward);
   void replaceCurrentRequested(const QString& text, const QString& replacement,
-                               bool caseSensitive);
-  void replaceAllRequested(const QString& text, const QString& replacement, bool caseSensitive);
+                               bool caseSensitive, bool wholeWord);
+  void replaceAllRequested(const QString& text, const QString& replacement, bool caseSensitive,
+                           bool wholeWord);
   void closeRequested();
 
  protected:
@@ -39,6 +40,7 @@ class FindBar : public QWidget {
   QLineEdit* findEdit_ = nullptr;
   QLineEdit* replaceEdit_ = nullptr;
   QCheckBox* caseCheck_ = nullptr;
+  QCheckBox* wholeWordCheck_ = nullptr;
   QLabel* statusLabel_ = nullptr;
   QPushButton* prevButton_ = nullptr;
   QPushButton* nextButton_ = nullptr;

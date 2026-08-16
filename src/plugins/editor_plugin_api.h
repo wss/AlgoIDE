@@ -46,8 +46,11 @@ Q_DECLARE_OPERATORS_FOR_FLAGS(Capabilities)
 struct CompletionCandidate {
   QString text;     // 接受后插入的文本
   QString display;  // 弹出菜单展示文本（默认与 text 相同）
-  QString kind;     // keyword / type / function / variable / member / constant / snippet
+  QString kind;     // snippet / keyword / type / function / variable / member / constant
   QString detail;   // 右侧灰字说明（可为空）
+  // 接受后光标相对插入起点的偏移（-1 = 光标停在文本末尾）。
+  // 代码片段用占位符 $0 在模板中标记最终光标位置（引擎计算并移除）。
+  int cursorOffset = -1;
 
   bool operator==(const CompletionCandidate& other) const {
     return text == other.text && kind == other.kind;

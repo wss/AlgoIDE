@@ -12,15 +12,17 @@ namespace alg::editor {
 namespace {
 
 constexpr int kMinDocumentWord = 3;  // 文档标识符最短长度（过短噪音大）
+constexpr int kMinFuzzyPrefix = 3;   // 前缀 ≥3 字符才启用模糊匹配（避免噪音）
 
-// kind → 排序权重（小者优先）：关键字 > 类型 > 常量 > 成员 > 函数 > 变量
+// kind → 排序权重（小者优先）：片段 > 关键字 > 类型 > 常量 > 成员 > 函数 > 变量
 int kindWeight(const QString& kind) {
-  if (kind == QLatin1String("keyword")) return 0;
-  if (kind == QLatin1String("type")) return 1;
-  if (kind == QLatin1String("constant")) return 2;
-  if (kind == QLatin1String("member")) return 3;
-  if (kind == QLatin1String("function")) return 4;
-  return 5;  // variable / snippet / 未知
+  if (kind == QLatin1String("snippet")) return 0;
+  if (kind == QLatin1String("keyword")) return 1;
+  if (kind == QLatin1String("type")) return 2;
+  if (kind == QLatin1String("constant")) return 3;
+  if (kind == QLatin1String("member")) return 4;
+  if (kind == QLatin1String("function")) return 5;
+  return 6;  // variable / 未知
 }
 
 bool candidateLess(const CompletionCandidate& a, const CompletionCandidate& b,
@@ -36,9 +38,13 @@ bool candidateLess(const CompletionCandidate& a, const CompletionCandidate& b,
 }
 
 void pushUnique(QVector<CompletionCandidate>& out, const CompletionCandidate& c) {
-  // 同文本去重：kind 权重更小者胜出（如关键字覆盖文档同名标识符）。
+  // 同文本去重：kind 权重更小者胜出（如关键字覆盖文档同名标识符）；
+  // 代码片段与关键字/标识符同 display 时（如 while），片段优先（neovim 习惯）。
   for (CompletionCandidate& existing : out) {
-    if (existing.text == c.text) {
+    const bool sameText = existing.text == c.text;
+    const bool sameDisplay = existing.display == c.display;
+    if (sameText || (sameDisplay && (c.kind == QLatin1String("snippet") ||
+                                     existing.kind == QLatin1String("snippet")))) {
       if (kindWeight(c.kind) < kindWeight(existing.kind)) existing = c;
       return;
     }
@@ -48,6 +54,61 @@ void pushUnique(QVector<CompletionCandidate>& out, const CompletionCandidate& c)
 
 bool isIdentifierChar(QChar ch) {
   return ch.isLetterOrNumber() || ch == QLatin1Char('_');
+}
+
+// 前缀是否为 display 的子序列（大小写不敏感）——模糊匹配兜底
+bool isSubsequence(const QString& prefix, const QString& display) {
+  int p = 0;
+  for (int i = 0; i < display.size() && p < prefix.size(); ++i) {
+    if (display.at(i).toLower() == prefix.at(p).toLower()) ++p;
+  }
+  return p == prefix.size();
+}
+
+// 光标是否处于注释/字符串内（此时不应给出补全，neovim 行为一致）。
+// 线性扫描到光标位置，跟踪 // 注释、/* */ 块注释、双引号/单引号字符串状态。
+bool isInsideStringOrComment(const QString& text, int cursorPos) {
+  const int pos = qBound(0, cursorPos, text.size());
+  enum State { Code, LineComment, BlockComment, String, CharLiteral };
+  State state = Code;
+  QChar stringQuote;
+  for (int i = 0; i < pos; ++i) {
+    const QChar ch = text.at(i);
+    const QChar next = i + 1 < text.size() ? text.at(i + 1) : QChar();
+    switch (state) {
+      case Code:
+        if (ch == QLatin1Char('/') && next == QLatin1Char('/')) {
+          state = LineComment;
+          ++i;
+        } else if (ch == QLatin1Char('/') && next == QLatin1Char('*')) {
+          state = BlockComment;
+          ++i;
+        } else if (ch == QLatin1Char('"') || ch == QLatin1Char('\'')) {
+          state = ch == QLatin1Char('"') ? String : CharLiteral;
+          stringQuote = ch;
+        }
+        break;
+      case LineComment:
+        if (ch == QLatin1Char('\n')) state = Code;
+        break;
+      case BlockComment:
+        if (ch == QLatin1Char('*') && next == QLatin1Char('/')) {
+          state = Code;
+          ++i;
+        }
+        break;
+      case String:
+      case CharLiteral:
+        if (ch == QLatin1Char('\\')) {
+          ++i;  // 转义字符
+        } else if (ch == stringQuote) {
+          state = Code;
+        }
+        break;
+    }
+  }
+  return state == LineComment || state == BlockComment || state == String ||
+         state == CharLiteral;
 }
 
 }  // namespace
@@ -86,18 +147,50 @@ CppCompletionEngine::Context CppCompletionEngine::analyzeContext(const QString& 
 
 QVector<CompletionCandidate> CppCompletionEngine::complete(const QString& fullText,
                                                            int cursorPos, int limit) {
+  // 注释/字符串内不补全（neovim 行为一致），避免噪音
+  if (isInsideStringOrComment(fullText, cursorPos)) return {};
+
   const Context ctx = analyzeContext(fullText, cursorPos);
   const QString prefix = ctx.prefix;
 
   QVector<CompletionCandidate> candidates;
 
+  // 注意：这里不按前缀预过滤——全部候选进池，由 filterAndSort 统一做
+  // 严格前缀匹配 + 模糊（子序列）兜底（M4 补全增强）。
   const auto addTable = [&](const QStringList& table, const QString& kind) {
     for (const QString& word : table) {
-      if (!word.startsWith(prefix, Qt::CaseInsensitive)) continue;
       CompletionCandidate c;
       c.text = word;
       c.display = word;
       c.kind = kind;
+      pushUnique(candidates, c);
+    }
+  };
+
+  const auto addSnippets = [&]() {
+    for (const cpp::SnippetDef& s : cpp::snippets()) {
+      CompletionCandidate c;
+      c.text = s.text;
+      c.display = s.trigger;
+      c.kind = QStringLiteral("snippet");
+      c.detail = s.detail;
+      // $0 占位符 → 接受后光标位置（编辑器按 offset 定位）
+      const int marker = c.text.indexOf(QStringLiteral("$0"));
+      if (marker >= 0) {
+        c.text.remove(marker, 2);
+        c.cursorOffset = marker;
+      }
+      pushUnique(candidates, c);
+    }
+  };
+
+  const auto addLibrary = [&]() {
+    for (const auto& [name, header] : cpp::libraryFunctions()) {
+      CompletionCandidate c;
+      c.text = name;
+      c.display = name;
+      c.kind = QStringLiteral("function");
+      c.detail = header;
       pushUnique(candidates, c);
     }
   };
@@ -132,27 +225,18 @@ QVector<CompletionCandidate> CppCompletionEngine::complete(const QString& fullTe
       }
     }
     // 文档标识符也可作为成员兜底（结构体成员 / 全局函数名）
-    for (const CompletionCandidate& c : collectFromDocument(fullText)) {
-      if (!c.text.startsWith(prefix, Qt::CaseInsensitive)) continue;
-      pushUnique(candidates, c);
-    }
+    for (const CompletionCandidate& c : collectFromDocument(fullText)) pushUnique(candidates, c);
   } else {
-    // 普通前缀：关键字 / 类型 / 常量 / 文档标识符
+    // 普通前缀：代码片段 / 关键字 / 类型 / 常量 / 库函数 / 文档标识符
+    addSnippets();
     addTable(cpp::keywords(), QStringLiteral("keyword"));
     addTable(cpp::types(), QStringLiteral("type"));
     addTable(cpp::constants(), QStringLiteral("constant"));
-    for (const CompletionCandidate& c : collectFromDocument(fullText)) {
-      if (!c.text.startsWith(prefix, Qt::CaseInsensitive)) continue;
-      pushUnique(candidates, c);
-    }
+    addLibrary();
+    for (const CompletionCandidate& c : collectFromDocument(fullText)) pushUnique(candidates, c);
   }
 
-  std::stable_sort(candidates.begin(), candidates.end(),
-                   [&prefix](const CompletionCandidate& a, const CompletionCandidate& b) {
-                     return candidateLess(a, b, prefix);
-                   });
-  if (candidates.size() > limit) candidates.resize(limit);
-  return candidates;
+  return filterAndSort(std::move(candidates), prefix, limit);
 }
 
 QVector<CompletionCandidate> CppCompletionEngine::filterAndSort(
@@ -166,6 +250,30 @@ QVector<CompletionCandidate> CppCompletionEngine::filterAndSort(
                    [&prefix](const CompletionCandidate& a, const CompletionCandidate& b) {
                      return candidateLess(a, b, prefix);
                    });
+
+  // 模糊匹配兜底：精确前缀候选不足时，把"前缀为 display 子序列"的候选排在尾部
+  // （neovim 风格；前缀 ≥3 字符才启用，detail 标注"模糊"）。
+  if (prefix.size() >= kMinFuzzyPrefix && result.size() < limit) {
+    const int exactCount = result.size();
+    for (const CompletionCandidate& c : candidates) {
+      if (result.size() >= limit) break;
+      if (c.display.startsWith(prefix, Qt::CaseInsensitive)) continue;
+      if (!isSubsequence(prefix, c.display)) continue;
+      bool already = false;
+      for (int i = 0; i < exactCount; ++i) {
+        if (result.at(i).text == c.text) {
+          already = true;
+          break;
+        }
+      }
+      if (already) continue;
+      CompletionCandidate fuzzy = c;
+      fuzzy.detail = fuzzy.detail.isEmpty() ? QStringLiteral("模糊")
+                                            : fuzzy.detail + QStringLiteral(" · 模糊");
+      result << fuzzy;
+    }
+  }
+
   if (result.size() > limit) result.resize(limit);
   return result;
 }

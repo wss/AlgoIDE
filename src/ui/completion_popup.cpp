@@ -13,6 +13,7 @@ namespace alg {
 namespace {
 
 QColor kindColor(const QString& kind) {
+  if (kind == QLatin1String("snippet")) return theme::lineAccent();
   if (kind == QLatin1String("keyword")) return theme::syntaxKeyword();
   if (kind == QLatin1String("type")) return theme::syntaxType();
   if (kind == QLatin1String("function")) return theme::syntaxFunction();
@@ -21,13 +22,26 @@ QColor kindColor(const QString& kind) {
   return theme::text1();  // variable / 其他
 }
 
+// VS Code / VS 风格：左侧色块内单字母；右侧仅灰字，不再描边框。
+QString kindGlyph(const QString& kind) {
+  if (kind == QLatin1String("snippet")) return QStringLiteral("S");
+  if (kind == QLatin1String("keyword")) return QStringLiteral("K");
+  if (kind == QLatin1String("type")) return QStringLiteral("T");
+  if (kind == QLatin1String("function")) return QStringLiteral("f");
+  if (kind == QLatin1String("member")) return QStringLiteral("m");
+  if (kind == QLatin1String("constant")) return QStringLiteral("C");
+  if (kind == QLatin1String("variable")) return QStringLiteral("v");
+  return QStringLiteral("·");
+}
+
 QString kindLabel(const QString& kind) {
-  if (kind == QLatin1String("keyword")) return QStringLiteral("关键字");
-  if (kind == QLatin1String("type")) return QStringLiteral("类型");
-  if (kind == QLatin1String("function")) return QStringLiteral("函数");
-  if (kind == QLatin1String("member")) return QStringLiteral("成员");
-  if (kind == QLatin1String("constant")) return QStringLiteral("常量");
-  if (kind == QLatin1String("variable")) return QStringLiteral("变量");
+  if (kind == QLatin1String("snippet")) return QStringLiteral("snippet");
+  if (kind == QLatin1String("keyword")) return QStringLiteral("keyword");
+  if (kind == QLatin1String("type")) return QStringLiteral("type");
+  if (kind == QLatin1String("function")) return QStringLiteral("function");
+  if (kind == QLatin1String("member")) return QStringLiteral("member");
+  if (kind == QLatin1String("constant")) return QStringLiteral("constant");
+  if (kind == QLatin1String("variable")) return QStringLiteral("variable");
   return kind;
 }
 
@@ -37,9 +51,11 @@ QString kindLabel(const QString& kind) {
 
 CompletionListModel::CompletionListModel(QObject* parent) : QAbstractListModel(parent) {}
 
-void CompletionListModel::setCandidates(QVector<alg::editor::CompletionCandidate> candidates) {
+void CompletionListModel::setCandidates(QVector<alg::editor::CompletionCandidate> candidates,
+                                        int prefixLen) {
   beginResetModel();
   candidates_ = std::move(candidates);
+  prefixLen_ = prefixLen;
   endResetModel();
 }
 
@@ -60,6 +76,10 @@ QVariant CompletionListModel::data(const QModelIndex& index, int role) const {
       return c.kind;
     case DetailRole:
       return c.detail;
+    case PrefixLenRole:
+      return prefixLen_ >= 0 ? prefixLen_ : 0;
+    case CursorOffsetRole:
+      return c.cursorOffset;
     default:
       return {};
   }
@@ -70,6 +90,11 @@ QString CompletionListModel::textAt(int row) const {
   return candidates_.at(row).text;
 }
 
+int CompletionListModel::cursorOffsetAt(int row) const {
+  if (row < 0 || row >= candidates_.size()) return -1;
+  return candidates_.at(row).cursorOffset;
+}
+
 // ============================ CompletionItemDelegate ============================
 
 CompletionItemDelegate::CompletionItemDelegate(QObject* parent) : QStyledItemDelegate(parent) {}
@@ -77,9 +102,8 @@ CompletionItemDelegate::CompletionItemDelegate(QObject* parent) : QStyledItemDel
 void CompletionItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& option,
                                    const QModelIndex& index) const {
   painter->save();
-  painter->setRenderHint(QPainter::Antialiasing, false);
+  painter->setRenderHint(QPainter::TextAntialiasing, true);
 
-  // 背景（选中态）
   if (option.state & QStyle::State_Selected) {
     painter->fillRect(option.rect, theme::completionSelectedBg());
   } else {
@@ -89,49 +113,63 @@ void CompletionItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem
   const QString display = index.data(CompletionListModel::DisplayRole).toString();
   const QString kind = index.data(CompletionListModel::KindRole).toString();
   const QString detail = index.data(CompletionListModel::DetailRole).toString();
+  const int prefixLen = index.data(CompletionListModel::PrefixLenRole).toInt();
+  const QColor kc = kindColor(kind);
 
+  constexpr int kMargin = 8;
+  constexpr int kGlyph = 16;
+  constexpr int kGap = 8;
+
+  // 左侧色块字母（现代 IDE 惯例；硬边对齐瑞士风）
+  const int glyphY = option.rect.center().y() - kGlyph / 2;
+  const QRect glyphRect(option.rect.left() + kMargin, glyphY, kGlyph, kGlyph);
+  painter->fillRect(glyphRect, kc);
+  QFont glyphFont(QStringLiteral("Segoe UI"));
+  glyphFont.setPointSizeF(9.0);
+  glyphFont.setBold(true);
+  painter->setFont(glyphFont);
+  painter->setPen(theme::isDark() ? QColor(0x0A, 0x0A, 0x0A) : QColor(0xFA, 0xFA, 0xF8));
+  painter->drawText(glyphRect, Qt::AlignCenter, kindGlyph(kind));
+
+  // 右侧次要信息：有 detail 优先；否则 kind 英文灰字（无描边框）
+  QFont metaFont(QStringLiteral("Segoe UI"));
+  metaFont.setPointSizeF(8.5);
+  painter->setFont(metaFont);
+  const QString meta = detail.isEmpty() ? kindLabel(kind) : detail;
+  const int metaWidth = painter->fontMetrics().horizontalAdvance(meta);
+  const QRect metaRect(option.rect.right() - kMargin - metaWidth, option.rect.top(), metaWidth,
+                       option.rect.height());
+  painter->setPen(theme::text2());
+  painter->drawText(metaRect, Qt::AlignVCenter | Qt::AlignRight, meta);
+
+  // 主文本：前缀加粗高亮
   QFont mono(QStringLiteral("Cascadia Mono"));
   mono.setStyleHint(QFont::Monospace);
   mono.setPointSizeF(10.5);
+  QFont monoBold = mono;
+  monoBold.setBold(true);
 
-  const int margin = 8;
-  const int spacing = 10;
-
-  // kind 徽标（语义色小方块）
-  QFont kindFont(QStringLiteral("Segoe UI"));
-  kindFont.setPointSizeF(8.5);
-  painter->setFont(kindFont);
-  const QString kindText = kindLabel(kind);
-  const int kindWidth = painter->fontMetrics().horizontalAdvance(kindText) + 14;
-  const QRect kindRect(option.rect.right() - kindWidth - margin, option.rect.top(),
-                       kindWidth, option.rect.height());
-  const QColor kc = kindColor(kind);
-  painter->setPen(kc);
-  painter->drawText(kindRect, Qt::AlignVCenter | Qt::AlignRight, kindText);
-  painter->setPen(kc);
-  painter->drawRect(kindRect.adjusted(0, 8, 0, -8));
-
-  // 文本
+  const int textLeft = glyphRect.right() + kGap;
+  const int textRight = metaRect.left() - kGap;
+  const QRect textRect(textLeft, option.rect.top(), qMax(0, textRight - textLeft),
+                       option.rect.height());
+  painter->setFont(mono);
+  const QString elided =
+      painter->fontMetrics().elidedText(display, Qt::ElideRight, textRect.width());
+  const int shownPrefix = qBound(0, qMin(prefixLen, elided.size()), elided.size());
+  int x = textRect.left();
+  if (shownPrefix > 0) {
+    painter->setFont(monoBold);
+    painter->setPen(theme::syntaxKeyword());
+    const QString prefixPart = elided.left(shownPrefix);
+    painter->drawText(QRect(x, textRect.top(), textRect.width(), textRect.height()),
+                      Qt::AlignVCenter | Qt::AlignLeft, prefixPart);
+    x += painter->fontMetrics().horizontalAdvance(prefixPart);
+  }
   painter->setFont(mono);
   painter->setPen(theme::text0());
-  const QRect textRect(option.rect.left() + margin + 4, option.rect.top(),
-                       option.rect.width() - kindWidth - margin * 2 - spacing,
-                       option.rect.height());
-  painter->drawText(textRect, Qt::AlignVCenter | Qt::AlignLeft,
-                    painter->fontMetrics().elidedText(display, Qt::ElideRight,
-                                                      textRect.width()));
-
-  // detail 灰字（右侧）
-  if (!detail.isEmpty()) {
-    QFont detailFont(QStringLiteral("Segoe UI"));
-    detailFont.setPointSizeF(8.5);
-    painter->setFont(detailFont);
-    painter->setPen(theme::text2());
-    const int detailWidth = painter->fontMetrics().horizontalAdvance(detail);
-    const QRect detailRect(kindRect.left() - detailWidth - spacing, option.rect.top(),
-                           detailWidth, option.rect.height());
-    painter->drawText(detailRect, Qt::AlignVCenter | Qt::AlignRight, detail);
-  }
+  painter->drawText(QRect(x, textRect.top(), textRect.right() - x, textRect.height()),
+                    Qt::AlignVCenter | Qt::AlignLeft, elided.mid(shownPrefix));
 
   painter->restore();
 }
@@ -140,7 +178,7 @@ QSize CompletionItemDelegate::sizeHint(const QStyleOptionViewItem& option,
                                        const QModelIndex& index) const {
   Q_UNUSED(option);
   Q_UNUSED(index);
-  return QSize(120, 24);
+  return QSize(220, 26);
 }
 
 // ============================ CompletionPopup ============================
@@ -188,8 +226,9 @@ bool CompletionPopup::event(QEvent* e) {
   return QWidget::event(e);
 }
 
-void CompletionPopup::setCandidates(const QVector<alg::editor::CompletionCandidate>& candidates) {
-  model_->setCandidates(candidates);
+void CompletionPopup::setCandidates(const QVector<alg::editor::CompletionCandidate>& candidates,
+                                    int prefixLen) {
+  model_->setCandidates(candidates, prefixLen);
 }
 
 void CompletionPopup::selectFirst() {
@@ -210,6 +249,10 @@ void CompletionPopup::selectNext(int delta) {
 
 QString CompletionPopup::currentText() const {
   return model_->textAt(list_->currentIndex().row());
+}
+
+int CompletionPopup::currentCursorOffset() const {
+  return model_->cursorOffsetAt(list_->currentIndex().row());
 }
 
 bool CompletionPopup::hasCandidates() const {

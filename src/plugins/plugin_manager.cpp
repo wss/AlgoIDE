@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QDirIterator>
+#include <QJsonObject>
 #include <QPluginLoader>
 
 #include <algorithm>
@@ -98,12 +99,35 @@ bool PluginManager::loadPluginFile(const QString& path) {
     delete loader;
     return false;
   }
+  // IID 校验：元数据 "IID" 必须与编辑器插件 IID 一致，避免误载无关 Qt 插件。
+  const QJsonObject meta = loader->metaData();
+  const QString iid = meta.value(QLatin1String("IID")).toString();
+  if (iid != QLatin1String(kEditorPluginIid)) {
+    const QString actual = iid.isEmpty() ? QStringLiteral("(无)") : iid;
+    loadErrors_ << tr("%1：插件 IID 不匹配（期望 %2，实际 %3）")
+                       .arg(path, QLatin1String(kEditorPluginIid), actual);
+    LOG_WARN("editor plugin IID mismatch: {} (IID={})", path.toStdString(), iid.toStdString());
+    loader->unload();
+    delete loader;
+    return false;
+  }
   auto* plugin = qobject_cast<IEditorPlugin*>(instance);
   if (!plugin) {
     loadErrors_ << tr("%1：不是有效的编辑器插件（缺少 IEditorPlugin 接口）").arg(path);
     loader->unload();
     delete loader;
     return false;
+  }
+  // 重复 pluginId：同名插件只加载首个，其余告警跳过（防止跨目录重复分发）。
+  const QString id = plugin->pluginId();
+  for (const Entry& e : entries_) {
+    if (e.plugin && e.plugin->pluginId() == id) {
+      loadErrors_ << tr("%1：插件 ID 重复（%2），已跳过").arg(path, id);
+      LOG_WARN("editor plugin duplicate id: {}", id.toStdString());
+      loader->unload();
+      delete loader;
+      return false;
+    }
   }
   if (!plugin->initialize()) {
     loadErrors_ << tr("%1：插件初始化失败").arg(path);

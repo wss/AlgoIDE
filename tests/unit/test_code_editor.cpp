@@ -1,6 +1,10 @@
 #include <gtest/gtest.h>
 
 #include <QApplication>
+#include <QFile>
+#include <QLabel>
+#include <QSignalSpy>
+#include <QTemporaryDir>
 #include <QTest>
 #include <QTextCursor>
 
@@ -142,17 +146,100 @@ TEST_F(CodeEditorViewTest, UnmatchedBracketMarksError) {
 
 TEST_F(CodeEditorViewTest, FindNextSelectsMatch) {
   editor_->setPlainText(QStringLiteral("hello world hello"));
-  editor_->findNext(QStringLiteral("hello"), false);
+  editor_->findNext(QStringLiteral("hello"), false, false);
   EXPECT_EQ(editor_->textCursor().selectedText(), QStringLiteral("hello"));
 
-  editor_->findNext(QStringLiteral("hello"), false);
+  editor_->findNext(QStringLiteral("hello"), false, false);
   EXPECT_EQ(editor_->textCursor().selectedText(), QStringLiteral("hello"));
+}
+
+TEST_F(CodeEditorViewTest, WholeWordFindSkipsSubstring) {
+  // "print" 内嵌 "int"：全词匹配应跳过，命中独立的 "int"（索引 6）
+  editor_->setPlainText(QStringLiteral("print int print"));
+  QTextCursor cursor(editor_->document());
+  cursor.setPosition(0);
+  editor_->setTextCursor(cursor);
+
+  editor_->findNext(QStringLiteral("int"), false, true);
+  EXPECT_EQ(editor_->textCursor().selectedText(), QStringLiteral("int"));
+  EXPECT_EQ(editor_->textCursor().selectionStart(), 6);
+}
+
+TEST_F(CodeEditorViewTest, FindAddsAllMatchHighlights) {
+  editor_->setPlainText(QStringLiteral("hello world hello"));
+  editor_->findNext(QStringLiteral("hello"), false, false);
+
+  int matchCount = 0;
+  for (const QTextEdit::ExtraSelection& s : editor_->extraSelections())
+    if (s.format.background().color() == alg::theme::completionSelectedBg()) ++matchCount;
+  EXPECT_EQ(matchCount, 2);
+
+  editor_->clearFindHighlight();
+  matchCount = 0;
+  for (const QTextEdit::ExtraSelection& s : editor_->extraSelections())
+    if (s.format.background().color() == alg::theme::completionSelectedBg()) ++matchCount;
+  EXPECT_EQ(matchCount, 0);
 }
 
 TEST_F(CodeEditorViewTest, ReplaceAllReplacesEveryMatch) {
   editor_->setPlainText(QStringLiteral("hello world hello"));
-  editor_->replaceAll(QStringLiteral("hello"), QStringLiteral("hi"), false);
+  editor_->replaceAll(QStringLiteral("hello"), QStringLiteral("hi"), false, false);
   EXPECT_EQ(editor_->toPlainText(), QStringLiteral("hi world hi"));
+}
+
+TEST_F(CodeEditorViewTest, CtrlEnterEmitsSubmitWithoutNewline) {
+  editor_->setPlainText(QStringLiteral("int x;"));
+  QTextCursor cursor(editor_->document());
+  cursor.movePosition(QTextCursor::End);
+  editor_->setTextCursor(cursor);
+  editor_->setFocus();
+
+  QSignalSpy spy(editor_, &CodeEditorView::submitRequested);
+  QTest::keyClick(editor_, Qt::Key_Return, Qt::ControlModifier);
+  EXPECT_EQ(spy.count(), 1);
+  EXPECT_EQ(editor_->toPlainText(), QStringLiteral("int x;"));  // 未插入换行
+}
+
+TEST_F(CodeEditorViewTest, WorkspaceDirtyShowsDotInHeader) {
+  auto* header = editor_->findChild<QLabel*>(QStringLiteral("editorHeader"));
+  ASSERT_NE(header, nullptr);
+
+  editor_->setWorkspaceDirty(false);
+  EXPECT_FALSE(header->text().contains(QStringLiteral("●")));
+
+  editor_->setWorkspaceDirty(true);
+  EXPECT_TRUE(header->text().contains(QStringLiteral("●")));
+}
+
+TEST_F(CodeEditorViewTest, SaveIfModifiedOnlyWritesWhenDirty) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  const QString path = dir.filePath(QStringLiteral("solution.cpp"));
+  {
+    QFile f(path);
+    ASSERT_TRUE(f.open(QIODevice::WriteOnly));
+    f.write("");
+    f.close();
+  }
+  editor_->loadWorkspace(path);
+  EXPECT_TRUE(editor_->saveIfModified());  // 干净 → 不写盘，返回已保存
+
+  editor_->setFocus();
+  QTest::keyClicks(editor_, QStringLiteral("int x;"));  // 触发用户修改
+  EXPECT_TRUE(editor_->saveIfModified());
+
+  QFile verify(path);
+  ASSERT_TRUE(verify.open(QIODevice::ReadOnly));
+  EXPECT_EQ(QString::fromUtf8(verify.readAll()), QStringLiteral("int x;"));
+}
+
+TEST_F(CodeEditorViewTest, SetEditableShowsPlaceholder) {
+  editor_->setEditable(false);
+  EXPECT_TRUE(editor_->isReadOnly());
+  EXPECT_EQ(editor_->placeholderText(), QStringLiteral("从左侧选择题目开始编码"));
+
+  editor_->setEditable(true);
+  EXPECT_FALSE(editor_->isReadOnly());
 }
 
 TEST_F(CodeEditorViewTest, NoCompletionWithoutPlugins) {
@@ -198,4 +285,48 @@ TEST_F(CodeEditorViewTest, CompletionDismissesOnEscape) {
 
 TEST_F(CodeEditorViewTest, RefreshThemeWithoutPluginsIsSafe) {
   editor_->refreshTheme();  // 无插件时不应崩溃
+}
+
+TEST_F(CodeEditorViewTest, SnippetAcceptMovesCursorToPlaceholder) {
+  if (pluginDir().isEmpty()) GTEST_SKIP() << "ALGOIDE_PLUGIN_DIR not defined";
+  alg::editor::PluginManager manager;
+  manager.addSearchPath(pluginDir());
+  manager.loadAll();
+  editor_->setPluginManager(&manager);
+
+  editor_->setFocus();
+  QTest::keyClicks(editor_, QStringLiteral("fori"));
+  ASSERT_TRUE(editor_->completionVisible());
+
+  QTest::keyClick(editor_, Qt::Key_Return);  // 接受 fori 片段
+  const QString expected = QStringLiteral("for (int i = 0; i < n; ++i) {\n    \n}");
+  EXPECT_EQ(editor_->toPlainText(), expected);
+  // 光标落在 $0 占位符位置（循环体内 4 空格缩进之后）
+  EXPECT_EQ(editor_->textCursor().position(), expected.indexOf(QStringLiteral("\n    \n")) + 5);
+  EXPECT_FALSE(editor_->completionVisible());
+}
+
+TEST_F(CodeEditorViewTest, NoCompletionInsideCommentOrString) {
+  if (pluginDir().isEmpty()) GTEST_SKIP() << "ALGOIDE_PLUGIN_DIR not defined";
+  alg::editor::PluginManager manager;
+  manager.addSearchPath(pluginDir());
+  manager.loadAll();
+  editor_->setPluginManager(&manager);
+
+  // 注释内输入不弹出补全
+  editor_->setPlainText(QStringLiteral("// ret"));
+  QTextCursor cursor(editor_->document());
+  cursor.movePosition(QTextCursor::End);
+  editor_->setTextCursor(cursor);
+  editor_->setFocus();
+  QTest::keyClicks(editor_, QStringLiteral("x"));
+  EXPECT_FALSE(editor_->completionVisible());
+
+  // 字符串内输入不弹出补全
+  editor_->setPlainText(QStringLiteral("string s = \"ret"));
+  QTextCursor cursor2(editor_->document());
+  cursor2.movePosition(QTextCursor::End);
+  editor_->setTextCursor(cursor2);
+  QTest::keyClicks(editor_, QStringLiteral("x"));
+  EXPECT_FALSE(editor_->completionVisible());
 }
