@@ -11,6 +11,7 @@ enum class ToolchainStatus { Ready, Missing, Broken };
 struct ToolchainInfo {
   ToolchainStatus status = ToolchainStatus::Missing;
   QString compilerPath;  // g++.exe 全路径（Ready 时有效）
+  QString debuggerPath;  // gdb.exe（与 g++ 同 bin，缺失则为空）
   QString binDir;        // 检测到的 bin 目录
   QString version;       // 如 "13.1.0"
   QString error;
@@ -27,6 +28,7 @@ class ToolchainManager : public QObject {
   ToolchainInfo detect(const QStringList& extraCandidates = {});
   ToolchainInfo info() const { return info_; }
   QString compilerPath() const { return info_.compilerPath; }
+  QString debuggerPath() const { return info_.debuggerPath; }
 
  signals:
   void statusChanged(alg::ToolchainInfo info);

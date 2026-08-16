@@ -1,4 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
+# 产品版本（SemVer）：只在发版时改这里并打 git tag vMAJOR.MINOR.PATCH。
+# 日常功能推进不改版本号。未发版构建默认带 -dev 后缀（见 ALGOIDE_RELEASE）。
 project(AlgoIDE VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -18,6 +20,18 @@ if(WIN32 AND MINGW)
 endif()
 
 option(ALGOIDE_BUILD_TESTS "构建单元测试" ON)
+# 发版/打包时 -DALGOIDE_RELEASE=ON，版本串为 0.1.0；开发构建为 0.1.0-dev。
+option(ALGOIDE_RELEASE "发版构建：版本串不加 -dev" OFF)
+if(ALGOIDE_RELEASE)
+  set(ALGOIDE_VERSION_STRING "${PROJECT_VERSION}")
+else()
+  set(ALGOIDE_VERSION_STRING "${PROJECT_VERSION}-dev")
+endif()
+configure_file(
+  "${CMAKE_CURRENT_SOURCE_DIR}/src/common/algoide_version.h.in"
+  "${CMAKE_BINARY_DIR}/generated/algoide_version.h"
+  @ONLY)
+message(STATUS "AlgoIDE 产品版本：${ALGOIDE_VERSION_STRING}")
 
 find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Sql Concurrent Test WebEngineWidgets)
 include(cmake/Spdlog.cmake)
@@ -59,6 +73,16 @@ add_library(algoide_core STATIC
   src/core/submission_service.cpp
   src/core/problem_service.h
   src/core/problem_service.cpp
+  src/core/settings_service.h
+  src/core/settings_service.cpp
+  src/core/gdb_mi.h
+  src/core/gdb_mi.cpp
+  src/core/gdb_mi_session.h
+  src/core/gdb_mi_session.cpp
+  src/core/debugger_service.h
+  src/core/debugger_service.cpp
+  src/core/debug_value_format.h
+  src/core/debug_value_format.cpp
   src/providers/leetcode/leetcode_dto.h
   src/providers/leetcode/leetcode_dto.cpp
   src/providers/leetcode/leetcode_provider.h
@@ -72,7 +96,7 @@ add_library(algoide_core STATIC
 target_include_directories(algoide_core PUBLIC src)
 target_link_libraries(algoide_core PUBLIC Qt6::Core Qt6::Network Qt6::Concurrent Qt6::Sql spdlog::spdlog_header_only)
 target_compile_definitions(algoide_core PUBLIC SPDLOG_HEADER_ONLY)
-# WorkspaceManager 从随包资源分发 lc_support.h 到工作区（TDD 6.4.2）
+# WorkspaceManager / CompilerService 从随包资源取用 lc_support.h、algoide_stl.h（TDD 6.4.2 / 6.6）
 target_compile_definitions(algoide_core PRIVATE ALGOIDE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 
 if(WIN32)
@@ -167,6 +191,10 @@ add_library(algoide_ui STATIC
   src/ui/find_bar.cpp
   src/ui/log_panel.h
   src/ui/log_panel.cpp
+  src/ui/debug_models.h
+  src/ui/debug_models.cpp
+  src/ui/debug_panel.h
+  src/ui/debug_panel.cpp
   src/ui/error_list_model.h
   src/ui/error_list_model.cpp
   src/ui/test_result_list_model.h
@@ -187,12 +215,14 @@ add_library(algoide_ui STATIC
   src/ui/status_bar.cpp
   src/ui/toolchain_overlay.h
   src/ui/toolchain_overlay.cpp
+  src/ui/settings_dialog.h
+  src/ui/settings_dialog.cpp
   src/ui/login_widget.h
   src/ui/login_widget.cpp
   src/resources/resources.qrc)
 target_include_directories(algoide_ui PUBLIC src)
 target_link_libraries(algoide_ui PUBLIC algoide_core algoide_leetcode algoide_editor_plugin_api
-                                      algoide_editor_features Qt6::Widgets)
+                                      algoide_editor_features Qt6::Widgets Qt6::Network)
 
 # ================= algoide：可执行程序 =================
 add_executable(algoide WIN32
@@ -200,6 +230,7 @@ add_executable(algoide WIN32
   src/app/application.h
   src/app/application.cpp)
 target_link_libraries(algoide PRIVATE algoide_ui)
+target_include_directories(algoide PRIVATE "${CMAKE_BINARY_DIR}/generated")
 
 # 构建后自动部署 Qt 运行库到 exe 目录（windeployqt），保证双击即可运行
 if(WIN32 AND TARGET Qt6::windeployqt)
@@ -210,6 +241,10 @@ if(WIN32 AND TARGET Qt6::windeployqt)
             "$<TARGET_FILE:algoide>"
     COMMENT "windeployqt: 部署 Qt 运行库到 exe 目录")
 endif()
+add_custom_command(TARGET algoide POST_BUILD
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different
+          "${CMAKE_SOURCE_DIR}/LICENSE" "$<TARGET_FILE_DIR:algoide>/LICENSE"
+  COMMENT "复制 LICENSE 到 exe 目录")
 
 # 内置编辑器插件部署到 <exe>/plugins/editor（PluginManager 默认搜索路径，TDD 6.13）
 if(TARGET algoide_editor_cpp_highlight)
@@ -252,6 +287,7 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_network_client.cpp
     tests/unit/test_leetcode_provider.cpp
     tests/unit/test_problem_service.cpp
+    tests/unit/test_settings_service.cpp
     tests/unit/test_leetcode_cookie.cpp
     tests/unit/test_leetcode_session_manager.cpp
     tests/unit/test_leetcode_session_store.cpp
@@ -259,7 +295,9 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_cpp_completion.cpp
     tests/unit/test_cpp_highlighter.cpp
     tests/unit/test_editor_plugin_manager.cpp
-    tests/unit/test_code_editor.cpp)
+    tests/unit/test_code_editor.cpp
+    tests/unit/test_gdb_mi.cpp
+    tests/unit/test_debug_value_format.cpp)
   target_include_directories(algoide_tests PRIVATE src)
   target_link_libraries(algoide_tests PRIVATE algoide_core algoide_ui algoide_leetcode
                         algoide_editor_features GTest::gtest_main Qt6::Test Qt6::Network)
@@ -292,3 +330,6 @@ if(WIN32 AND TARGET Qt6::windeployqt)
             "$<TARGET_FILE:algoide-probe>"
     COMMENT "windeployqt: 部署 Qt 运行库到 probe exe 目录")
 endif()
+
+# ================= 安装包与内置工具链（AC-01 / ADR-05，审计修复 H1） =================
+include(cmake/Packaging.cmake)

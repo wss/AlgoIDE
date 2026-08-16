@@ -2,23 +2,39 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QCoreApplication>
+#include <QDesktopServices>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
 #include <QIcon>
+#include <QLocale>
 #include <QMessageBox>
 #include <QPainter>
 #include <QPixmap>
 #include <QStandardPaths>
+#include <QStorageInfo>
 #include <QTimer>
+#include <QUrl>
+
+#ifdef Q_OS_WIN
+#include <windows.h>
+#include <psapi.h>
+#endif
 
 #include <memory>
+#include <functional>
 
 #include "common/error_codes.h"
+#include "algoide_version.h"
 #include "core/compiler_service.h"
+#include "core/debugger_service.h"
 #include "core/problem_cache.h"
 #include "core/problem_service.h"
 #include "core/runner_engine.h"
+#include "core/settings_service.h"
 #include "core/submission_service.h"
 #include "core/test_engine.h"
 #include "core/toolchain_manager.h"
@@ -36,6 +52,7 @@
 #include "providers/leetcode/leetcode_provider.h"
 #include "providers/leetcode/leetcode_session_manager.h"
 #include "ui/code_editor_view.h"
+#include "ui/debug_panel.h"
 #include "ui/error_banner.h"
 #include "ui/login_widget.h"
 #include "ui/log_panel.h"
@@ -43,16 +60,47 @@
 #include "ui/output_panel.h"
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
+#include "ui/settings_dialog.h"
 #include "ui/submit_panel.h"
 #include "ui/test_panel.h"
 #include "ui/theme_palette.h"
 #include "ui/theme_style.h"
 #include "ui/toolchain_overlay.h"
 
+namespace {
+
+// AC-08 测量基线：记录启动耗时与进程工作集，便于验收时对照 ≤5s / ≤200MB 目标。
+void logStartupMetrics(const QElapsedTimer& timer) {
+  LOG_INFO("startup ready in {} ms", timer.elapsed());
+#ifdef Q_OS_WIN
+  PROCESS_MEMORY_COUNTERS_EX pmc{};
+  if (GetProcessMemoryInfo(GetCurrentProcess(),
+                           reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+    LOG_INFO("process working set: {:.1f} MB", pmc.WorkingSetSize / 1024.0 / 1024.0);
+  }
+#endif
+}
+
+// 磁盘空间检查（PRD 25.5 / AC-09，审计 M7）：写盘任务（编译/运行/提交）前检查，
+// 工作区盘剩余 < 500MB 时气泡提示并拒绝任务，避免写入失败。
+bool hasEnoughDiskSpace(const QString& path, QString* message) {
+  const QStorageInfo info(path);
+  if (info.isValid() && info.bytesAvailable() >= 0 && info.bytesAvailable() < 500LL * 1024 * 1024) {
+    if (message)
+      *message = QObject::tr("磁盘剩余空间不足（%1 可用，需至少 500 MB），任务已暂停。"
+                             "请清理缓存或日志后重试。")
+                     .arg(QLocale().formattedDataSize(info.bytesAvailable()));
+    return false;
+  }
+  return true;
+}
+
+}  // namespace
+
 int Application::run(int argc, char* argv[]) {
   QApplication app(argc, argv);
   QApplication::setApplicationName("AlgoIDE");
-  QApplication::setApplicationVersion("0.1.0");
+  QApplication::setApplicationVersion(QStringLiteral(ALGOIDE_VERSION_STRING));
   QApplication::setOrganizationName("AlgoIDE");
 
   // 主题 QSS 位于静态库 algoide_ui 的 qrc 中；显式初始化保证链接器不裁剪资源对象
@@ -60,15 +108,32 @@ int Application::run(int argc, char* argv[]) {
   Q_INIT_RESOURCE(resources);
 
   QCommandLineParser parser;
-  parser.setApplicationDescription("AlgoIDE — 安装即用的算法练习 IDE（V0.1 MVP）");
+  parser.setApplicationDescription(
+      QStringLiteral("AlgoIDE — 安装即用的算法练习 IDE（%1）")
+          .arg(QLatin1String(ALGOIDE_VERSION_STRING)));
   parser.addHelpOption();
   parser.addVersionOption();
   parser.process(app);
 
-  LogService::init(QDir(app.applicationDirPath()).filePath("logs"));
+  QElapsedTimer startupTimer;
+  startupTimer.start();
 
-  // 加载主题（深色瑞士风默认；浅色见 theme_light.qss / 视图菜单）
-  alg::theme::applyApplicationTheme(app, alg::theme::Mode::Dark);
+  LogService::init(QString());  // 空 = %APPDATA%/AlgoIDE/logs 默认（审计 M12，PRD 25.4）
+
+  // ===== 组合根装配（TDD 6.12.4 顺序）=====
+  // SqliteStore → SettingsService → SecureStorage → NetworkClient → LeetCodeSessionManager(WebEngine) →
+  // LeetCodeProvider → ProblemCache → ProblemService → 编译/运行/测试引擎
+  alg::SqliteStore store;
+  if (!store.open(alg::SqliteStore::defaultPath()))
+    LOG_WARN("数据库不可用：题目缓存与会话持久化将失效");
+
+  // 用户设置（TDD 6.11 / PRD FR-12）：主题持久化需在任何 UI 创建前应用
+  alg::SettingsService settings(&store);
+
+  // 加载主题（深色瑞士风默认；浅色见 theme_light.qss / 视图菜单；设置页持久化）
+  alg::theme::applyApplicationTheme(
+      app, settings.themeMode() == QLatin1String("light") ? alg::theme::Mode::Light
+                                                          : alg::theme::Mode::Dark);
 
   // 应用图标：硬边方块 + 主实心色块（瑞士风，无外部资产）
   {
@@ -86,10 +151,6 @@ int Application::run(int argc, char* argv[]) {
   // ===== 组合根装配（TDD 6.12.4 顺序）=====
   // SqliteStore → SecureStorage → NetworkClient → LeetCodeSessionManager(WebEngine) →
   // LeetCodeProvider → ProblemCache → ProblemService → 编译/运行/测试引擎
-  alg::SqliteStore store;
-  if (!store.open(alg::SqliteStore::defaultPath()))
-    LOG_WARN("数据库不可用：题目缓存与会话持久化将失效");
-
   alg::SecureStorage secureStorage;
   alg::NetworkClient networkClient;
   // WebEngine 登录（TDD 6.1 唯一主通道）：状态机 + DPAPI 持久化（Phase 8）+
@@ -109,10 +170,13 @@ int Application::run(int argc, char* argv[]) {
   });
   alg::lc::LeetCodeProvider provider(&networkClient, alg::lc::Site::Cn);
   alg::ProblemCache problemCache(&store);
+  problemCache.setListFreshnessMinutes(settings.listFreshnessHours() * 60);  // 审计 F10：设置页可调
   alg::ProblemService problemService(&provider, &problemCache);
 
   // M3：提交与判题闭环（TDD 6.9）
   alg::SubmissionService submissionService(&provider, &store);
+  submissionService.setPollConfig(settings.judgeFastPollMs(), settings.judgePollIntervalMs(),
+                                  settings.judgeMaxRetries());  // 设置页可调（TDD 6.9 / 6.11）
 
   // M2：工具链 → 工作区 → 编译/运行/测试
   alg::ToolchainManager toolchainManager;
@@ -123,7 +187,10 @@ int Application::run(int argc, char* argv[]) {
       QStringLiteral("/AlgoIDE/workspaces");
   alg::WorkspaceManager workspaceManager(&store, workspaceRoot);
   alg::CompilerService compilerService(&toolchainManager, &processEngine, &taskExecutor);
+  compilerService.setTimeoutMs(settings.compileTimeoutMs());  // 设置页可调（TDD 6.11）
+  alg::DebuggerService debuggerService(&toolchainManager);
   alg::RunnerEngine runnerEngine(&processEngine);
+  runnerEngine.setTimeoutMs(settings.runTimeoutMs());  // 设置页可调（TDD 6.11）
   alg::TestEngine testEngine;
 
   // 编辑器插件系统（TDD 6.13）：声明先于 MainWindow，保证插件 DLL 生命周期长于
@@ -137,6 +204,17 @@ int Application::run(int argc, char* argv[]) {
   // 的接线中）才创建并嵌入容器，登录成功/登出/失效即整体销毁。
   window.show();
   window.setSessionStatus(webSessionManager.username());
+  window.editor()->setEditable(false);  // 未选题：编辑器只读（审计 D4）
+
+  const auto applyAppearance = [&settings, &window]() {
+    if (auto* qapp = qobject_cast<QApplication*>(QCoreApplication::instance())) {
+      QFont appFont = qapp->font();
+      appFont.setPointSize(settings.ideFontPointSize());
+      qapp->setFont(appFont);
+    }
+    window.editor()->applyAppearance(settings.editorFontPointSize(), settings.editorFgColor());
+  };
+  applyAppearance();
 
   // 扫描 <exe>/plugins/editor 加载内置/第三方插件，注入 CodeEditorView（高亮/补全）；
   // 插件缺失仅退化编辑器能力，不影响主链路。
@@ -158,12 +236,12 @@ int Application::run(int argc, char* argv[]) {
   }
   window.editor()->setPluginManager(&pluginManager);
 
-  // 自动保存（PRD 8.2：默认每 1 分钟一次，去抖重计时）
+  // 自动保存（PRD 8.2：默认每 1 分钟一次，去抖重计时；间隔设置页可调，判脏不空写）
   QTimer autosaveTimer;
   autosaveTimer.setSingleShot(true);
-  autosaveTimer.setInterval(60 * 1000);
+  autosaveTimer.setInterval(settings.autosaveIntervalSec() * 1000);
   QObject::connect(&autosaveTimer, &QTimer::timeout, &app,
-                   [&window]() { window.editor()->save(); });
+                   [&window]() { window.editor()->saveIfModified(); });
   QObject::connect(window.editor(), &alg::CodeEditorView::textEdited, &app,
                    [&autosaveTimer]() { autosaveTimer.start(); });
 
@@ -177,9 +255,12 @@ int Application::run(int argc, char* argv[]) {
                    &alg::ProblemDetailPanel::showDetail);
   QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::problemSelected, &problemService,
                    &alg::ProblemService::openProblem);
-  // 题目面板手动刷新（PRD 8.1；离线时回退本地缓存）
-  QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::refreshRequested,
-                   &problemService, &alg::ProblemService::refreshList);
+  // 题目面板手动刷新（PRD 8.1；审计 H3：手动刷新强制重拉，不走 24h 新鲜缓存短路）
+  QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::refreshRequested, &app,
+                   [&problemService]() { problemService.refreshList(true); });
+  // 全量拉取进度（审计 M8）：面板头部显示进度文案
+  QObject::connect(&problemService, &alg::ProblemService::listProgress, window.problemsPanel(),
+                   &alg::ProblemsPanel::showListProgress);
 
   // 选题 → 创建/复用工作区 → 载入编辑器与用例
   auto currentWorkspace = std::make_shared<alg::Workspace>();
@@ -203,8 +284,17 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(
       &problemService, &alg::ProblemService::detailReady, &app,
       [&](const alg::ProblemDetail& detail) {
+        // 选题前：保存旧草稿（审计 M2，≤60s 未保存编辑不丢失）+ 取消在途判题轮询（审计 M6）
+        window.editor()->saveIfModified();
+        submissionService.cancel();
+        debuggerService.stop();
+        window.editor()->setDebugLine(0);
         *currentWorkspace = workspaceManager.createWorkspace(detail);
         window.editor()->loadWorkspace(workspaceManager.solutionPath(*currentWorkspace));
+        window.editor()->setEditable(true);
+        window.editor()->setWorkspaceDirty(false);
+        // Manual Mode 横幅（TDD 6.4.5：通用驱动，结果可能不精确）
+        window.setManualModeBanner(currentWorkspace->mode == QStringLiteral("manual"));
         reloadCases();
         // 提交历史跟随工作区刷新（TDD 6.9：历史可在提交面板查看）
         window.submitPanel()->setHistory(
@@ -253,18 +343,24 @@ int Application::run(int argc, char* argv[]) {
                          MainWindow::tr("网络请求失败，已展示本地缓存内容"));
                      window.setNetworkErrorActive(true);
                    });
-  QObject::connect(&window, &MainWindow::networkRetryRequested, &problemService,
-                   &alg::ProblemService::refreshList);
+  // 账号下拉「立即重试」：强制重拉（审计 H3：不走新鲜缓存短路，真正联网）
+  QObject::connect(&window, &MainWindow::networkRetryRequested, &app,
+                   [&problemService]() { problemService.refreshList(true); });
   QObject::connect(&problemService, &alg::ProblemService::listReady, &window,
                    [&window](const alg::ProblemListPage&) { window.setNetworkErrorActive(false); });
 
   // 工具链状态 → 状态栏 + 遮罩（TDD 6.10）
   const auto applyToolchain = [&window](const alg::ToolchainInfo& info) {
+    window.setDebugAvailable(!info.debuggerPath.isEmpty());
     if (info.status == alg::ToolchainStatus::Ready) {
       window.setToolchainStatus(MainWindow::tr("工具链：g++ %1").arg(info.version));
+      // 审计 D13：状态栏固定展示工具链名（C++17 · MinGW-w64 g++ x.y）
+      window.setToolchainName(
+          MainWindow::tr("MinGW-w64 g++ %1").arg(info.version));
       window.toolchainOverlay()->hide();
     } else {
       window.setToolchainStatus(MainWindow::tr("工具链：不可用"));
+      window.setToolchainName(MainWindow::tr("MinGW-w64（未检测到）"));
       window.toolchainOverlay()->showToolchain(info);
     }
   };
@@ -280,8 +376,11 @@ int Application::run(int argc, char* argv[]) {
   struct PendingRun {
     alg::RunMode mode = alg::RunMode::Run;
     QByteArray stdinData;
+    bool compileOnly = false;  // 仅编译（FR-07 Build 动作，Ctrl+B）
+    bool debug = false;        // 调试编译 → main_debug.exe + gdb
   };
   auto pendingRun = std::make_shared<PendingRun>();
+  std::function<void()> startDebug;
   // 运行模式说明（TDD 6.4.2 双模式，输出页头部展示，避免 Run/Test 行为混淆）
   const auto runModeText = [&]() {
     if (pendingRun->mode == alg::RunMode::Run && !pendingRun->stdinData.isEmpty())
@@ -295,20 +394,43 @@ int Application::run(int argc, char* argv[]) {
       window.errorBanner()->showToast(MainWindow::tr("请先选择一道题目"));
       return;
     }
-    window.editor()->save();
+    QString diskMsg;
+    if (!hasEnoughDiskSpace(currentWorkspace->path, &diskMsg)) {
+      window.errorBanner()->showToast(diskMsg);
+      return;
+    }
+    window.editor()->saveIfModified();
+    if (mode == alg::RunMode::Run && !window.editor()->breakpoints().isEmpty() &&
+        !toolchainManager.debuggerPath().isEmpty()) {
+      pendingRun->stdinData = stdinData;
+      startDebug();
+      return;
+    }
+    debuggerService.stop();
     pendingRun->mode = mode;
     pendingRun->stdinData = stdinData;
+    pendingRun->compileOnly = false;
+    pendingRun->debug = false;
     LOG_INFO("start run: mode={} workspace={} stdin={} bytes",
              mode == alg::RunMode::Run ? "run" : "test", currentWorkspace->path.toStdString(),
              stdinData.size());
+    window.setStatusBusy(true);
+    window.activateBottomTab(MainWindow::BottomTab::Output, MainWindow::FocusPolicy::KeepEditor);
     window.outputPanel()->showCompiling();
+    if (mode == alg::RunMode::Test)
+      window.testPanel()->showProgress(MainWindow::tr("编译中…（本地测试）"));
     compilerService.build(currentWorkspace->path);
   };
   // M3：提交前自动本地测试的挂起标记 + 执行提交（TDD 6.9 / 9.4）
   auto pendingSubmitAfterTest = std::make_shared<bool>(false);
   const auto performSubmit = [&]() {
     if (!currentWorkspace->isValid()) return;
-    window.editor()->save();
+    QString diskMsg;
+    if (!hasEnoughDiskSpace(currentWorkspace->path, &diskMsg)) {
+      window.errorBanner()->showToast(diskMsg);
+      return;
+    }
+    window.editor()->saveIfModified();
     QString questionId = currentWorkspace->questionId;
     if (questionId.isEmpty()) {
       // 兼容旧 metadata：从已打开的详情兜底取 questionId
@@ -336,8 +458,11 @@ int Application::run(int argc, char* argv[]) {
                      LOG_INFO("compile finished: success={} exit={} ms={}",
                               build.success, build.exitCode, build.durationMs);
                      // 现代 IDE 风格：无论成败都刷新「编译」页（原始编译器输出 + 错误列表）
+                     window.activateBottomTab(MainWindow::BottomTab::Output,
+                                             MainWindow::FocusPolicy::KeepEditor);
                      window.outputPanel()->showBuildResult(build);
                      if (!build.success) {
+                       window.setStatusBusy(false);
                        // 提交前自动本地测试被编译失败打断 → 取消本次提交
                        if (*pendingSubmitAfterTest) {
                          *pendingSubmitAfterTest = false;
@@ -345,6 +470,29 @@ int Application::run(int argc, char* argv[]) {
                              MainWindow::tr("编译失败，已取消本次提交"));
                        }
                        return;
+                     }
+                     if (pendingRun->compileOnly) {  // 仅编译：到此为止（Ctrl+B）
+                       window.setStatusBusy(false);
+                       return;
+                     }
+                     if (pendingRun->debug) {
+                       window.setStatusBusy(false);
+                       window.activateBottomTab(MainWindow::BottomTab::Debug,
+                                               MainWindow::FocusPolicy::KeepEditor);
+                       debuggerService.start(
+                           currentWorkspace->path,
+                           currentWorkspace->path + QStringLiteral("/build/main_debug.exe"),
+                           window.editor()->breakpoints(), pendingRun->stdinData);
+                       window.outputPanel()->beginDebugOutput();
+                       return;
+                     }
+                     if (pendingRun->mode == alg::RunMode::Test) {
+                       window.activateBottomTab(MainWindow::BottomTab::Test,
+                                               MainWindow::FocusPolicy::KeepEditor);
+                       window.testPanel()->showProgress(MainWindow::tr("测试中…"));
+                     } else {
+                       window.activateBottomTab(MainWindow::BottomTab::Output,
+                                               MainWindow::FocusPolicy::KeepEditor);
                      }
                      window.outputPanel()->showRunning(runModeText());
                      runnerEngine.run(currentWorkspace->path + QStringLiteral("/build/main.exe"),
@@ -356,7 +504,15 @@ int Application::run(int argc, char* argv[]) {
                    [&](const alg::RunResult& run) {
                      LOG_INFO("run finished: exit={} ms={} timedOut={}", run.exitCode,
                               run.durationMs, run.timedOut);
+                     if (pendingRun->mode == alg::RunMode::Test) {
+                       window.activateBottomTab(MainWindow::BottomTab::Test,
+                                               MainWindow::FocusPolicy::KeepEditor);
+                     } else {
+                       window.activateBottomTab(MainWindow::BottomTab::Output,
+                                               MainWindow::FocusPolicy::KeepEditor);
+                     }
                      window.outputPanel()->showRunResult(run, runModeText());
+                     window.setStatusBusy(false);
                      if (pendingRun->mode == alg::RunMode::Test)
                        testEngine.runAll(run, expectedOutputs, expectedCaseIds);
                    });
@@ -368,6 +524,8 @@ int Application::run(int argc, char* argv[]) {
           if (r.passed) ++passed;
         LOG_INFO("test finished: {}/{} passed ({} cases)", passed, results.size(),
                  expectedCaseIds.size());
+        window.activateBottomTab(MainWindow::BottomTab::Test,
+                                 MainWindow::FocusPolicy::KeepEditor);
         window.testPanel()->setResults(results);
         // 提交前自动本地测试（PRD 8.6）：全过直接提交，有失败先确认
         if (!*pendingSubmitAfterTest) return;
@@ -379,14 +537,135 @@ int Application::run(int argc, char* argv[]) {
           const auto ret = QMessageBox::question(
               &window, MainWindow::tr("本地测试未全部通过"),
               MainWindow::tr("有 %1 个用例失败，仍要提交吗？").arg(failed));
-          if (ret != QMessageBox::Yes) return;
+          if (ret != QMessageBox::Yes) {
+            window.focusEditor();
+            return;
+          }
         }
+        window.activateBottomTab(MainWindow::BottomTab::Submit,
+                                 MainWindow::FocusPolicy::KeepEditor);
         performSubmit();
       });
   QObject::connect(&window, &MainWindow::runRequested, &app,
                    [&](const QString& input) { startRun(alg::RunMode::Run, input.toUtf8()); });
   QObject::connect(&window, &MainWindow::testRequested, &app,
                    [&]() { startRun(alg::RunMode::Test, QByteArray()); });
+  // 仅编译（FR-07 Build，Ctrl+B）：保存 → 编译 → 展示结果，不运行
+  QObject::connect(&window, &MainWindow::compileRequested, &app, [&]() {
+    if (!currentWorkspace->isValid()) {
+      window.errorBanner()->showToast(MainWindow::tr("请先选择一道题目"));
+      return;
+    }
+    QString diskMsg;
+    if (!hasEnoughDiskSpace(currentWorkspace->path, &diskMsg)) {
+      window.errorBanner()->showToast(diskMsg);
+      return;
+    }
+    window.editor()->saveIfModified();
+    debuggerService.stop();
+    pendingRun->mode = alg::RunMode::Run;
+    pendingRun->compileOnly = true;
+    pendingRun->debug = false;
+    LOG_INFO("start compile only: workspace={}", currentWorkspace->path.toStdString());
+    window.setStatusBusy(true);
+    window.activateBottomTab(MainWindow::BottomTab::Output, MainWindow::FocusPolicy::KeepEditor);
+    window.outputPanel()->showCompiling();
+    compilerService.build(currentWorkspace->path);
+  });
+  startDebug = [&]() {
+    if (debuggerService.state() == alg::DebugState::Stopped) {
+      debuggerService.cont();
+      return;
+    }
+    if (debuggerService.state() == alg::DebugState::Running ||
+        debuggerService.state() == alg::DebugState::Starting) {
+      return;
+    }
+    if (!currentWorkspace->isValid()) {
+      window.errorBanner()->showToast(MainWindow::tr("请先选择一道题目"));
+      return;
+    }
+    if (toolchainManager.debuggerPath().isEmpty()) {
+      window.errorBanner()->showToast(MainWindow::tr("未找到 gdb.exe，请确认 MinGW 工具链完整"));
+      return;
+    }
+    QString diskMsg;
+    if (!hasEnoughDiskSpace(currentWorkspace->path, &diskMsg)) {
+      window.errorBanner()->showToast(diskMsg);
+      return;
+    }
+    window.editor()->saveIfModified();
+    if (pendingRun->stdinData.isEmpty())
+      pendingRun->stdinData = window.outputPanel()->customInput().toUtf8();
+    if (pendingRun->stdinData.isEmpty()) {
+      const QVector<alg::TestCase> cases = workspaceManager.loadCases(*currentWorkspace);
+      for (const alg::TestCase& c : cases) {
+        if (!c.enabled) continue;
+        pendingRun->stdinData = c.input.toUtf8();
+        break;
+      }
+    }
+    pendingRun->mode = alg::RunMode::Run;
+    pendingRun->compileOnly = false;
+    pendingRun->debug = true;
+    LOG_INFO("start debug compile: workspace={}", currentWorkspace->path.toStdString());
+    window.setStatusBusy(true);
+    window.activateBottomTab(MainWindow::BottomTab::Debug, MainWindow::FocusPolicy::KeepEditor);
+    window.debugPanel()->setStatusText(MainWindow::tr("正在以 -g -O0 编译调试版本…"));
+    window.outputPanel()->showCompiling();
+    compilerService.build(currentWorkspace->path, QStringLiteral("c++17"),
+                          QStringLiteral("-g -O0 -pipe"), QStringLiteral("build/main_debug.exe"));
+  };
+  QObject::connect(&window, &MainWindow::debugRequested, &app, [&]() { startDebug(); });
+  QObject::connect(window.debugPanel(), &alg::DebugPanel::startRequested, &app,
+                   [&]() { startDebug(); });
+  QObject::connect(window.debugPanel(), &alg::DebugPanel::continueRequested, &app,
+                   [&]() { debuggerService.cont(); });
+  QObject::connect(window.debugPanel(), &alg::DebugPanel::pauseRequested, &app,
+                   [&]() { debuggerService.pause(); });
+  QObject::connect(window.debugPanel(), &alg::DebugPanel::stopRequested, &app,
+                   [&]() { debuggerService.stop(); });
+  QObject::connect(window.debugPanel(), &alg::DebugPanel::stepOverRequested, &app,
+                   [&]() { debuggerService.stepOver(); });
+  QObject::connect(window.debugPanel(), &alg::DebugPanel::stepIntoRequested, &app,
+                   [&]() { debuggerService.stepInto(); });
+  QObject::connect(window.debugPanel(), &alg::DebugPanel::stepOutRequested, &app,
+                   [&]() { debuggerService.stepOut(); });
+  QObject::connect(window.debugPanel(), &alg::DebugPanel::frameSelected, &app,
+                   [&](int level) { debuggerService.selectFrame(level); });
+  QObject::connect(window.debugPanel(), &alg::DebugPanel::watchAdded, &app,
+                   [&](const QString& expr) { debuggerService.addWatch(expr); });
+  QObject::connect(window.debugPanel(), &alg::DebugPanel::watchRemoved, &app,
+                   [&](int index) { debuggerService.removeWatch(index); });
+  QObject::connect(&debuggerService, &alg::DebuggerService::stateChanged, window.debugPanel(),
+                   &alg::DebugPanel::setState);
+  QObject::connect(&debuggerService, &alg::DebuggerService::stackChanged, window.debugPanel(),
+                   &alg::DebugPanel::setStack);
+  QObject::connect(&debuggerService, &alg::DebuggerService::localsChanged, window.debugPanel(),
+                   &alg::DebugPanel::setLocals);
+  QObject::connect(&debuggerService, &alg::DebuggerService::watchesChanged, window.debugPanel(),
+                   &alg::DebugPanel::setWatches);
+  QObject::connect(&debuggerService, &alg::DebuggerService::stoppedAt, &app,
+                   [&](const QString& file, int line, const QString& reason) {
+                     const bool inSolution =
+                         file.contains(QLatin1String("solution.cpp"), Qt::CaseInsensitive);
+                     window.editor()->setDebugLine(inSolution ? line : 0);
+                     window.debugPanel()->setStatusText(
+                         MainWindow::tr("已暂停：%1  %2:%3").arg(reason, file).arg(line));
+                     window.activateBottomTab(MainWindow::BottomTab::Debug,
+                                             MainWindow::FocusPolicy::KeepEditor);
+                   });
+  QObject::connect(&debuggerService, &alg::DebuggerService::sessionEnded, &app, [&]() {
+    window.editor()->setDebugLine(0);
+    window.debugPanel()->setState(alg::DebugState::Idle);
+  });
+  QObject::connect(&debuggerService, &alg::DebuggerService::failed, &app,
+                   [&](const QString& message) {
+                     window.errorBanner()->showToast(message);
+                     window.debugPanel()->setStatusText(message);
+                   });
+  QObject::connect(&debuggerService, &alg::DebuggerService::inferiorOutput, &app,
+                   [&](const QString& text) { window.outputPanel()->appendOutput(text); });
   // TestPanel 自带“运行全部用例”按钮走同一条 Test 链路（M3 接线修复）
   QObject::connect(window.testPanel(), &alg::TestPanel::testRequested, &app,
                    [&]() { startRun(alg::RunMode::Test, QByteArray()); });
@@ -405,6 +684,8 @@ int Application::run(int argc, char* argv[]) {
       return;
     }
     if (!runTestFirst) {
+      window.activateBottomTab(MainWindow::BottomTab::Submit,
+                               MainWindow::FocusPolicy::KeepEditor);
       performSubmit();
       return;
     }
@@ -414,21 +695,43 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(&window, &MainWindow::submitRequested, &app, submitFlow);
   // Submit 面板内的提交按钮走同一条链路（M4 接线修复：此前该按钮无响应）
   QObject::connect(window.submitPanel(), &alg::SubmitPanel::submitRequested, &app, submitFlow);
-  QObject::connect(&submissionService, &alg::SubmissionService::stateChanged,
-                   window.submitPanel(), &alg::SubmitPanel::setState);
+  // P1：提交/判题 Busy 与面板状态共用同一状态机（展示 ≠ 抢焦点）
+  QObject::connect(
+      &submissionService, &alg::SubmissionService::stateChanged, &app,
+      [&window](alg::SubmissionService::State state) {
+        window.submitPanel()->setState(state);
+        const bool busy = state == alg::SubmissionService::State::Submitting ||
+                          state == alg::SubmissionService::State::Waiting;
+        window.setStatusBusy(busy);
+        if (busy) {
+          window.activateBottomTab(MainWindow::BottomTab::Submit,
+                                   MainWindow::FocusPolicy::KeepEditor);
+        }
+      });
+  // 审计 M5：历史行点击 → 回读完整记录（含源码快照）→ 详情视图
+  QObject::connect(window.submitPanel(), &alg::SubmitPanel::historyRecordRequested, &app,
+                   [&submissionService, &window](int id) {
+                     if (const auto rec = submissionService.loadRecord(id))
+                       window.submitPanel()->showHistoryDetail(*rec);
+                   });
   QObject::connect(
       &submissionService, &alg::SubmissionService::resultReady, &app,
       [&](const alg::SubmissionRecord& record) {
+        window.activateBottomTab(MainWindow::BottomTab::Submit,
+                                 MainWindow::FocusPolicy::KeepEditor);
         window.submitPanel()->showResult(record);
         window.submitPanel()->setHistory(submissionService.loadHistory(record.workspaceId));
+        // P1：成功只写面板，不弹 toast；超时保留一条提示
         if (record.status == QLatin1String("Timeout")) {
           window.errorBanner()->showToast(MainWindow::tr("判题超时，记录已保留在本地"));
-        } else {
-          window.errorBanner()->showToast(MainWindow::tr("判题完成：%1").arg(record.status));
         }
       });
   QObject::connect(&submissionService, &alg::SubmissionService::errorOccurred, &app,
-                   [&window](int, const QString& message) {
+                   [&window](int errorCode, const QString& message) {
+                     // 提交失败：SubmitPanel 内联为主；toast 仅作兜底可见性
+                     window.activateBottomTab(MainWindow::BottomTab::Submit,
+                                             MainWindow::FocusPolicy::KeepEditor);
+                     window.submitPanel()->showError(errorCode, message);
                      window.errorBanner()->showToast(message);
                    });
 
@@ -443,6 +746,12 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(&window, &MainWindow::logoutRequested, &app, [&window, &webSessionManager]() {
     webSessionManager.logout();
     window.setSessionStatus(QString());
+  });
+  QObject::connect(&window, &MainWindow::profileRequested, &app, [&webSessionManager]() {
+    const QString slug = webSessionManager.userSlug();
+    if (slug.isEmpty()) return;
+    QDesktopServices::openUrl(QUrl(alg::lc::siteBaseUrl(webSessionManager.site()) +
+                                   QStringLiteral("/u/") + slug + QStringLiteral("/")));
   });
   QObject::connect(window.loginWidget(), &alg::ui::LoginWidget::connectRequested, &app,
                    [&window, &webSessionManager]() {
@@ -469,12 +778,13 @@ int Application::run(int argc, char* argv[]) {
       &webSessionManager, &alg::lc::LeetCodeSessionManager::stateChanged, &app,
       [&window](alg::lc::LoginState state) { window.loginWidget()->setLoginState(state); });
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::userInfoChanged, &app,
-                   [&window](const QString& username) {
+                   [&window](const QString& username, const QString& avatarUrl,
+                             const QString& userSlug) {
                      window.loginWidget()->setUsername(username);
-                     window.setSessionStatus(username);
+                     window.setSessionStatus(username, avatarUrl, userSlug);
                      window.setNetworkStatus(QString());  // 校验成功 → 网络恢复
                    });
-  // 登录成功 → 关登录窗 + 气泡提示 + 刷新题目列表
+  // 登录成功 → 关登录窗 + 气泡提示 + 题库快路径刷新（刷 ✅、补新题，不再全量分页）
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::loginSucceeded, &app,
                    [&window, &webSessionManager, &problemService]() {
                      window.loginWidget()->hide();
@@ -482,8 +792,11 @@ int Application::run(int argc, char* argv[]) {
                      window.errorBanner()->showToast(
                          user.isEmpty() ? MainWindow::tr("登录成功")
                                         : MainWindow::tr("登录成功 · %1").arg(user));
-                     problemService.refreshList();
+                     problemService.refreshList(true);
                    });
+  // 启动恢复：网络不可达但本地会话保留 → 回显上次用户名 + 离线标记（AC-02 离线口径，审计 C#9）
+  QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::restoredOffline, &app,
+                   [&window](const QString& username) { window.setSessionOffline(username); });
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::loginFailed,
                    window.loginWidget(), &alg::ui::LoginWidget::showError);
   QObject::connect(&webSessionManager, &alg::lc::LeetCodeSessionManager::networkError, &app,
@@ -501,11 +814,75 @@ int Application::run(int argc, char* argv[]) {
 
   // 启动恢复持久化会话（Phase 8，PRD AC-02 重启自动恢复）：
   // 管理器加载加密 Cookie 后去抖执行异步 userStatus 校验（有效回填用户名 /
-  // 失效清除 / 网络不可达保留本地状态）
+  // 失效清除 / 网络不可达保留本地状态 + restoredOffline 回显）
   webSessionManager.restore();
+
+  // 设置与日志入口（PRD FR-12 / TDD 6.11）：设置页保存后重载运行时值
+  QObject::connect(&window, &MainWindow::settingsRequested, &app, [&]() {
+    alg::SettingsDialog dialog(&settings, &window);
+    QObject::connect(&dialog, &alg::SettingsDialog::settingsSaved, &app, [&]() {
+      autosaveTimer.setInterval(settings.autosaveIntervalSec() * 1000);
+      problemCache.setListFreshnessMinutes(settings.listFreshnessHours() * 60);
+      submissionService.setPollConfig(settings.judgeFastPollMs(), settings.judgePollIntervalMs(),
+                                      settings.judgeMaxRetries());
+      compilerService.setTimeoutMs(settings.compileTimeoutMs());
+      runnerEngine.setTimeoutMs(settings.runTimeoutMs());
+      // 主题：设置页改动即时生效
+      if (auto* qapp = qobject_cast<QApplication*>(QCoreApplication::instance())) {
+        alg::theme::applyApplicationTheme(
+            *qapp, settings.themeMode() == QLatin1String("light") ? alg::theme::Mode::Light
+                                                                  : alg::theme::Mode::Dark);
+      }
+      window.editor()->refreshTheme();
+      applyAppearance();
+    });
+    dialog.setModal(true);
+    dialog.exec();
+  });
+  QObject::connect(&window, &MainWindow::openLogsRequested, &app, []() {
+    const QString dir = LogService::logDir();
+    if (!dir.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+  });
+  QObject::connect(&window, &MainWindow::openWorkspaceRequested, &app, [&]() {
+    if (!currentWorkspace->isValid()) {
+      window.errorBanner()->showToast(MainWindow::tr("请先从左侧选择一道题目"));
+      return;
+    }
+    QDesktopServices::openUrl(QUrl::fromLocalFile(currentWorkspace->path));
+  });
+  QObject::connect(&window, &MainWindow::aboutRequested, &app, [&window]() {
+    QMessageBox::about(
+        &window, MainWindow::tr("关于 AlgoIDE"),
+        MainWindow::tr(
+            "<b>AlgoIDE %1</b><br>"
+            "安装即用的算法练习 IDE。<br><br>"
+            "许可证：GPL-3.0<br>"
+            "界面：Qt 6.8 LTS<br>"
+            "用户代码由内置 MinGW-w64 在本机编译，提交仍只上传题解源码。")
+            .arg(QString::fromUtf8(ALGOIDE_VERSION_STRING)));
+  });
+  QObject::connect(&window, &MainWindow::licenseRequested, &app, [&window]() {
+    const QString licensePath =
+        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("LICENSE"));
+    if (QFileInfo::exists(licensePath)) {
+      QDesktopServices::openUrl(QUrl::fromLocalFile(licensePath));
+      return;
+    }
+    QMessageBox::information(&window, MainWindow::tr("许可证"),
+                             MainWindow::tr("AlgoIDE 以 GNU GPL-3.0 发布。安装包根目录含 LICENSE 全文。"));
+  });
+  // 视图菜单主题切换 → 持久化（下次启动生效）
+  QObject::connect(&window, &MainWindow::themeChanged, &app,
+                   [&settings](int mode) {
+                     settings.setThemeMode(mode == static_cast<int>(alg::theme::Mode::Light)
+                                               ? QStringLiteral("light")
+                                               : QStringLiteral("dark"));
+                   });
 
   // 启动拉取
   problemService.refreshList();
+
+  logStartupMetrics(startupTimer);  // AC-08 基线：启动耗时 + 工作集
 
   return app.exec();
 }

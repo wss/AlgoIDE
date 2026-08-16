@@ -77,6 +77,8 @@ ToolchainInfo ToolchainManager::probeCompiler(const QString& gxxPath) {
   if (process.exitCode() == 0 && match.hasMatch()) {
     info.status = ToolchainStatus::Ready;
     info.version = match.captured(0);
+    const QString gdb = QDir(info.binDir).filePath(QStringLiteral("gdb.exe"));
+    if (QFileInfo::exists(gdb)) info.debuggerPath = QDir::fromNativeSeparators(gdb);
   } else {
     info.status = ToolchainStatus::Broken;
     info.error = QString::fromUtf8(output.left(200)).trimmed();

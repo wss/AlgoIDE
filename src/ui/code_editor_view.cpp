@@ -1,8 +1,13 @@
 #include "ui/code_editor_view.h"
 
 #include <QFile>
+#include <QFileInfo>
+#include <QFocusEvent>
 #include <QFont>
+#include <QGuiApplication>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QScreen>
 #include <QScrollBar>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -22,16 +27,31 @@ namespace alg {
 namespace {
 const QString kOpenBrackets = QStringLiteral("([{");
 const QString kCloseBrackets = QStringLiteral(")]}");
+// 编辑器顶部文件名条高度（瑞士规格 6.1：28px，objectName=editorHeader）
+constexpr int kHeaderHeight = 28;
+
+// 查找标志：大小写敏感 / 全词匹配统一封装。
+QTextDocument::FindFlags findFlags(bool caseSensitive, bool wholeWord) {
+  QTextDocument::FindFlags flags;
+  if (caseSensitive) flags |= QTextDocument::FindCaseSensitively;
+  if (wholeWord) flags |= QTextDocument::FindWholeWords;
+  return flags;
+}
 }  // namespace
 
 CodeEditorView::CodeEditorView(QWidget* parent) : QPlainTextEdit(parent) {
-  QFont editorFont;
-  editorFont.setFamilies({QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas")});
-  editorFont.setPointSize(12);
-  setFont(editorFont);
+  applyEditorFontAndColor();
   setLineWrapMode(QPlainTextEdit::NoWrap);
   setPlaceholderText(tr("选择左侧题目后在此编写 solution.cpp"));
   setObjectName(QStringLiteral("codeEditor"));
+
+  // 顶部文件名条：显示当前文件名 + 未保存圆点（setWorkspaceDirty 控制）
+  headerLabel_ = new QLabel(this);
+  headerLabel_->setObjectName(QStringLiteral("editorHeader"));
+  headerLabel_->setTextFormat(Qt::RichText);
+  headerLabel_->setFixedHeight(kHeaderHeight);
+  headerLabel_->setAlignment(Qt::AlignLeft | Qt::AlignVCenter);
+  applyHeaderStyle();
 
   lineNumberArea_ = new LineNumberArea(this);
 
@@ -45,7 +65,8 @@ CodeEditorView::CodeEditorView(QWidget* parent) : QPlainTextEdit(parent) {
   connect(this, &QPlainTextEdit::textChanged, this, [this]() {
     if (loading_) return;
     emit textEdited();
-    // 输入过程中维持/更新补全菜单（neovim 风格：边输入边过滤）
+    setWorkspaceDirty(true);
+    // 输入过程中维持/更新补全菜单（neovim 风格：边输入边过滤，含位置重定位）
     if (popup_->isVisible()) refreshCompletion();
   });
 
@@ -60,7 +81,13 @@ CodeEditorView::CodeEditorView(QWidget* parent) : QPlainTextEdit(parent) {
   connect(popup_, &CompletionPopup::candidateAccepted, this,
           [this](const QString&) { acceptCompletion(); });
 
+  // 补全弹窗：编辑器滚动导致光标位置失效时重新定位（文本变化已在 textChanged 中处理）
+  connect(verticalScrollBar(), &QScrollBar::valueChanged, this, [this](int) {
+    if (popup_->isVisible()) positionCompletionPopup();
+  });
+
   updateLineNumberAreaWidth();
+  updateHeaderLabel();
   updateExtraSelections();
 }
 
@@ -83,11 +110,18 @@ void CodeEditorView::loadWorkspace(const QString& solutionPath) {
   filePath_ = solutionPath;
   loading_ = false;
   document()->setModified(false);
+  setWorkspaceDirty(false);
+  updateHeaderLabel();  // 文件名变化，即使脏标记未变也要刷新
   emit filePathChanged(filePath_);
+  breakpoints_.clear();
+  clearDebugLine();
+  if (lineNumberArea_) lineNumberArea_->update();
 }
 
 void CodeEditorView::save() {
   if (filePath_.isEmpty()) return;
+  // 自动保存：无变化不写盘（避免空转触碰文件时间戳）
+  if (!document()->isModified()) return;
   QFile file(filePath_);
   if (!file.open(QIODevice::WriteOnly | QIODevice::Truncate)) {
     LOG_WARN("editor save failed: {}", filePath_.toStdString());
@@ -95,6 +129,25 @@ void CodeEditorView::save() {
   }
   file.write(toPlainText().toUtf8());
   document()->setModified(false);
+  setWorkspaceDirty(false);
+}
+
+bool CodeEditorView::saveIfModified() {
+  if (!document()->isModified()) return true;  // 无改动视为已保存
+  save();
+  return !document()->isModified();
+}
+
+void CodeEditorView::setEditable(bool editable) {
+  setReadOnly(!editable);
+  setPlaceholderText(editable ? tr("选择左侧题目后在此编写 solution.cpp")
+                              : tr("从左侧选择题目开始编码"));
+}
+
+void CodeEditorView::setWorkspaceDirty(bool dirty) {
+  if (workspaceDirty_ == dirty) return;
+  workspaceDirty_ = dirty;
+  updateHeaderLabel();
 }
 
 void CodeEditorView::locateError(const CompileErrorItem& item) {
@@ -106,6 +159,27 @@ void CodeEditorView::locateError(const CompileErrorItem& item) {
   }
   highlightErrorLine(item.line);
   setFocus();
+}
+
+// ============================ 顶部文件名条 ============================
+
+void CodeEditorView::applyHeaderStyle() {
+  if (!headerLabel_) return;
+  headerLabel_->setStyleSheet(
+      QStringLiteral("QLabel#editorHeader { background-color: %1; color: %2; padding: 0 10px;"
+                     " font-size: 12px; font-weight: 600; border-bottom: 1px solid %3; }")
+          .arg(theme::bg1().name(), theme::text0().name(), theme::bg3().name()));
+}
+
+void CodeEditorView::updateHeaderLabel() {
+  if (!headerLabel_) return;
+  const QString base = QFileInfo(filePath_).fileName();
+  const QString name = base.isEmpty() ? QStringLiteral("solution.cpp") : base;
+  QString html = QStringLiteral("<span style=\"color:%1;\">%2</span>")
+                     .arg(theme::text1().name(), name.toHtmlEscaped());
+  if (workspaceDirty_)
+    html += QStringLiteral(" <span style=\"color:%1;\">●</span>").arg(theme::solid().name());
+  headerLabel_->setText(html);
 }
 
 // ============================ 插件接入 ============================
@@ -130,27 +204,55 @@ void CodeEditorView::setFindBar(FindBar* findBar) {
   findBar_ = findBar;
   if (!findBar_) return;
   connect(findBar_, &FindBar::findRequested, this,
-          [this](const QString& text, bool cs, bool forward) {
+          [this](const QString& text, bool cs, bool wholeWord, bool forward) {
             if (forward)
-              findNext(text, cs);
+              findNext(text, cs, wholeWord);
             else
-              findPrev(text, cs);
+              findPrev(text, cs, wholeWord);
           });
   connect(findBar_, &FindBar::replaceCurrentRequested, this, &CodeEditorView::replaceCurrent);
   connect(findBar_, &FindBar::replaceAllRequested, this, &CodeEditorView::replaceAll);
-  connect(findBar_, &FindBar::closeRequested, this, &CodeEditorView::clearFindHighlight);
+  connect(findBar_, &FindBar::closeRequested, this, [this]() {
+    clearFindHighlight();
+    setFocus(Qt::OtherFocusReason);  // 关闭后焦点还给编辑器
+  });
 }
 
 void CodeEditorView::refreshTheme() {
+  applyEditorFontAndColor();
   for (QSyntaxHighlighter* h : highlighters_) {
+    // reloadColors 已是 slot（H4），invokeMethod 才能跨 QSyntaxHighlighter* 命中
     if (h->metaObject()->indexOfMethod("reloadColors()") >= 0)
       QMetaObject::invokeMethod(h, "reloadColors", Qt::DirectConnection);
     h->rehighlight();
   }
   popup_->refreshTheme();
+  applyHeaderStyle();
+  updateHeaderLabel();  // 文件名 / 脏标记颜色随主题重取
   lineNumberArea_->update();
   updateExtraSelections();
   viewport()->update();
+}
+
+void CodeEditorView::applyAppearance(int pointSize, const QString& fgHex) {
+  if (pointSize < 10) pointSize = 10;
+  if (pointSize > 24) pointSize = 24;
+  editorPointSize_ = pointSize;
+  editorFgHex_ = fgHex.trimmed();
+  applyEditorFontAndColor();
+  updateLineNumberAreaWidth();
+}
+
+void CodeEditorView::applyEditorFontAndColor() {
+  QFont editorFont;
+  editorFont.setFamilies({QStringLiteral("Cascadia Mono"), QStringLiteral("Consolas")});
+  editorFont.setPointSize(editorPointSize_);
+  setFont(editorFont);
+  const QColor fg = editorFgHex_.isEmpty() ? theme::text0() : QColor(editorFgHex_);
+  const QString colorName = fg.isValid() ? fg.name() : theme::text0().name();
+  setStyleSheet(QStringLiteral("QPlainTextEdit#codeEditor { font-size: %1pt; color: %2; }")
+                    .arg(editorPointSize_)
+                    .arg(colorName));
 }
 
 // ============================ 行号区 ============================
@@ -162,11 +264,12 @@ int CodeEditorView::lineNumberAreaWidth() const {
     max /= 10;
     ++digits;
   }
-  return 12 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits + 12;
+  return 22 + fontMetrics().horizontalAdvance(QLatin1Char('9')) * digits + 8;
 }
 
 void CodeEditorView::updateLineNumberAreaWidth() {
-  setViewportMargins(lineNumberAreaWidth(), 0, 0, 0);
+  // 顶部留出文件名条高度，避免遮挡首行
+  setViewportMargins(lineNumberAreaWidth(), kHeaderHeight, 0, 0);
 }
 
 void CodeEditorView::updateLineNumberArea(const QRect& rect, int dy) {
@@ -179,8 +282,12 @@ void CodeEditorView::updateLineNumberArea(const QRect& rect, int dy) {
 
 void CodeEditorView::resizeEvent(QResizeEvent* event) {
   QPlainTextEdit::resizeEvent(event);
+  // contentsRect() 为视口尺寸（原点 0,0）；顶部/左侧边距已由 viewportMargins 预留。
   const QRect cr = contentsRect();
-  lineNumberArea_->setGeometry(QRect(cr.left(), cr.top(), lineNumberAreaWidth(), cr.height()));
+  // 文件名条横贯整宽（含行号列），行号区从条下方开始并延伸到视口底。
+  headerLabel_->setGeometry(cr.left(), cr.top(), cr.width() + lineNumberAreaWidth(), kHeaderHeight);
+  lineNumberArea_->setGeometry(
+      QRect(cr.left(), cr.top() + kHeaderHeight, lineNumberAreaWidth(), cr.height()));
 }
 
 // ============================ 装饰 ============================
@@ -188,6 +295,47 @@ void CodeEditorView::resizeEvent(QResizeEvent* event) {
 void CodeEditorView::highlightErrorLine(int line) {
   errorLine_ = line - 1;
   errorLineTimer_.start();
+  updateExtraSelections();
+}
+
+int CodeEditorView::lineNumberAtY(int y) const {
+  QTextBlock block = firstVisibleBlock();
+  int top = qRound(blockBoundingGeometry(block).translated(contentOffset()).top());
+  int bottom = top + qRound(blockBoundingRect(block).height());
+  while (block.isValid()) {
+    if (y >= top && y < bottom) return block.blockNumber() + 1;
+    block = block.next();
+    top = bottom;
+    bottom = top + qRound(blockBoundingRect(block).height());
+  }
+  return -1;
+}
+
+void CodeEditorView::toggleBreakpoint(int line1Based) {
+  if (line1Based < 1) return;
+  if (breakpoints_.contains(line1Based))
+    breakpoints_.remove(line1Based);
+  else
+    breakpoints_.insert(line1Based);
+  if (lineNumberArea_) lineNumberArea_->update();
+  emit breakpointsChanged();
+}
+
+void CodeEditorView::setDebugLine(int line1Based) {
+  debugLine_ = line1Based > 0 ? line1Based - 1 : -1;
+  if (debugLine_ >= 0) {
+    QTextBlock block = document()->findBlockByNumber(debugLine_);
+    if (block.isValid()) {
+      QTextCursor cursor(block);
+      setTextCursor(cursor);
+      centerCursor();
+    }
+  }
+  updateExtraSelections();
+}
+
+void CodeEditorView::clearDebugLine() {
+  debugLine_ = -1;
   updateExtraSelections();
 }
 
@@ -216,6 +364,17 @@ void CodeEditorView::updateExtraSelections() {
     }
   }
 
+  if (debugLine_ >= 0) {
+    QTextBlock block = document()->findBlockByNumber(debugLine_);
+    if (block.isValid()) {
+      QTextEdit::ExtraSelection debugLine;
+      debugLine.cursor = QTextCursor(block);
+      debugLine.cursor.select(QTextCursor::LineUnderCursor);
+      debugLine.format.setBackground(theme::codeDebugLineBg());
+      selections << debugLine;
+    }
+  }
+
   // 括号匹配
   if (bracketMatchPos_ >= 0) {
     QTextEdit::ExtraSelection match;
@@ -233,6 +392,21 @@ void CodeEditorView::updateExtraSelections() {
     err.format.setUnderlineColor(theme::syntaxBracketError());
     err.format.setUnderlineStyle(QTextCharFormat::WaveUnderline);
     selections << err;
+  }
+
+  // 查找：文档中所有匹配项一并高亮（不再只靠文本选区，清掉旧 findText_ 死字段用法）
+  if (!findText_.isEmpty()) {
+    const QTextDocument::FindFlags flags = findFlags(findCaseSensitive_, findWholeWord_);
+    QTextCursor cursor(document());
+    while (true) {
+      QTextCursor found = document()->find(findText_, cursor, flags);
+      if (found.isNull()) break;
+      QTextEdit::ExtraSelection match;
+      match.cursor = found;
+      match.format.setBackground(theme::completionSelectedBg());
+      selections << match;
+      cursor = found;
+    }
   }
 
   setExtraSelections(selections);
@@ -308,6 +482,11 @@ void CodeEditorView::matchBrackets() {
 // ============================ 按键 ============================
 
 void CodeEditorView::keyPressEvent(QKeyEvent* event) {
+  if (event->key() == Qt::Key_F9) {
+    toggleBreakpoint(textCursor().blockNumber() + 1);
+    event->accept();
+    return;
+  }
   // 补全菜单可见：导航/接受按键优先（键盘焦点始终留在编辑器，neovim 风格）
   if (popup_->isVisible()) {
     switch (event->key()) {
@@ -348,6 +527,14 @@ void CodeEditorView::keyPressEvent(QKeyEvent* event) {
     }
   }
 
+  // Ctrl+Enter → 提交（PRD 20.2 / TDD 7.3）；补全弹窗可见时上面 Enter 分支已优先选候选
+  if ((event->modifiers() & Qt::ControlModifier) &&
+      (event->key() == Qt::Key_Return || event->key() == Qt::Key_Enter)) {
+    emit submitRequested();
+    event->accept();
+    return;
+  }
+
   // 手动补全：Ctrl+Space（token 为空也可触发，列出全部候选）
   if (event->key() == Qt::Key_Space && (event->modifiers() & Qt::ControlModifier)) {
     triggerCompletion(true);
@@ -384,6 +571,16 @@ void CodeEditorView::keyPressEvent(QKeyEvent* event) {
       !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier))) {
     triggerCompletion(false);
   }
+}
+
+void CodeEditorView::focusOutEvent(QFocusEvent* event) {
+  // 失焦时关闭补全弹窗（不抢回焦点，避免打断用户切窗）。
+  // 弹窗（Qt::Popup）显示/关闭本身也会触发焦点转移，用 PopupFocusReason 排除，避免刚弹出即被关闭。
+  if (popup_->isVisible() && event->reason() != Qt::PopupFocusReason) {
+    completionManual_ = false;
+    popup_->hide();
+  }
+  QPlainTextEdit::focusOutEvent(event);
 }
 
 // ============================ 自动缩进 ============================
@@ -540,13 +737,31 @@ void CodeEditorView::refreshCompletion() {
     dismissCompletion();
     return;
   }
-  popup_->setCandidates(candidates);
+  popup_->setCandidates(candidates, completionPrefix_.size());
   popup_->selectFirst();
-  const QRect cursorRect = this->cursorRect();
-  const QPoint bottomLeft = viewport()->mapToGlobal(cursorRect.bottomLeft());
-  popup_->setFixedSize(qMax(320, lineNumberAreaWidth() + 200), popup_->visibleRows() * 24 + 2);
-  popup_->move(bottomLeft);
+  popup_->setFixedSize(qMax(360, lineNumberAreaWidth() + 240), popup_->visibleRows() * 26 + 2);
+  // 先定位再显示；Popup 首次 show 前也必须 move，否则会落在屏幕 (0,0)
+  positionCompletionPopup();
   popup_->show();
+  positionCompletionPopup();
+}
+
+void CodeEditorView::positionCompletionPopup() {
+  if (!popup_) return;
+  const QRect cr = cursorRect();
+  // cursorRect 相对 viewport；再映射到屏幕坐标供 Qt::Popup 使用
+  QPoint pos = viewport()->mapToGlobal(cr.bottomLeft());
+  pos.ry() += 2;
+  // 尽量不超出当前屏：贴底时翻到光标上方
+  if (const QScreen* screen = QGuiApplication::screenAt(pos)) {
+    const QRect avail = screen->availableGeometry();
+    if (pos.y() + popup_->height() > avail.bottom())
+      pos.setY(viewport()->mapToGlobal(cr.topLeft()).y() - popup_->height() - 2);
+    if (pos.x() + popup_->width() > avail.right())
+      pos.setX(qMax(avail.left(), avail.right() - popup_->width()));
+    if (pos.x() < avail.left()) pos.setX(avail.left());
+  }
+  popup_->move(pos);
 }
 
 void CodeEditorView::acceptCompletion() {
@@ -555,11 +770,14 @@ void CodeEditorView::acceptCompletion() {
     dismissCompletion();
     return;
   }
+  const int cursorOffset = popup_->currentCursorOffset();  // -1 = 文本末尾
   QTextCursor cursor = textCursor();
   const int prefixStart = qMax(0, cursor.position() - completionPrefix_.size());
   cursor.setPosition(prefixStart);
   cursor.setPosition(prefixStart + completionPrefix_.size(), QTextCursor::KeepAnchor);
   cursor.insertText(text);
+  // 代码片段：按候选的 cursorOffset 定位光标（$0 占位符位置）
+  if (cursorOffset >= 0) cursor.setPosition(prefixStart + cursorOffset);
   setTextCursor(cursor);
   dismissCompletion();
 }
@@ -584,14 +802,13 @@ QVector<alg::editor::CompletionCandidate> CodeEditorView::collectCandidates() co
 
 // ============================ 查找 / 替换 ============================
 
-void CodeEditorView::findNext(const QString& text, bool caseSensitive) {
+void CodeEditorView::findNext(const QString& text, bool caseSensitive, bool wholeWord) {
   if (text.isEmpty()) return;
-  findText_ = text;
-  QTextDocument::FindFlags flags;
-  if (caseSensitive) flags |= QTextDocument::FindCaseSensitively;
+  updateFindHighlights(text, caseSensitive, wholeWord);
+  const QTextDocument::FindFlags flags = findFlags(caseSensitive, wholeWord);
   QTextCursor cursor = textCursor();
   QTextCursor found = document()->find(text, cursor, flags);
-  const int total = countMatches(text, caseSensitive);
+  const int total = countMatches(text, caseSensitive, wholeWord);
   if (found.isNull()) {
     // 从头环绕
     QTextCursor wrap(document());
@@ -605,19 +822,18 @@ void CodeEditorView::findNext(const QString& text, bool caseSensitive) {
   setTextCursor(found);
   centerCursor();
   if (findBar_)
-    findBar_->setMatchStatus(matchIndexBefore(text, caseSensitive, found.selectionStart()),
-                             total);
+    findBar_->setMatchStatus(
+        matchIndexBefore(text, caseSensitive, wholeWord, found.selectionStart()), total);
 }
 
-void CodeEditorView::findPrev(const QString& text, bool caseSensitive) {
+void CodeEditorView::findPrev(const QString& text, bool caseSensitive, bool wholeWord) {
   if (text.isEmpty()) return;
-  findText_ = text;
-  QTextDocument::FindFlags flags = QTextDocument::FindBackward;
-  if (caseSensitive) flags |= QTextDocument::FindCaseSensitively;
+  updateFindHighlights(text, caseSensitive, wholeWord);
+  QTextDocument::FindFlags flags = QTextDocument::FindBackward | findFlags(caseSensitive, wholeWord);
   QTextCursor cursor = textCursor();
   cursor.movePosition(QTextCursor::Left);
   QTextCursor found = document()->find(text, cursor, flags);
-  const int total = countMatches(text, caseSensitive);
+  const int total = countMatches(text, caseSensitive, wholeWord);
   if (found.isNull()) {
     QTextCursor wrap(document());
     wrap.movePosition(QTextCursor::End);
@@ -631,18 +847,17 @@ void CodeEditorView::findPrev(const QString& text, bool caseSensitive) {
   setTextCursor(found);
   centerCursor();
   if (findBar_)
-    findBar_->setMatchStatus(matchIndexBefore(text, caseSensitive, found.selectionStart()),
-                             total);
+    findBar_->setMatchStatus(
+        matchIndexBefore(text, caseSensitive, wholeWord, found.selectionStart()), total);
 }
 
 void CodeEditorView::replaceCurrent(const QString& text, const QString& replacement,
-                                    bool caseSensitive) {
+                                    bool caseSensitive, bool wholeWord) {
   if (text.isEmpty()) return;
   QTextCursor cursor = textCursor();
   // 若当前选中文本即目标 → 直接替换；否则先找下一个
   const QString selected = cursor.selectedText();
-  QTextDocument::FindFlags flags;
-  if (caseSensitive) flags |= QTextDocument::FindCaseSensitively;
+  const QTextDocument::FindFlags flags = findFlags(caseSensitive, wholeWord);
   if (selected != text) {
     QTextCursor found = document()->find(text, cursor, flags);
     if (found.isNull()) {
@@ -653,14 +868,13 @@ void CodeEditorView::replaceCurrent(const QString& text, const QString& replacem
   }
   cursor.insertText(replacement);
   setTextCursor(cursor);
-  findNext(text, caseSensitive);
+  findNext(text, caseSensitive, wholeWord);
 }
 
 void CodeEditorView::replaceAll(const QString& text, const QString& replacement,
-                                bool caseSensitive) {
+                                bool caseSensitive, bool wholeWord) {
   if (text.isEmpty()) return;
-  QTextDocument::FindFlags flags;
-  if (caseSensitive) flags |= QTextDocument::FindCaseSensitively;
+  const QTextDocument::FindFlags flags = findFlags(caseSensitive, wholeWord);
   int count = 0;
   QTextCursor cursor(document());
   while (true) {
@@ -678,13 +892,14 @@ void CodeEditorView::replaceAll(const QString& text, const QString& replacement,
 
 void CodeEditorView::clearFindHighlight() {
   findText_.clear();
+  findCaseSensitive_ = false;
+  findWholeWord_ = false;
   updateExtraSelections();
 }
 
-int CodeEditorView::countMatches(const QString& text, bool caseSensitive) const {
+int CodeEditorView::countMatches(const QString& text, bool caseSensitive, bool wholeWord) const {
   int count = 0;
-  QTextDocument::FindFlags flags;
-  if (caseSensitive) flags |= QTextDocument::FindCaseSensitively;
+  const QTextDocument::FindFlags flags = findFlags(caseSensitive, wholeWord);
   QTextCursor cursor(document());
   while (true) {
     QTextCursor found = document()->find(text, cursor, flags);
@@ -696,10 +911,10 @@ int CodeEditorView::countMatches(const QString& text, bool caseSensitive) const 
 }
 
 // 位置 position 之前（含该匹配起点）共有几处匹配 → 当前匹配序号（1-based）
-int CodeEditorView::matchIndexBefore(const QString& text, bool caseSensitive, int position) const {
+int CodeEditorView::matchIndexBefore(const QString& text, bool caseSensitive, bool wholeWord,
+                                     int position) const {
   int count = 0;
-  QTextDocument::FindFlags flags;
-  if (caseSensitive) flags |= QTextDocument::FindCaseSensitively;
+  const QTextDocument::FindFlags flags = findFlags(caseSensitive, wholeWord);
   QTextCursor cursor(document());
   while (true) {
     QTextCursor found = document()->find(text, cursor, flags);
@@ -708,6 +923,14 @@ int CodeEditorView::matchIndexBefore(const QString& text, bool caseSensitive, in
     cursor = found;
   }
   return count + 1;
+}
+
+void CodeEditorView::updateFindHighlights(const QString& text, bool caseSensitive,
+                                          bool wholeWord) {
+  findText_ = text;
+  findCaseSensitive_ = caseSensitive;
+  findWholeWord_ = wholeWord;
+  updateExtraSelections();
 }
 
 }  // namespace alg

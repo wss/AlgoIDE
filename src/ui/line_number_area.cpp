@@ -1,5 +1,6 @@
 #include "ui/line_number_area.h"
 
+#include <QMouseEvent>
 #include <QPainter>
 #include <QTextBlock>
 
@@ -32,6 +33,12 @@ void LineNumberArea::paintEvent(QPaintEvent* event) {
 
   while (block.isValid() && top <= event->rect().bottom()) {
     if (block.isVisible() && bottom >= event->rect().top()) {
+      if (editor_->hasBreakpoint(blockNumber + 1)) {
+        painter.setBrush(theme::codeBreakpoint());
+        painter.setPen(Qt::NoPen);
+        const int d = qMin(10, fontMetrics().height() - 2);
+        painter.drawEllipse(3, top + (fontMetrics().height() - d) / 2, d, d);
+      }
       const QString number = QString::number(blockNumber + 1);
       if (blockNumber == currentLine) {
         painter.setFont(bold);
@@ -51,6 +58,16 @@ void LineNumberArea::paintEvent(QPaintEvent* event) {
   // 右缘发丝分隔
   painter.setPen(theme::bg3());
   painter.drawLine(width() - 1, event->rect().top(), width() - 1, event->rect().bottom());
+}
+
+void LineNumberArea::mousePressEvent(QMouseEvent* event) {
+  if (event->button() == Qt::LeftButton) {
+    const int line = editor_->lineNumberAtY(event->position().y());
+    if (line > 0) editor_->toggleBreakpoint(line);
+    event->accept();
+    return;
+  }
+  QWidget::mousePressEvent(event);
 }
 
 }  // namespace alg

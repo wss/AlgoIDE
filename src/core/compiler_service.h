@@ -26,6 +26,7 @@ struct BuildResult {
 
 // 编译服务（TDD 6.6 / 6.12.2 core/compiler_service）：
 // g++ 全量编译 solution.cpp + main.cpp → build/main.exe；
+// 经 -include algoide_stl.h 注入常用 STL（不改写题面代码）；
 // 错误解析在 TaskExecutor 后台执行，结果经 compileFinished 回 UI 线程。
 // V0.1 不做增量编译。
 class CompilerService : public QObject {
@@ -36,7 +37,12 @@ class CompilerService : public QObject {
                   QObject* parent = nullptr);
 
   void build(const QString& workspaceDir, const QString& compilerStd = QStringLiteral("c++17"),
-             const QString& compilerFlags = QStringLiteral("-O2 -pipe -Wall"));
+             const QString& compilerFlags = QStringLiteral("-O2 -pipe -Wall"),
+             const QString& outputRelPath = QStringLiteral("build/main.exe"));
+
+  // 编译超时（毫秒）；设置页可调（TDD 6.11），默认 120s
+  void setTimeoutMs(int ms) { timeoutMs_ = ms; }
+  int timeoutMs() const { return timeoutMs_; }
 
  signals:
   void compileFinished(alg::BuildResult result);
@@ -47,6 +53,7 @@ class CompilerService : public QObject {
   ToolchainManager* toolchain_ = nullptr;
   ProcessEngine* process_ = nullptr;
   TaskExecutor* executor_ = nullptr;
+  int timeoutMs_ = 120000;
 };
 
 }  // namespace alg

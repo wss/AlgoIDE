@@ -4,16 +4,26 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCoreApplication>
+#include <QDesktopServices>
 #include <QFileInfo>
 #include <QFrame>
+#include <QHBoxLayout>
+#include <QColor>
+#include <QFont>
 #include <QIcon>
 #include <QKeySequence>
 #include <QLabel>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMouseEvent>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QPainter>
+#include <QPainterPath>
+#include <QPlainTextEdit>
 #include <QPixmap>
+#include <QShortcut>
 #include <QSizePolicy>
 #include <QSplitter>
 #include <QStyle>
@@ -21,11 +31,14 @@
 #include <QTextCursor>
 #include <QToolBar>
 #include <QToolButton>
+#include <QUrl>
 #include <QVBoxLayout>
 #include <QWidget>
+#include <QWidgetAction>
 
 #include "infra/log_service.h"
 #include "ui/code_editor_view.h"
+#include "ui/debug_panel.h"
 #include "ui/error_banner.h"
 #include "ui/find_bar.h"
 #include "ui/login_widget.h"
@@ -61,13 +74,22 @@ void MainWindow::buildUi() {
   testPanel_ = new alg::TestPanel(this);
   submitPanel_ = new alg::SubmitPanel(this);
   logPanel_ = new alg::LogPanel(this);
+  debugPanel_ = new alg::DebugPanel(this);
 
   auto* editorPanel = new QFrame(this);
   editorPanel->setObjectName(QStringLiteral("editorPanel"));
   auto* editorLayout = new QVBoxLayout(editorPanel);
   editorLayout->setContentsMargins(10, 8, 10, 0);
   editorLayout->setSpacing(0);
-  auto* editorTitle = new QLabel(tr("EDITOR"), editorPanel);
+  // Manual Mode 横幅（TDD 6.4.5）：未匹配到可自动生成的测试驱动时提示，
+  // 运行/测试走通用驱动，结果可能不精确。默认隐藏，选题时由组合根控制。
+  manualModeBanner_ = new QLabel(tr("手动模式：未匹配到测试驱动，运行/测试走通用驱动，"
+                                    "结果可能不精确"), editorPanel);
+  manualModeBanner_->setObjectName(QStringLiteral("manualModeBanner"));
+  manualModeBanner_->setWordWrap(true);
+  manualModeBanner_->hide();
+  editorLayout->addWidget(manualModeBanner_);
+  auto* editorTitle = new QLabel(tr("编辑器"), editorPanel);
   editorTitle->setObjectName(QStringLiteral("panelTitle"));
   editorTitle->setProperty("fileTitle", true);
   editorLayout->addWidget(editorTitle);
@@ -77,12 +99,14 @@ void MainWindow::buildUi() {
   editor_->setFindBar(findBar_);
   editorLayout->addWidget(findBar_);
 
-  connect(editor_, &alg::CodeEditorView::filePathChanged, this,
-          [editorTitle](const QString& filePath) {
-            const QString base = QFileInfo(filePath).fileName();
-            editorTitle->setText(base.isEmpty() ? MainWindow::tr("EDITOR")
-                                                : MainWindow::tr("EDITOR — %1").arg(base));
-          });
+  connect(editor_, &alg::CodeEditorView::filePathChanged, this, [editorTitle](const QString&) {
+    // 文件名与未保存圆点由编辑器自带 editorHeader 展示（审计 D：脏标记），
+    // 此处保持固定小节标题，避免与编辑器文件名条重复。
+    editorTitle->setText(MainWindow::tr("编辑器"));
+  });
+  // 编辑器内 Ctrl+Enter → 提交（PRD 20.2 / 审计 D9 显式处理）
+  connect(editor_, &alg::CodeEditorView::submitRequested, this,
+          [this]() { emit submitRequested(submitPanel_->autoTestEnabled()); });
 
   topSplitter_ = new QSplitter(Qt::Horizontal, this);
   topSplitter_->addWidget(problemsPanel_);
@@ -99,10 +123,16 @@ void MainWindow::buildUi() {
   }
 
   bottomTabs_ = new QTabWidget(this);
-  bottomTabs_->addTab(outputPanel_, tr("Output"));
-  bottomTabs_->addTab(testPanel_, tr("Test"));
-  bottomTabs_->addTab(submitPanel_, tr("Submit"));
-  bottomTabs_->addTab(logPanel_, tr("Log"));
+  bottomTabs_->addTab(outputPanel_, tr("输出"));
+  bottomTabs_->addTab(testPanel_, tr("测试"));
+  bottomTabs_->addTab(submitPanel_, tr("提交"));
+  bottomTabs_->addTab(logPanel_, tr("日志"));
+  bottomTabs_->addTab(debugPanel_, tr("调试"));
+  // 用户点击 Tab：主动聚焦底栏；程序 activateBottomTab(KeepEditor) 时抑制
+  connect(bottomTabs_, &QTabWidget::currentChanged, this, [this](int) {
+    if (suppressBottomFocusOnTabChange_) return;
+    focusCurrentBottomPanel();
+  });
 
   verticalSplitter_ = new QSplitter(Qt::Vertical, this);
   verticalSplitter_->addWidget(topSplitter_);
@@ -111,10 +141,12 @@ void MainWindow::buildUi() {
   verticalSplitter_->setStretchFactor(1, 1);
   verticalSplitter_->setSizes({560, 260});
   verticalSplitter_->setHandleWidth(1);
-  for (int i = 0; i < verticalSplitter_->count(); ++i) {
-    verticalSplitter_->setCollapsible(i, false);
-    verticalSplitter_->handle(i)->installEventFilter(this);
-  }
+  // 顶栏不可塌到 0；底栏可压得很矮（甚至收起），避免被子控件 minimumHeight 顶死。
+  topSplitter_->setMinimumHeight(160);
+  bottomTabs_->setMinimumHeight(72);
+  verticalSplitter_->setCollapsible(0, false);
+  verticalSplitter_->setCollapsible(1, true);
+  verticalSplitter_->handle(0)->installEventFilter(this);
 
   auto* central = new QWidget(this);
   auto* centralLayout = new QVBoxLayout(central);
@@ -131,9 +163,10 @@ void MainWindow::buildUi() {
   auto* toolbar = addToolBar(tr("运行"));
   toolbar->setMovable(false);
   toolbar->setObjectName(QStringLiteral("mainToolBar"));
-  runAction_ = toolbar->addAction(tr("Run"));
-  testAction_ = toolbar->addAction(tr("Test"));
-  submitAction_ = toolbar->addAction(tr("Submit"));
+  runAction_ = toolbar->addAction(tr("运行"));
+  testAction_ = toolbar->addAction(tr("测试"));
+  submitAction_ = toolbar->addAction(tr("提交"));
+  debugAction_ = toolbar->addAction(tr("调试"));
   if (auto* runBtn = qobject_cast<QToolButton*>(toolbar->widgetForAction(runAction_)))
     runBtn->setObjectName(QStringLiteral("primaryToolButton"));
   connect(runAction_, &QAction::triggered, this,
@@ -141,6 +174,10 @@ void MainWindow::buildUi() {
   connect(testAction_, &QAction::triggered, this, [this]() { emit testRequested(); });
   connect(submitAction_, &QAction::triggered, this,
           [this]() { emit submitRequested(submitPanel_->autoTestEnabled()); });
+  connect(debugAction_, &QAction::triggered, this, [this]() { emit debugRequested(); });
+  // 工具链遮罩「打开诊断日志」（审计 M18b）→ 与视图菜单同入口
+  connect(toolchainOverlay_, &alg::ToolchainOverlay::openDiagnosticsRequested, this,
+          [this]() { emit openLogsRequested(); });
 
   auto* spacer = new QWidget(toolbar);
   spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
@@ -149,9 +186,40 @@ void MainWindow::buildUi() {
   accountButton_ = new QToolButton(toolbar);
   accountButton_->setObjectName(QStringLiteral("accountToolButton"));
   accountButton_->setPopupMode(QToolButton::InstantPopup);
-  accountButton_->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
-  accountButton_->setText(tr("账号 · 登录"));
+  accountButton_->setToolButtonStyle(Qt::ToolButtonIconOnly);
+  accountButton_->setFixedSize(32, 32);
+  accountButton_->setIconSize(QSize(28, 28));
+  accountButton_->setCursor(Qt::PointingHandCursor);
+  accountButton_->setToolTip(tr("账号"));
+  avatarNam_ = new QNetworkAccessManager(this);
+
   auto* accountMenu = new QMenu(accountButton_);
+  accountMenu->setObjectName(QStringLiteral("accountMenu"));
+  auto* header = new QWidget(accountMenu);
+  header->setObjectName(QStringLiteral("accountMenuHeader"));
+  auto* headerLayout = new QHBoxLayout(header);
+  headerLayout->setContentsMargins(10, 8, 12, 8);
+  headerLayout->setSpacing(10);
+  accountMenuAvatarLabel_ = new QLabel(header);
+  accountMenuAvatarLabel_->setFixedSize(36, 36);
+  accountMenuAvatarLabel_->setScaledContents(true);
+  auto* nameCol = new QVBoxLayout;
+  nameCol->setContentsMargins(0, 0, 0, 0);
+  nameCol->setSpacing(2);
+  accountMenuNameLabel_ = new QLabel(tr("未登录"), header);
+  accountMenuNameLabel_->setObjectName(QStringLiteral("accountMenuName"));
+  accountMenuHintLabel_ = new QLabel(tr("点击登录 LeetCode"), header);
+  accountMenuHintLabel_->setObjectName(QStringLiteral("accountMenuHint"));
+  nameCol->addWidget(accountMenuNameLabel_);
+  nameCol->addWidget(accountMenuHintLabel_);
+  headerLayout->addWidget(accountMenuAvatarLabel_);
+  headerLayout->addLayout(nameCol, 1);
+  auto* headerAction = new QWidgetAction(accountMenu);
+  headerAction->setDefaultWidget(header);
+  accountMenu->addAction(headerAction);
+  accountMenu->addSeparator();
+  profileAction_ = accountMenu->addAction(tr("个人信息"));
+  profileAction_->setEnabled(false);
   retryNetworkAction_ = accountMenu->addAction(tr("立即重试"));
   retryNetworkAction_->setVisible(false);
   accountMenu->addSeparator();
@@ -160,8 +228,10 @@ void MainWindow::buildUi() {
   logoutAction_->setEnabled(false);
   accountButton_->setMenu(accountMenu);
   toolbar->addWidget(accountButton_);
+  refreshAccountChip();
   connect(loginAction_, &QAction::triggered, this, [this]() { emit loginRequested(); });
   connect(logoutAction_, &QAction::triggered, this, [this]() { emit logoutRequested(); });
+  connect(profileAction_, &QAction::triggered, this, [this]() { emit profileRequested(); });
   connect(retryNetworkAction_, &QAction::triggered, this, [this]() { emit networkRetryRequested(); });
 
   statusBar_ = new alg::StatusBar(this);
@@ -178,9 +248,25 @@ void MainWindow::buildMenuAndShortcuts() {
   // 快捷键与 PRD 20.2 / TDD 7.3 对齐
   runAction_->setShortcut(QKeySequence(Qt::Key_F6));           // 编译并运行
   testAction_->setShortcut(QKeySequence(Qt::Key_F7));          // 本地测试
+  debugAction_->setShortcut(QKeySequence(Qt::Key_F5));         // 开始调试 / 继续
   submitAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Enter")));  // 提交
 
+  auto* fileMenu = menuBar()->addMenu(tr("文件(&F)"));
+  auto* openWsAction = fileMenu->addAction(tr("打开工作区目录"));
+  connect(openWsAction, &QAction::triggered, this, &MainWindow::openWorkspaceRequested);
+  fileMenu->addSeparator();
+  auto* exitAction = fileMenu->addAction(tr("退出"));
+  exitAction->setShortcut(QKeySequence::Quit);
+  connect(exitAction, &QAction::triggered, this, &QWidget::close);
+
   auto* editMenu = menuBar()->addMenu(tr("编辑(&E)"));
+  auto* undoAction = editMenu->addAction(tr("撤销"));
+  undoAction->setShortcut(QKeySequence::Undo);
+  connect(undoAction, &QAction::triggered, editor_, &QPlainTextEdit::undo);
+  auto* redoAction = editMenu->addAction(tr("重做"));
+  redoAction->setShortcut(QKeySequence::Redo);
+  connect(redoAction, &QAction::triggered, editor_, &QPlainTextEdit::redo);
+  editMenu->addSeparator();
   auto* saveAction = editMenu->addAction(tr("保存"));
   saveAction->setShortcut(QKeySequence::Save);  // Ctrl+S
   connect(saveAction, &QAction::triggered, editor_, &alg::CodeEditorView::save);
@@ -196,6 +282,22 @@ void MainWindow::buildMenuAndShortcuts() {
   auto* runMenu = menuBar()->addMenu(tr("运行(&R)"));
   runMenu->addAction(runAction_);
   runMenu->addAction(testAction_);
+  runMenu->addAction(debugAction_);
+  compileAction_ = runMenu->addAction(tr("编译(&C)"));
+  compileAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+B")));
+  connect(compileAction_, &QAction::triggered, this, [this]() { emit compileRequested(); });
+  auto* debugStopAction = runMenu->addAction(tr("停止调试"));
+  debugStopAction->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F5));
+  connect(debugStopAction, &QAction::triggered, debugPanel_, &alg::DebugPanel::stopRequested);
+  auto* stepOverAction = runMenu->addAction(tr("单步"));
+  stepOverAction->setShortcut(QKeySequence(Qt::Key_F10));
+  connect(stepOverAction, &QAction::triggered, debugPanel_, &alg::DebugPanel::stepOverRequested);
+  auto* stepIntoAction = runMenu->addAction(tr("步入"));
+  stepIntoAction->setShortcut(QKeySequence(Qt::Key_F11));
+  connect(stepIntoAction, &QAction::triggered, debugPanel_, &alg::DebugPanel::stepIntoRequested);
+  auto* stepOutAction = runMenu->addAction(tr("步出"));
+  stepOutAction->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F11));
+  connect(stepOutAction, &QAction::triggered, debugPanel_, &alg::DebugPanel::stepOutRequested);
   runMenu->addSeparator();
   runMenu->addAction(submitAction_);
 
@@ -212,6 +314,14 @@ void MainWindow::buildMenuAndShortcuts() {
   addAction(prevTabAction);
   connect(prevTabAction, &QAction::triggered, this, [this]() { cycleBottomTab(-1); });
 
+  // Esc：焦点在底栏内时回编辑器（交互规格 P0，对标 CLion）
+  auto* escapeBottom = new QShortcut(QKeySequence(Qt::Key_Escape), this);
+  escapeBottom->setContext(Qt::ApplicationShortcut);
+  connect(escapeBottom, &QShortcut::activated, this, [this]() {
+    if (!isFocusInBottomPanel()) return;
+    focusEditor();
+  });
+
   // 视图：主题切换（纯 UI）
   auto* viewMenu = menuBar()->addMenu(tr("视图(&V)"));
   auto* themeGroup = new QActionGroup(this);
@@ -226,13 +336,41 @@ void MainWindow::buildMenuAndShortcuts() {
   const auto applyTheme = [this](alg::theme::Mode mode) {
     if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance())) {
       alg::theme::applyApplicationTheme(*app, mode);
-      editor_->refreshTheme();  // 高亮器/行号区/补全菜单配色联动
+      // 审计 M16：主题切换全组件刷新（编辑器高亮/行号/补全 + 各面板内联色）
+      editor_->refreshTheme();
+      statusBar_->refreshTheme();
+      toolchainOverlay_->refreshTheme();
+      outputPanel_->refreshTheme();
+      testPanel_->refreshTheme();
+      logPanel_->refreshTheme();
+      detailPanel_->refreshTheme();
     }
   };
-  connect(darkAction, &QAction::triggered, this,
-          [applyTheme]() { applyTheme(alg::theme::Mode::Dark); });
-  connect(lightAction, &QAction::triggered, this,
-          [applyTheme]() { applyTheme(alg::theme::Mode::Light); });
+  connect(darkAction, &QAction::triggered, this, [applyTheme, this]() {
+    applyTheme(alg::theme::Mode::Dark);
+    emit themeChanged(static_cast<int>(alg::theme::Mode::Dark));
+  });
+  connect(lightAction, &QAction::triggered, this, [applyTheme, this]() {
+    applyTheme(alg::theme::Mode::Light);
+    emit themeChanged(static_cast<int>(alg::theme::Mode::Light));
+  });
+
+  // 视图：主题 / 打开日志目录
+  viewMenu->addSeparator();
+  auto* openLogsAction = viewMenu->addAction(tr("打开日志目录"));
+  connect(openLogsAction, &QAction::triggered, this, [this]() { emit openLogsRequested(); });
+
+  auto* toolsMenu = menuBar()->addMenu(tr("工具(&T)"));
+  auto* settingsAction = toolsMenu->addAction(tr("设置…"));
+  settingsAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+,")));
+  connect(settingsAction, &QAction::triggered, this, [this]() { emit settingsRequested(); });
+
+  auto* helpMenu = menuBar()->addMenu(tr("帮助(&H)"));
+  auto* aboutAction = helpMenu->addAction(tr("关于 AlgoIDE"));
+  connect(aboutAction, &QAction::triggered, this, &MainWindow::aboutRequested);
+  auto* licenseAction = helpMenu->addAction(tr("许可证"));
+  connect(licenseAction, &QAction::triggered, this, &MainWindow::licenseRequested);
+
   // 弹出前只刷菜单，避免 Windows 原生样式盖掉文字色
   for (QMenu* menu : findChildren<QMenu*>()) {
     connect(menu, &QMenu::aboutToShow, this, []() {
@@ -242,12 +380,38 @@ void MainWindow::buildMenuAndShortcuts() {
   }
 }
 
+void MainWindow::activateBottomTab(BottomTab tab, FocusPolicy policy) {
+  if (!bottomTabs_) return;
+  const int index = static_cast<int>(tab);
+  if (index < 0 || index >= bottomTabs_->count()) return;
+  suppressBottomFocusOnTabChange_ = true;
+  bottomTabs_->setCurrentIndex(index);
+  suppressBottomFocusOnTabChange_ = false;
+  if (policy == FocusPolicy::FocusPanel) focusCurrentBottomPanel();
+}
+
+void MainWindow::focusEditor() {
+  if (editor_) editor_->setFocus(Qt::OtherFocusReason);
+}
+
+void MainWindow::focusCurrentBottomPanel() {
+  if (!bottomTabs_) return;
+  if (QWidget* page = bottomTabs_->currentWidget()) page->setFocus(Qt::TabFocusReason);
+}
+
+bool MainWindow::isFocusInBottomPanel() const {
+  if (!bottomTabs_) return false;
+  QWidget* f = QApplication::focusWidget();
+  if (!f) return false;
+  return f == bottomTabs_ || bottomTabs_->isAncestorOf(f);
+}
+
 void MainWindow::cycleBottomTab(int delta) {
   if (!bottomTabs_) return;
   const int count = bottomTabs_->count();
   if (count < 2) return;
   const int next = (bottomTabs_->currentIndex() + delta + count) % count;
-  bottomTabs_->setCurrentIndex(next);
+  activateBottomTab(static_cast<BottomTab>(next), FocusPolicy::FocusPanel);
 }
 
 // 双击 splitter 手柄 → 复位到初始比例（交互细节：可复位到合理比例）
@@ -308,19 +472,68 @@ alg::LogPanel* MainWindow::logPanel() const {
   return logPanel_;
 }
 
-void MainWindow::setSessionStatus(const QString& username) {
+alg::DebugPanel* MainWindow::debugPanel() const {
+  return debugPanel_;
+}
+
+void MainWindow::setDebugAvailable(bool available) {
+  if (debugAction_) debugAction_->setEnabled(available);
+}
+
+void MainWindow::setSessionStatus(const QString& username, const QString& avatarUrl,
+                                  const QString& userSlug) {
+  accountOffline_ = false;
+  accountUserSlug_ = userSlug;
   statusBar_->setSessionStatus(username);
   loginAction_->setEnabled(username.isEmpty());
   logoutAction_->setEnabled(!username.isEmpty());
-  if (!accountButton_) return;
-  if (username.isEmpty())
-    accountButton_->setText(tr("账号 · 登录"));
-  else
-    accountButton_->setText(tr("账号 · %1").arg(username));
+  if (profileAction_) profileAction_->setEnabled(!username.isEmpty());
+  if (accountMenuNameLabel_)
+    accountMenuNameLabel_->setText(username.isEmpty() ? tr("未登录") : username);
+  if (accountMenuHintLabel_) {
+    accountMenuHintLabel_->setText(username.isEmpty() ? tr("点击登录 LeetCode")
+                                                      : (userSlug.isEmpty() ? QString() : userSlug));
+    accountMenuHintLabel_->setVisible(username.isEmpty() || !userSlug.isEmpty());
+  }
+  if (accountButton_)
+    accountButton_->setToolTip(username.isEmpty() ? tr("账号") : username);
+  loadAccountAvatar(avatarUrl);
+}
+
+void MainWindow::setSessionOffline(const QString& username, const QString& avatarUrl,
+                                   const QString& userSlug) {
+  accountOffline_ = true;
+  accountUserSlug_ = userSlug;
+  statusBar_->setSessionStatus(username);
+  loginAction_->setEnabled(true);
+  logoutAction_->setEnabled(true);
+  if (profileAction_) profileAction_->setEnabled(!userSlug.isEmpty());
+  if (accountMenuNameLabel_)
+    accountMenuNameLabel_->setText(username.isEmpty() ? tr("离线") : tr("%1（离线）").arg(username));
+  if (accountMenuHintLabel_) {
+    accountMenuHintLabel_->setText(tr("网络不可用，已保留本地会话"));
+    accountMenuHintLabel_->setVisible(true);
+  }
+  if (accountButton_)
+    accountButton_->setToolTip(username.isEmpty() ? tr("账号 · 离线")
+                                                  : tr("%1（离线）").arg(username));
+  loadAccountAvatar(avatarUrl);
+}
+
+void MainWindow::setManualModeBanner(bool visible) {
+  if (manualModeBanner_) manualModeBanner_->setVisible(visible);
+}
+
+void MainWindow::setStatusBusy(bool busy) {
+  statusBar_->setBusy(busy);
 }
 
 void MainWindow::setToolchainStatus(const QString& text) {
   statusBar_->setToolchainStatus(text);
+}
+
+void MainWindow::setToolchainName(const QString& name) {
+  statusBar_->setToolchainName(name);
 }
 
 void MainWindow::setNetworkStatus(const QString& text) {
@@ -339,18 +552,93 @@ void MainWindow::setNetworkErrorActive(bool active) {
 }
 
 void MainWindow::updateAccountButtonIcon(bool networkError) {
+  Q_UNUSED(networkError);
+  refreshAccountChip();
+}
+
+void MainWindow::refreshAccountChip() {
   if (!accountButton_) return;
-  if (!networkError) {
-    accountButton_->setIcon(QIcon());
+  const QPixmap pm = makeCircularAvatar(28);
+  accountButton_->setIcon(QIcon(pm));
+  accountButton_->setIconSize(QSize(28, 28));
+  accountButton_->setText(QString());
+  if (accountMenuAvatarLabel_)
+    accountMenuAvatarLabel_->setPixmap(makeCircularAvatar(36));
+}
+
+void MainWindow::loadAccountAvatar(const QString& url) {
+  accountAvatarUrl_ = url;
+  if (avatarReply_) {
+    avatarReply_->abort();
+    avatarReply_->deleteLater();
+    avatarReply_ = nullptr;
+  }
+  if (url.isEmpty()) {
+    accountAvatar_ = QPixmap();
+    refreshAccountChip();
     return;
   }
-  QPixmap pm(10, 10);
-  pm.fill(Qt::transparent);
-  QPainter painter(&pm);
-  painter.setRenderHint(QPainter::Antialiasing);
-  painter.setPen(Qt::NoPen);
-  painter.setBrush(alg::theme::hard());
-  painter.drawEllipse(1, 1, 8, 8);
-  accountButton_->setIcon(QIcon(pm));
-  accountButton_->setIconSize(QSize(8, 8));
+  if (!avatarNam_) {
+    refreshAccountChip();
+    return;
+  }
+  QNetworkRequest req{QUrl(url)};
+  req.setRawHeader("User-Agent", "AlgoIDE");
+  avatarReply_ = avatarNam_->get(req);
+  connect(avatarReply_, &QNetworkReply::finished, this, [this]() {
+    auto* reply = avatarReply_;
+    avatarReply_ = nullptr;
+    if (!reply) return;
+    const QByteArray data = reply->readAll();
+    const bool ok = reply->error() == QNetworkReply::NoError;
+    reply->deleteLater();
+    if (!ok) {
+      refreshAccountChip();
+      return;
+    }
+    QPixmap pm;
+    if (pm.loadFromData(data)) {
+      accountAvatar_ = pm;
+    }
+    refreshAccountChip();
+  });
+}
+
+QPixmap MainWindow::makeCircularAvatar(int size) const {
+  QPixmap dest(size, size);
+  dest.fill(Qt::transparent);
+  QPainter p(&dest);
+  p.setRenderHint(QPainter::Antialiasing, true);
+  QPainterPath clip;
+  clip.addEllipse(1, 1, size - 2, size - 2);
+  p.setClipPath(clip);
+  if (!accountAvatar_.isNull()) {
+    p.drawPixmap(QRect(1, 1, size - 2, size - 2), accountAvatar_);
+  } else {
+    p.fillPath(clip, QColor(accountOffline_ ? 0x3A3A38 : 0x2A2A28));
+    p.setPen(QColor(0xC8C8C4));
+    QFont font = p.font();
+    font.setPixelSize(qMax(12, size / 2));
+    font.setBold(true);
+    p.setFont(font);
+    QString letter = QStringLiteral("?");
+    if (accountMenuNameLabel_) {
+      const QString name = accountMenuNameLabel_->text();
+      for (const QChar& ch : name) {
+        if (ch.isLetterOrNumber()) {
+          letter = QString(ch);
+          break;
+        }
+      }
+    }
+    p.drawText(QRect(0, 0, size, size), Qt::AlignCenter, letter);
+  }
+  p.setClipping(false);
+  const bool error = accountButton_ && accountButton_->property("networkError").toBool();
+  QPen pen(error ? alg::theme::hard() : QColor(0x444440));
+  pen.setWidth(error ? 2 : 1);
+  p.setPen(pen);
+  p.setBrush(Qt::NoBrush);
+  p.drawEllipse(1, 1, size - 2, size - 2);
+  return dest;
 }

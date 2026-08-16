@@ -1,0 +1,8 @@
+#pragma once
+
+// 由 CMake configure_file 生成。产品版本只在发版时改 CMakeLists.txt 的
+// project(... VERSION ...)，日常功能提交不改号。
+#define ALGOIDE_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define ALGOIDE_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define ALGOIDE_VERSION_PATCH @PROJECT_VERSION_PATCH@
+#define ALGOIDE_VERSION_STRING "@ALGOIDE_VERSION_STRING@"

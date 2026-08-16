@@ -1,6 +1,7 @@
 #include "core/compiler_service.h"
 
 #include <QDir>
+#include <QFileInfo>
 #include <QFutureWatcher>
 #include <QRegularExpression>
 
@@ -11,6 +12,17 @@
 namespace alg {
 
 namespace {
+
+#ifndef ALGOIDE_SOURCE_DIR
+#error "ALGOIDE_SOURCE_DIR 未定义（CMake 注入）"
+#endif
+
+// 优先用工作区副本（选题时刷新）；缺失时回退随包源文件，保证单测/旧工作区可编。
+QString resolveStlPrelude(const QString& workspaceDir) {
+  const QString inWorkspace = workspaceDir + QStringLiteral("/algoide_stl.h");
+  if (QFileInfo::exists(inWorkspace)) return inWorkspace;
+  return QString::fromUtf8(ALGOIDE_SOURCE_DIR) + QStringLiteral("/src/resources/algoide_stl.h");
+}
 
 QVector<CompileErrorItem> parseCompileErrors(const QByteArray& stderrData) {
   QVector<CompileErrorItem> items;
@@ -38,7 +50,7 @@ CompilerService::CompilerService(ToolchainManager* toolchain, ProcessEngine* pro
     : QObject(parent), toolchain_(toolchain), process_(process), executor_(executor) {}
 
 void CompilerService::build(const QString& workspaceDir, const QString& compilerStd,
-                            const QString& compilerFlags) {
+                            const QString& compilerFlags, const QString& outputRelPath) {
   BuildResult failed;
   failed.error = QStringLiteral("编译服务未装配");
   if (!toolchain_ || !process_ || !executor_) {
@@ -57,10 +69,15 @@ void CompilerService::build(const QString& workspaceDir, const QString& compiler
   QDir().mkpath(workspaceDir + QStringLiteral("/build"));
   request.args = {QStringLiteral("-std=") + compilerStd};
   request.args += compilerFlags.split(' ', Qt::SkipEmptyParts);
+  // 强制注入 STL prelude，不改写题面 solution.cpp（TDD 6.6）
+  const QString stlPrelude = resolveStlPrelude(workspaceDir);
+  if (QFileInfo::exists(stlPrelude)) {
+    request.args += {QStringLiteral("-include"), stlPrelude};
+  }
   request.args += {QStringLiteral("solution.cpp"), QStringLiteral("main.cpp"), QStringLiteral("-o"),
-                   workspaceDir + QStringLiteral("/build/main.exe")};
+                   workspaceDir + QLatin1Char('/') + outputRelPath};
   request.workingDirectory = workspaceDir;
-  request.timeoutMs = 120000;
+  request.timeoutMs = timeoutMs_;  // 设置页可调（TDD 6.11）
 
   auto* processWatcher = new QFutureWatcher<ProcessResult>(this);
   QObject::connect(processWatcher, &QFutureWatcher<ProcessResult>::finished, this,
