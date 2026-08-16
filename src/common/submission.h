@@ -27,6 +27,8 @@ struct Submission {
 struct SubmitResponse {
   QString submissionId;
   bool ok = false;
+  int errorCode = 0;   // err::Code 原值（审计 M4：提交失败分级，区分网络/服务端/业务）
+  int httpStatus = 0;  // 服务端错误时的 HTTP 状态码（0 = 无）
 };
 
 // GET /submissions/detail/{id}/check/ 的响应（TDD 6.2.1）
@@ -43,6 +45,7 @@ struct JudgeResult {
   QString runtimeError;   // 运行时错误信息
   QString compileError;   // 编译错误信息
   bool done = false;      // state == "SUCCESS"
+  bool networkError = false;  // 审计 M3：check 请求网络失败（断网 ≠ 判题排队）
 
   JudgeStatus judgeStatus() const { return static_cast<JudgeStatus>(statusCode); }
 };

@@ -5,6 +5,8 @@
 #include <QTimer>
 #include <QVector>
 
+#include <optional>
+
 #include "common/submission.h"
 #include "core/problem_provider.h"
 
@@ -22,6 +24,7 @@ struct SubmissionRecord {
   QString detail;          // 判题详情 JSON
   QString submittedAt;
   QString judgedAt;
+  QString sourceCode;      // 提交源码快照（审计 M5：loadRecord 回读，历史详情用）
 };
 
 // 判题状态展示名（TDD 8.2 status 取值；未知码回退状态文案）
@@ -52,6 +55,8 @@ class SubmissionService : public QObject {
   SubmissionService(IProblemProvider* provider, SqliteStore* store, QObject* parent = nullptr);
 
   void setConfig(const Config& config) { config_ = config; }
+  // 判题轮询三项设置便捷入口（设置页，TDD 6.11）
+  void setPollConfig(int fastPollDelayMs, int pollIntervalMs, int maxPollRetries);
   State state() const { return state_; }
 
   // 提交：Submission 走 provider；problemId 为 frontendId（展示/落库用），
@@ -59,9 +64,13 @@ class SubmissionService : public QObject {
   void submit(const Submission& submission, const QString& problemId, int workspaceId);
   // 重提最近一次提交（Timeout / Error 后可用）。
   void resubmit();
+  // 审计 M6：取消在途提交/轮询（切换题目时调用）；过期异步结果经代数校验丢弃。
+  void cancel();
 
   // 读某工作区的提交历史（按时间倒序）。
   QVector<SubmissionRecord> loadHistory(int workspaceId) const;
+  // 审计 M5：读单条提交完整记录（含源码快照，历史详情视图用）。
+  std::optional<SubmissionRecord> loadRecord(int id) const;
 
  signals:
   void stateChanged(alg::SubmissionService::State state);
@@ -94,6 +103,8 @@ class SubmissionService : public QObject {
   QFutureWatcher<SubmitResponse>* submitWatcher_ = nullptr;
   QFutureWatcher<JudgeResult>* pollWatcher_ = nullptr;
   QTimer* pollTimer_ = nullptr;
+  quint64 generation_ = 0;    // 审计 M6：每次 submit/cancel 递增，过期异步结果丢弃
+  quint64 currentGen_ = 0;    // 当前在途链路的代数
 };
 
 }  // namespace alg

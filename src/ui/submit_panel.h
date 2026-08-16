@@ -5,6 +5,7 @@
 #include "core/submission_service.h"
 
 class QCheckBox;
+class QFrame;
 class QLabel;
 class QListView;
 class QPlainTextEdit;
@@ -29,12 +30,17 @@ class SubmitPanel : public QWidget {
   void setState(SubmissionService::State state);
   // 当前判题结果详情（Done / Timeout）
   void showResult(const SubmissionRecord& record);
-  void showError(const QString& message);
+  // 审计 M4：提交失败内联提示（错误码 + 分级文案；错误详情放详情视图）
+  void showError(int errorCode, const QString& message);
+  // 审计 M5：历史提交详情（含源码快照），由组合根经 loadRecord 注入
+  void showHistoryDetail(const SubmissionRecord& record);
   void setHistory(QVector<SubmissionRecord> records);
 
  signals:
   // 用户点击提交；参数 = 是否先跑本地测试（复选框状态）。
   void submitRequested(bool runLocalTestFirst);
+  // 审计 M5：历史行点击，携带记录主键，组合根回读完整记录
+  void historyRecordRequested(int recordId);
 
  private:
   QString detailText(const SubmissionRecord& record) const;
@@ -46,6 +52,8 @@ class SubmitPanel : public QWidget {
   QPlainTextEdit* detailView_ = nullptr;
   QListView* historyList_ = nullptr;
   SubmissionListModel* historyModel_ = nullptr;
+  QFrame* errorFrame_ = nullptr;
+  QLabel* errorLabel_ = nullptr;
   SubmissionService::State state_ = SubmissionService::State::Idle;
 };
 

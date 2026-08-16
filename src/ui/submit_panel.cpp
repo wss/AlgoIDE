@@ -2,6 +2,7 @@
 
 #include <QCheckBox>
 #include <QFont>
+#include <QFrame>
 #include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -9,8 +10,10 @@
 #include <QListView>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QSizePolicy>
 #include <QVBoxLayout>
 
+#include "common/error_codes.h"
 #include "ui/submit_list_model.h"
 #include "ui/theme_palette.h"
 
@@ -20,14 +23,12 @@ namespace {
 
 // submission.status → 中文展示（TDD 8.2 取值）
 QString statusDisplay(const QString& status) {
-  if (status == QLatin1String("Accepted")) return QStringLiteral("Accepted（通过）");
-  if (status == QLatin1String("Wrong Answer")) return QStringLiteral("Wrong Answer（答案错误）");
-  if (status == QLatin1String("Time Limit Exceeded"))
-    return QStringLiteral("Time Limit Exceeded（超出时间限制）");
-  if (status == QLatin1String("Memory Limit Exceeded"))
-    return QStringLiteral("Memory Limit Exceeded（超出内存限制）");
-  if (status == QLatin1String("Runtime Error")) return QStringLiteral("Runtime Error（运行错误）");
-  if (status == QLatin1String("Compile Error")) return QStringLiteral("Compile Error（编译错误）");
+  if (status == QLatin1String("Accepted")) return QStringLiteral("通过");
+  if (status == QLatin1String("Wrong Answer")) return QStringLiteral("答案错误");
+  if (status == QLatin1String("Time Limit Exceeded")) return QStringLiteral("超出时间限制");
+  if (status == QLatin1String("Memory Limit Exceeded")) return QStringLiteral("超出内存限制");
+  if (status == QLatin1String("Runtime Error")) return QStringLiteral("运行错误");
+  if (status == QLatin1String("Compile Error")) return QStringLiteral("编译错误");
   if (status == QLatin1String("Pending")) return QStringLiteral("等待判题");
   if (status == QLatin1String("Timeout")) return QStringLiteral("判题超时");
   return status;
@@ -53,6 +54,8 @@ QString stateText(SubmissionService::State state) {
 }  // namespace
 
 SubmitPanel::SubmitPanel(QWidget* parent) : QWidget(parent) {
+  setMinimumHeight(0);
+  setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(6, 4, 6, 4);
 
@@ -70,10 +73,25 @@ SubmitPanel::SubmitPanel(QWidget* parent) : QWidget(parent) {
   buttonRow->addStretch(1);
   layout->addLayout(buttonRow);
 
+  // 审计 M4：提交失败内联提示条（默认隐藏；错误文案 + 错误码）
+  errorFrame_ = new QFrame(this);
+  errorFrame_->setObjectName(QStringLiteral("submitErrorFrame"));
+  errorFrame_->hide();
+  auto* errorLayout = new QHBoxLayout(errorFrame_);
+  errorLayout->setContentsMargins(8, 4, 8, 4);
+  errorLabel_ = new QLabel(errorFrame_);
+  errorLabel_->setWordWrap(true);
+  errorLayout->addWidget(errorLabel_, 1);
+  layout->addWidget(errorFrame_);
+
   detailView_ = new QPlainTextEdit(this);
   detailView_->setReadOnly(true);
+  detailView_->setCursorWidth(0);
+  detailView_->setMinimumHeight(0);
+  detailView_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   detailView_->setFont(QFont(QStringLiteral("Consolas"), 10));
-  detailView_->setPlaceholderText(tr("判题结果将显示在这里（状态、通过用例数、耗时、失败输出等）"));
+  detailView_->setPlaceholderText(
+      tr("尚未提交。提交后在此显示判题状态、通过用例、耗时与失败输出。"));
   layout->addWidget(detailView_, 2);
 
   auto* historyLabel = new QLabel(tr("提交历史"), this);
@@ -87,6 +105,11 @@ SubmitPanel::SubmitPanel(QWidget* parent) : QWidget(parent) {
 
   connect(submitButton_, &QPushButton::clicked, this,
           [this]() { emit submitRequested(autoTestCheck_->isChecked()); });
+  // 审计 M5：历史行点击 → 请求完整记录（含源码快照）
+  connect(historyList_, &QListView::clicked, this, [this](const QModelIndex& index) {
+    const int id = index.data(SubmissionListModel::RecordIdRole).toInt();
+    if (id > 0) emit historyRecordRequested(id);
+  });
 }
 
 bool SubmitPanel::autoTestEnabled() const {
@@ -100,14 +123,31 @@ void SubmitPanel::setState(SubmissionService::State state) {
 }
 
 void SubmitPanel::showResult(const SubmissionRecord& record) {
+  errorFrame_->hide();
   statusLabel_->setText(
       record.status == QLatin1String("Timeout") ? stateText(SubmissionService::State::Timeout)
                                                 : stateText(SubmissionService::State::Done));
   detailView_->setPlainText(detailText(record));
 }
 
-void SubmitPanel::showError(const QString& message) {
-  statusLabel_->setText(message);
+void SubmitPanel::showError(int errorCode, const QString& message) {
+  // 审计 M4：内联错误条 + 详情视图（折叠区），错误分级文案来自统一目录
+  errorLabel_->setText(tr("%1\n（%2）").arg(message, err::errorText(errorCode)));
+  errorFrame_->show();
+  detailView_->setPlainText(
+      tr("提交失败：%1\n\n提示：网络问题请检查连接后重试；"
+         "服务器错误请稍后再试；修改代码后可直接再次提交。")
+          .arg(message));
+}
+
+void SubmitPanel::showHistoryDetail(const SubmissionRecord& record) {
+  errorFrame_->hide();
+  QString text = detailText(record);
+  if (!record.sourceCode.isEmpty()) {
+    text += QStringLiteral("\n\n================ 提交代码 ================\n");
+    text += record.sourceCode;
+  }
+  detailView_->setPlainText(text);
 }
 
 void SubmitPanel::setHistory(QVector<SubmissionRecord> records) {

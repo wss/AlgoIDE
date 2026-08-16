@@ -16,7 +16,8 @@ namespace alg {
 namespace {
 
 QString nowIso() {
-  return QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzz+08:00"));
+  // 审计 M10：统一 UTC 时间戳（此前 +08:00 硬编码在非东八区系统产生错误时间）
+  return QDateTime::currentDateTimeUtc().toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
 }
 
 QString judgeDetailJson(const JudgeResult& r) {
@@ -73,9 +74,17 @@ SubmissionService::SubmissionService(IProblemProvider* provider, SqliteStore* st
 
   submitWatcher_ = new QFutureWatcher<SubmitResponse>(this);
   QObject::connect(submitWatcher_, &QFutureWatcher<SubmitResponse>::finished, this, [this] {
+    // 审计 M6：代数校验——cancel/新提交后丢弃过期结果
+    if (generation_ != currentGen_) return;
     const SubmitResponse resp = submitWatcher_->result();
     if (!resp.ok) {
-      fail(static_cast<int>(err::Code::Network), tr("提交失败，请检查网络或登录状态"));
+      // 审计 M4：提交失败分级（传输错误 / 服务端 HTTP 错误 / 业务拒绝）
+      const int code = resp.errorCode != 0 ? resp.errorCode
+                                           : static_cast<int>(err::Code::Network);
+      QString message = err::errorText(code);
+      if (code == static_cast<int>(err::Code::ServerError) && resp.httpStatus > 0)
+        message = tr("服务器错误（HTTP %1，0xE00C）").arg(resp.httpStatus);
+      fail(code, message);
       return;
     }
     submissionId_ = resp.submissionId;
@@ -99,6 +108,13 @@ void SubmissionService::setState(State state) {
   emit stateChanged(state);
 }
 
+void SubmissionService::setPollConfig(int fastPollDelayMs, int pollIntervalMs,
+                                      int maxPollRetries) {
+  config_.fastPollDelayMs = fastPollDelayMs;
+  config_.pollIntervalMs = pollIntervalMs;
+  config_.maxPollRetries = maxPollRetries;
+}
+
 void SubmissionService::submit(const Submission& submission, const QString& problemId,
                                int workspaceId) {
   if (state_ == State::Submitting || state_ == State::Waiting) return;
@@ -107,6 +123,7 @@ void SubmissionService::submit(const Submission& submission, const QString& prob
   lastWorkspaceId_ = workspaceId;
   submissionId_.clear();
   pollCount_ = 0;
+  currentGen_ = ++generation_;  // 审计 M6：新链路代数
 
   setState(State::Submitting);
   submitWatcher_->setFuture(provider_->submit(submission));
@@ -117,10 +134,30 @@ void SubmissionService::resubmit() {
   submit(lastSubmission_, lastProblemId_, lastWorkspaceId_);
 }
 
+void SubmissionService::cancel() {
+  // 审计 M6：切换题目时取消在途提交/轮询；代数递增使过期异步结果全部丢弃
+  ++generation_;
+  if (pollTimer_) pollTimer_->stop();
+  if (pollWatcher_) pollWatcher_->setFuture({});
+  setState(State::Idle);
+  LOG_INFO("submission cancelled (generation={})", generation_);
+}
+
 void SubmissionService::onPollFinished() {
+  // 代数校验：cancel/新提交后丢弃过期轮询结果
+  if (generation_ != currentGen_) return;
   const JudgeResult result = pollWatcher_->result();
   if (result.done) {
     finishDone(result);
+    return;
+  }
+  // 审计 M3：判题轮询断网 ≠ 判题排队——中止轮询且不误报 Timeout，本地记录保持
+  // Pending（服务器实际仍在判，用户可稍后重提）。
+  if (result.networkError) {
+    LOG_WARN("judge poll network error: submission={}", submissionId_.toStdString());
+    setState(State::Error);
+    emit errorOccurred(static_cast<int>(err::Code::Network),
+                       tr("判题查询网络中断，结果待服务器完成后可重提"));
     return;
   }
   ++pollCount_;
@@ -215,6 +252,26 @@ QVector<SubmissionRecord> SubmissionService::loadHistory(int workspaceId) const 
     records.push_back(std::move(r));
   }
   return records;
+}
+
+std::optional<SubmissionRecord> SubmissionService::loadRecord(int id) const {
+  if (!store_ || !store_->isOpen() || id < 0) return std::nullopt;
+  QSqlQuery query(store_->database());
+  query.prepare(QStringLiteral(
+      "SELECT id, workspace_id, problem_id, status, detail, submitted_at, judged_at,"
+      " source_code FROM submission WHERE id = ?"));
+  query.addBindValue(id);
+  if (!query.exec() || !query.next()) return std::nullopt;
+  SubmissionRecord r;
+  r.id = query.value(0).toInt();
+  r.workspaceId = query.value(1).toInt();
+  r.problemId = query.value(2).toString();
+  r.status = query.value(3).toString();
+  r.detail = query.value(4).toString();
+  r.submittedAt = query.value(5).toString();
+  r.judgedAt = query.value(6).toString();
+  r.sourceCode = query.value(7).toString();
+  return r;
 }
 
 }  // namespace alg

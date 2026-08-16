@@ -33,6 +33,22 @@ class INetworkClient {
   virtual QFuture<HttpResponse> get(const QString& url, int timeoutMs = 20000) = 0;
   virtual QFuture<HttpResponse> postJson(const QString& url, const QJsonDocument& body,
                                          int timeoutMs = 20000) = 0;
+  // 审计 H5（PRD 25.5）：指数退避重试（2s/4s/8s…，仅传输类失败 Network 重试；
+  // HTTP 4xx/5xx 与业务错误不重试）。默认退化为不重试，Fake/旧实现无需覆盖。
+  virtual QFuture<HttpResponse> postJsonRetry(const QString& url, const QJsonDocument& body,
+                                              int maxRetries = 0, int backoffMs = 2000,
+                                              int timeoutMs = 20000) {
+    Q_UNUSED(maxRetries);
+    Q_UNUSED(backoffMs);
+    return postJson(url, body, timeoutMs);
+  }
+  // GET 版指数退避重试（题库状态快刷等只读接口用，V1.9 增量拉取）
+  virtual QFuture<HttpResponse> getRetry(const QString& url, int maxRetries = 0,
+                                         int backoffMs = 2000, int timeoutMs = 20000) {
+    Q_UNUSED(maxRetries);
+    Q_UNUSED(backoffMs);
+    return get(url, timeoutMs);
+  }
 };
 
 class NetworkClient : public QObject, public INetworkClient {
@@ -50,6 +66,11 @@ class NetworkClient : public QObject, public INetworkClient {
 
   QFuture<HttpResponse> get(const QString& url, int timeoutMs = 20000) override;
   QFuture<HttpResponse> postJson(const QString& url, const QJsonDocument& body,
+                                 int timeoutMs = 20000) override;
+  QFuture<HttpResponse> postJsonRetry(const QString& url, const QJsonDocument& body,
+                                      int maxRetries = 0, int backoffMs = 2000,
+                                      int timeoutMs = 20000) override;
+  QFuture<HttpResponse> getRetry(const QString& url, int maxRetries = 0, int backoffMs = 2000,
                                  int timeoutMs = 20000) override;
 
  signals:
