@@ -119,7 +119,12 @@ TEST(CaseListModelTest, SetCasesExposesRoles) {
   model.setResults({pass});
   EXPECT_EQ(model.data(model.index(0), alg::CaseListModel::RunStatusRole).toInt(),
             static_cast<int>(alg::CaseListModel::RunStatus::Passed));
+  EXPECT_EQ(model.data(model.index(0), alg::CaseListModel::ActualRole).toString(), "[0,1]");
   EXPECT_EQ(model.passedCount(), 1);
+  const auto roles = model.roleNames();
+  EXPECT_EQ(roles.value(alg::CaseListModel::FileRole), QByteArray("file"));
+  EXPECT_EQ(roles.value(alg::CaseListModel::ActualRole), QByteArray("actual"));
+  EXPECT_EQ(roles.value(alg::CaseListModel::RunStatusRole), QByteArray("runStatus"));
 }
 
 TEST(SubmissionListModelTest, SetRecordsExposesRoles) {
@@ -138,6 +143,9 @@ TEST(SubmissionListModelTest, SetRecordsExposesRoles) {
             "Accepted");
   EXPECT_EQ(model.data(model.index(0), alg::SubmissionListModel::ProblemIdRole).toString(), "1");
   EXPECT_TRUE(model.data(model.index(0), Qt::DisplayRole).toString().contains("Accepted"));
+  const auto roles = model.roleNames();
+  EXPECT_EQ(roles.value(alg::SubmissionListModel::RecordIdRole), QByteArray("recordId"));
+  EXPECT_EQ(roles.value(alg::SubmissionListModel::StatusRole), QByteArray("status"));
 
   model.clear();
   EXPECT_EQ(model.rowCount(), 0);

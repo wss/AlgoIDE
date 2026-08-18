@@ -1,5 +1,6 @@
 #include "ui/error_list_model.h"
 
+#include <QHash>
 #include <utility>
 
 namespace alg {
@@ -37,6 +38,16 @@ QVariant ErrorListModel::data(const QModelIndex& index, int role) const {
     default:
       return {};
   }
+}
+
+QHash<int, QByteArray> ErrorListModel::roleNames() const {
+  return {
+      {Qt::DisplayRole, "display"},
+      {FileRole, "file"},
+      {LineRole, "line"},
+      {ColumnRole, "column"},
+      {MessageRole, "message"},
+  };
 }
 
 CompileErrorItem ErrorListModel::errorAt(int row) const {

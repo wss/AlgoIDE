@@ -44,13 +44,14 @@ An install-and-go native Windows IDE for algorithm practice: sign in to LeetCode
 AlgoIDE/
 ├── src/
 │   ├── app/          入口与组合根（Application 装配）
-│   ├── ui/           Qt Widgets：主窗、编辑器、题库/测试/提交/调试面板
+│   ├── ui/           Qt Widgets + QML 试点（题目列表 QQuickWidget）
 │   ├── core/         业务服务：编译、运行、测试、提交、工作区、GDB 调试、设置
 │   ├── infra/        进程、网络、SQLite、日志、DPAPI 安全存储
 │   ├── providers/    LeetCode：Client / Session / Provider / DTO
 │   ├── plugins/      编辑器插件 SDK + 内置高亮 / 补全
 │   ├── common/       数据结构、错误码、版本头
 │   └── resources/    主题 QSS、lc_support.h、algoide_stl.h
+├── qml/              QML 源（URI AlgoIDE，如 ProblemList.qml）
 ├── tests/unit/       GoogleTest 单元测试与 fixtures
 ├── tools/            联调小工具（如 leetcode_probe）
 ├── cmake/            Spdlog、GoogleTest、CPack 打包

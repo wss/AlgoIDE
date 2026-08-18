@@ -5,23 +5,26 @@
 #include "core/compile_error.h"
 
 class QLabel;
-class QListView;
 class QPlainTextEdit;
-class QTabWidget;
+class QQuickWidget;
 
 namespace alg {
 
 class ErrorListModel;
+class OutputPanelBridge;
+class OutputTextModel;
+class QmlTheme;
 struct BuildResult;
 struct RunResult;
 
-// 输出面板（TDD 7.1 / 6.12.2）：自定义输入 + 「输出」页（运行结果）+
-// 「编译」页（原始编译器输出 + 可点击错误列表，现代 IDE 风格，M3）。
+// 输出面板（TDD 7.1 / 6.12.2）：自定义输入仍为 QWidget；
+// 「输出」/「编译」只读区为 QML（P2a）。错误列表点击定位编辑器。
 class OutputPanel : public QWidget {
   Q_OBJECT
 
  public:
   explicit OutputPanel(QWidget* parent = nullptr);
+  ~OutputPanel() override;
 
   // 编译开始 / 运行开始：给两个页各一个进行中状态，避免界面“毫无反应”。
   void showCompiling();
@@ -42,13 +45,16 @@ class OutputPanel : public QWidget {
   void errorClicked(alg::CompileErrorItem item);
 
  private:
+  void setupQuickView();
+
   QLabel* inputLabel_ = nullptr;
   QPlainTextEdit* inputEdit_ = nullptr;
-  QPlainTextEdit* outputView_ = nullptr;
-  QPlainTextEdit* buildView_ = nullptr;
-  QTabWidget* tabs_ = nullptr;
-  QListView* errorList_ = nullptr;
+  QQuickWidget* quickView_ = nullptr;
+  OutputTextModel* runModel_ = nullptr;
+  OutputTextModel* buildModel_ = nullptr;
   ErrorListModel* errorModel_ = nullptr;
+  OutputPanelBridge* outputBridge_ = nullptr;
+  QmlTheme* qmlTheme_ = nullptr;
 };
 
 }  // namespace alg

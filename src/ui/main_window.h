@@ -2,6 +2,8 @@
 
 #include <QMainWindow>
 
+#include "core/debugger_service.h"
+
 class QAction;
 class QEvent;
 class QLabel;
@@ -78,6 +80,10 @@ class MainWindow : public QMainWindow {
   void setNetworkStatus(const QString& text);
   void setNetworkErrorActive(bool active);
   void setDebugAvailable(bool available);
+  void setDebugState(alg::DebugState state);
+  void setProblemSelected(bool selected);
+  // 全局主题已由调用方 applyApplicationTheme；同步菜单勾选并刷新各面板（含 QML）。
+  void onThemeApplied();
 
  signals:
   void loginRequested();
@@ -93,7 +99,6 @@ class MainWindow : public QMainWindow {
   void openLogsRequested();
   void openWorkspaceRequested();
   void aboutRequested();
-  void licenseRequested();
   // 主题切换（视图菜单）；组合根负责持久化到 SettingsService
   void themeChanged(int mode);
   // 提交请求；参数 = 是否先跑本地测试（PRD 8.6 默认开启，可跳过）
@@ -112,6 +117,10 @@ class MainWindow : public QMainWindow {
   void cycleBottomTab(int delta);
   void focusCurrentBottomPanel();
   bool isFocusInBottomPanel() const;
+  void syncThemeMenu();
+  void refreshThemedWidgets();
+  void refreshToolbarIcons();
+  void updateActionEnablement();
 
   alg::ProblemsPanel* problemsPanel_ = nullptr;
   alg::ProblemDetailPanel* detailPanel_ = nullptr;
@@ -140,6 +149,18 @@ class MainWindow : public QMainWindow {
   QAction* compileAction_ = nullptr;
   QAction* submitAction_ = nullptr;
   QAction* debugAction_ = nullptr;
+  QAction* debugStopAction_ = nullptr;
+  QAction* stepOverAction_ = nullptr;
+  QAction* stepIntoAction_ = nullptr;
+  QAction* stepOutAction_ = nullptr;
+  QAction* openWorkspaceAction_ = nullptr;
+  QAction* darkThemeAction_ = nullptr;
+  QAction* lightThemeAction_ = nullptr;
+  QAction* undoAction_ = nullptr;
+  QAction* redoAction_ = nullptr;
+  QAction* saveAction_ = nullptr;
+  QAction* findAction_ = nullptr;
+  QAction* replaceAction_ = nullptr;
   QLabel* manualModeBanner_ = nullptr;
   QLabel* accountMenuNameLabel_ = nullptr;
   QLabel* accountMenuHintLabel_ = nullptr;
@@ -150,4 +171,9 @@ class MainWindow : public QMainWindow {
   QString accountUserSlug_;
   QPixmap accountAvatar_;
   bool accountOffline_ = false;
+  bool hasProblem_ = false;
+  bool loggedIn_ = false;
+  bool busy_ = false;
+  bool debugAvailable_ = false;
+  alg::DebugState debugState_ = alg::DebugState::Idle;
 };

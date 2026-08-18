@@ -33,7 +33,9 @@ configure_file(
   @ONLY)
 message(STATUS "AlgoIDE 产品版本：${ALGOIDE_VERSION_STRING}")
 
-find_package(Qt6 6.8 REQUIRED COMPONENTS Widgets Network Sql Concurrent Test WebEngineWidgets)
+find_package(Qt6 6.8 REQUIRED COMPONENTS
+  Widgets Network Sql Concurrent Test WebEngineWidgets
+  Quick Qml QuickControls2 QuickWidgets)
 include(cmake/Spdlog.cmake)
 
 # ================= algoide_core：Core + Infrastructure（可独立测试） =================
@@ -177,8 +179,13 @@ add_library(algoide_ui STATIC
   src/ui/problem_item_delegate.cpp
   src/ui/problems_panel.h
   src/ui/problems_panel.cpp
+  src/ui/qml_theme.h
+  src/ui/qml_theme.cpp
+  src/ui/problem_list_bridge.h
   src/ui/problem_detail_panel.h
   src/ui/problem_detail_panel.cpp
+  src/ui/problem_detail_model.h
+  src/ui/problem_detail_model.cpp
   src/ui/error_banner.h
   src/ui/error_banner.cpp
   src/ui/code_editor_view.h
@@ -191,6 +198,9 @@ add_library(algoide_ui STATIC
   src/ui/find_bar.cpp
   src/ui/log_panel.h
   src/ui/log_panel.cpp
+  src/ui/log_line_model.h
+  src/ui/log_line_model.cpp
+  src/ui/log_panel_bridge.h
   src/ui/debug_models.h
   src/ui/debug_models.cpp
   src/ui/debug_panel.h
@@ -207,22 +217,65 @@ add_library(algoide_ui STATIC
   src/ui/submit_list_model.cpp
   src/ui/submit_panel.h
   src/ui/submit_panel.cpp
+  src/ui/submit_panel_bridge.h
   src/ui/output_panel.h
   src/ui/output_panel.cpp
+  src/ui/output_text_model.h
+  src/ui/output_text_model.cpp
+  src/ui/output_panel_bridge.h
   src/ui/test_panel.h
   src/ui/test_panel.cpp
+  src/ui/test_panel_bridge.h
   src/ui/status_bar.h
   src/ui/status_bar.cpp
   src/ui/toolchain_overlay.h
   src/ui/toolchain_overlay.cpp
   src/ui/settings_dialog.h
   src/ui/settings_dialog.cpp
+  src/ui/settings_bridge.h
+  src/ui/settings_bridge.cpp
+  src/ui/about_dialog.h
+  src/ui/about_dialog.cpp
+  src/ui/about_model.h
+  src/ui/about_model.cpp
+  src/ui/debug_panel_bridge.h
+  src/ui/status_bar_model.h
   src/ui/login_widget.h
   src/ui/login_widget.cpp
   src/resources/resources.qrc)
 target_include_directories(algoide_ui PUBLIC src)
 target_link_libraries(algoide_ui PUBLIC algoide_core algoide_leetcode algoide_editor_plugin_api
-                                      algoide_editor_features Qt6::Widgets Qt6::Network)
+                                      algoide_editor_features
+                                      Qt6::Widgets Qt6::Network
+                                      Qt6::Quick Qt6::Qml Qt6::QuickControls2 Qt6::QuickWidgets)
+
+# QML 模块（URI AlgoIDE）：题目列表等 View，资源前缀 /qt/qml/AlgoIDE/
+set(QT_QML_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml")
+qt_add_qml_module(algoide_ui
+  URI AlgoIDE
+  VERSION 1.0
+  RESOURCE_PREFIX /qt/qml
+  OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/qml/AlgoIDE"
+  NO_PLUGIN
+  QML_FILES
+    qml/AlgoButton.qml
+    qml/AlgoTextField.qml
+    qml/AlgoCheckBox.qml
+    qml/AlgoComboBox.qml
+    qml/AlgoSpinBox.qml
+    qml/AlgoRadio.qml
+    qml/ProblemList.qml
+    qml/ProblemDetail.qml
+    qml/OutputText.qml
+    qml/OutputPane.qml
+    qml/LogView.qml
+    qml/TestPane.qml
+    qml/SubmitPane.qml
+    qml/About.qml
+    qml/SettingsPane.qml
+    qml/DebugPane.qml
+    qml/StatusBarPane.qml
+)
 
 # ================= algoide：可执行程序 =================
 add_executable(algoide WIN32
@@ -238,6 +291,7 @@ if(WIN32 AND TARGET Qt6::windeployqt)
     COMMAND Qt6::windeployqt
             --no-translations
             --no-system-d3d-compiler
+            --qmldir "${CMAKE_SOURCE_DIR}/qml"
             "$<TARGET_FILE:algoide>"
     COMMENT "windeployqt: 部署 Qt 运行库到 exe 目录")
 endif()
@@ -284,6 +338,9 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_submission_service.cpp
     tests/unit/test_leetcode_dto.cpp
     tests/unit/test_problem_models.cpp
+    tests/unit/test_output_log_models.cpp
+    tests/unit/test_test_submit_models.cpp
+    tests/unit/test_about_model.cpp
     tests/unit/test_network_client.cpp
     tests/unit/test_leetcode_provider.cpp
     tests/unit/test_problem_service.cpp

@@ -116,50 +116,71 @@ QPushButton:flat:hover {
 
 QToolBar {
     background-color: #121212;
+    border: none;
     border-bottom: 1px solid #262626;
     padding: 4px 8px;
     spacing: 6px;
 }
 
-QToolButton {
+QToolBar#mainToolBar QWidget#toolBarSpacer {
     background: transparent;
-    border: 1px solid transparent;
-    border-radius: 0px;
-    padding: 5px 12px;
+    border: none;
+}
+
+/* 主工具栏：四个动作统一圆角 pill；账号按钮另有 #accountToolButton 覆盖 */
+QToolButton {
+    background-color: #1A1A1A;
+    border: 1px solid #333333;
+    border-radius: 6px;
+    padding: 6px 14px;
     color: #C8C8C4;
 }
 
 QToolButton:hover {
-    background-color: #1A1A1A;
-    border-color: #262626;
+    background-color: #222222;
+    border-color: #4A4A46;
+    color: #F2F2EE;
 }
 
 QToolButton:pressed {
     background-color: #121212;
+    border-color: #262626;
 }
 
 QToolButton:disabled {
+    background-color: #141414;
+    border-color: #262626;
     color: #6E6E6A;
 }
 
 QToolButton#primaryToolButton {
-    background-color: #F2F2F0;
-    border: 1px solid #F2F2F0;
-    color: #0A0A0A;
+    background-color: #1A1A1A;
+    border: 1px solid #4FC3F7;
+    color: #F2F2EE;
     font-weight: 700;
 }
 
 QToolButton#primaryToolButton:hover {
-    background-color: #FFFFFF;
-    color: #0A0A0A;
+    background-color: #222222;
+    border-color: #7DD3FC;
+    color: #FFFFFF;
 }
 
 QToolButton#primaryToolButton:pressed {
-    background-color: #D8D8D4;
+    background-color: #121212;
+    border-color: #4FC3F7;
+}
+
+QToolButton#primaryToolButton:disabled {
+    background-color: #141414;
+    border-color: #333333;
+    color: #6E6E6A;
+    font-weight: 700;
 }
 
 QToolButton#accountToolButton {
     border: none;
+    border-radius: 16px;
     padding: 0;
     margin: 4px 8px;
     min-width: 32px;
@@ -216,7 +237,7 @@ QTabBar::tab:disabled {
 QLineEdit, QComboBox {
     background-color: #1A1A1A;
     border: 1px solid #262626;
-    border-radius: 0px;
+    border-radius: 5px;
     padding: 5px 8px;
     color: #F2F2EE;
     selection-background-color: #4FC3F7;
@@ -224,7 +245,7 @@ QLineEdit, QComboBox {
 }
 
 QLineEdit:focus, QComboBox:focus {
-    border: 1px solid #F2F2F0;
+    border: 1px solid #4FC3F7;
 }
 
 QLineEdit:disabled, QComboBox:disabled {
@@ -250,8 +271,10 @@ QComboBox::down-arrow {
 }
 
 QComboBox QAbstractItemView {
-    background-color: #1A1A1A;
-    border: 1px solid #262626;
+    background-color: #141414;
+    border: 1px solid #333333;
+    border-radius: 5px;
+    padding: 4px;
     selection-background-color: #262626;
     selection-color: #F2F2EE;
     outline: none;
@@ -388,16 +411,24 @@ QMenuBar {
     background-color: #121212;
     color: #F2F2EE;
     border-bottom: 1px solid #262626;
+    padding: 0 4px;
 }
 
 QMenuBar::item {
     background: transparent;
-    padding: 5px 10px;
-    color: #7A7A76;
+    padding: 6px 12px;
+    margin: 2px 1px;
+    border-radius: 4px;
+    color: #A8A8A4;
 }
 
 QMenuBar::item:selected {
     background-color: #1A1A1A;
+    color: #F2F2EE;
+}
+
+QMenuBar::item:pressed {
+    background-color: #222222;
     color: #F2F2EE;
 }
 
@@ -408,20 +439,21 @@ QMenuBar::item:disabled {
 QMenu {
     background-color: #141414;
     color: #F2F2EE;
-    border: 1px solid #262626;
-    padding: 4px;
-    border-radius: 0px;
+    border: 1px solid #333333;
+    padding: 6px 4px;
+    border-radius: 8px;
 }
 
 QMenu::item {
     background-color: transparent;
     color: #F2F2EE;
-    padding: 6px 28px 6px 28px;
-    border-radius: 0px;
+    padding: 7px 36px 7px 14px;
+    margin: 1px 4px;
+    border-radius: 5px;
 }
 
 QMenu::item:selected {
-    background-color: #1A1A1A;
+    background-color: #222222;
     color: #F2F2EE;
 }
 
@@ -441,12 +473,13 @@ QMenu::item:selected:disabled {
 QMenu::indicator {
     width: 14px;
     height: 14px;
+    left: 8px;
 }
 
 QMenu::separator {
     height: 1px;
-    background: #262626;
-    margin: 4px 8px;
+    background: #333333;
+    margin: 5px 10px;
 }
 
 QStatusBar {

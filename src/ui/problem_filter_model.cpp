@@ -8,6 +8,11 @@ namespace alg {
 
 ProblemFilterModel::ProblemFilterModel(QObject* parent) : QSortFilterProxyModel(parent) {}
 
+QHash<int, QByteArray> ProblemFilterModel::roleNames() const {
+  if (const QAbstractItemModel* source = sourceModel()) return source->roleNames();
+  return QSortFilterProxyModel::roleNames();
+}
+
 void ProblemFilterModel::setKeyword(const QString& keyword) {
   keyword_ = keyword.trimmed();
   invalidateFilter();
@@ -36,15 +41,10 @@ bool ProblemFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex& sour
     if (d != difficulty_) return false;
   }
 
-  // 关键词：匹配题号、英文标题或中文标题（PRD 8.1 V1.4：cn 用户可用中文搜索）
+  // 关键词：仅匹配题号（列表筛选已去掉标题搜索）
   if (!keyword_.isEmpty()) {
     const QString frontendId = source->data(idx, ProblemListModel::FrontendIdRole).toString();
-    const QString title = source->data(idx, ProblemListModel::TitleRole).toString();
-    const QString titleCn = source->data(idx, ProblemListModel::TranslatedTitleRole).toString();
-    if (!frontendId.contains(keyword_, Qt::CaseInsensitive) &&
-        !title.contains(keyword_, Qt::CaseInsensitive) &&
-        !titleCn.contains(keyword_, Qt::CaseInsensitive))
-      return false;
+    if (!frontendId.contains(keyword_, Qt::CaseInsensitive)) return false;
   }
 
   // 标签：全部命中

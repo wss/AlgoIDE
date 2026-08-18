@@ -27,6 +27,7 @@ class ErrorListModel : public QAbstractListModel {
 
   int rowCount(const QModelIndex& parent = QModelIndex()) const override;
   QVariant data(const QModelIndex& index, int role) const override;
+  QHash<int, QByteArray> roleNames() const override;
   CompileErrorItem errorAt(int row) const;
 
  private:

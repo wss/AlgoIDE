@@ -4,51 +4,44 @@
 
 #include "common/problem.h"
 
-class QLineEdit;
-class QComboBox;
-class QLabel;
-class QListView;
-class QPushButton;
+class QQuickWidget;
 
 namespace alg {
 
 class ProblemListModel;
 class ProblemFilterModel;
+class ProblemListBridge;
+class QmlTheme;
 
-// 题目面板（TDD 7.1 / 6.12.5）：搜索框 + 难度筛选 + 标签筛选 + 题目列表。
-// 数据流：ProblemService::listReady → setProblems() → Model → Proxy → QListView，
-// View 点击经 problemSelected(titleSlug) 信号对外暴露。
+// 题目面板：整页 QML（标题/筛选/列表）；数据经 Model/Bridge。
 class ProblemsPanel : public QWidget {
   Q_OBJECT
  public:
   explicit ProblemsPanel(QWidget* parent = nullptr);
+  ~ProblemsPanel() override;
 
   void setProblems(QVector<Problem> problems);
   void setKeyword(const QString& keyword);
-  void setDifficultyFilter(const QString& difficulty);  // easy/medium/hard/空
+  void setDifficultyFilter(const QString& difficulty);
   int visibleCount() const;
+  void refreshTheme();
 
  public slots:
-  // M8：拉取进度提示（total<0 时仅显示已拉取数）；listReady 时经 setProblems 隐藏。
   void showListProgress(int fetched, int total);
 
  signals:
   void problemSelected(const QString& titleSlug);
-  // 手动刷新题库列表（PRD 8.1 获取题目；登录成功后也会自动刷新）。
-  // force=true 表示强制重拉（跳过缓存新鲜度短路，H3）。
   void refreshRequested(bool force);
 
  private:
-  void onDifficultyChanged(int index);
+  void onDifficultyIndex(int index);
+  void setupQuickList();
 
-  QLineEdit* searchEdit_ = nullptr;
-  QLineEdit* tagEdit_ = nullptr;  // 标签筛选（M15）
-  QComboBox* difficultyBox_ = nullptr;
-  QLabel* progressLabel_ = nullptr;
-  QListView* listView_ = nullptr;
-  QPushButton* refreshButton_ = nullptr;
+  QQuickWidget* quickList_ = nullptr;
   ProblemListModel* listModel_ = nullptr;
   ProblemFilterModel* filterModel_ = nullptr;
+  ProblemListBridge* listBridge_ = nullptr;
+  QmlTheme* qmlTheme_ = nullptr;
 };
 
 }  // namespace alg

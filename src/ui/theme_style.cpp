@@ -69,13 +69,18 @@ void refreshMenus(QApplication& app) {
 void applyApplicationTheme(QApplication& app, Mode newMode) {
   setMode(newMode);
 
-  // Fusion 对 QSS 的 QMenu 支持远好于 Windows modern 原生样式
-  if (QStyle* fusion = QStyleFactory::create(QStringLiteral("Fusion")))
-    app.setStyle(fusion);
+  // Fusion 只设一次：每次 create+setStyle 会牵动全树，切主题会明显变慢。
+  static bool fusionApplied = false;
+  if (!fusionApplied) {
+    if (QStyle* fusion = QStyleFactory::create(QStringLiteral("Fusion"))) {
+      app.setStyle(fusion);
+      fusionApplied = true;
+    }
+  }
 
   QFile themeFile(qssResourcePath());
   if (themeFile.open(QIODevice::ReadOnly)) {
-    app.setStyleSheet(QString());
+    // 直接替换 stylesheet；不必先清空再全量 polish（allWidgets 循环是切主题卡顿主因）。
     app.setStyleSheet(QString::fromUtf8(themeFile.readAll()));
   } else {
     LOG_WARN("{} 未找到，使用默认样式", qssResourcePath().toStdString());
@@ -103,14 +108,6 @@ void applyApplicationTheme(QApplication& app, Mode newMode) {
   pal.setColor(QPalette::Disabled, QPalette::Text, text2());
   pal.setColor(QPalette::Disabled, QPalette::ButtonText, text2());
   app.setPalette(pal);
-
-  if (QStyle* style = app.style()) {
-    for (QWidget* w : app.allWidgets()) {
-      style->unpolish(w);
-      style->polish(w);
-      w->update();
-    }
-  }
 
   refreshMenus(app);
 }

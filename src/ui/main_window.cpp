@@ -29,6 +29,7 @@
 #include <QStyle>
 #include <QTabWidget>
 #include <QTextCursor>
+#include <QTimer>
 #include <QToolBar>
 #include <QToolButton>
 #include <QUrl>
@@ -51,6 +52,7 @@
 #include "ui/test_panel.h"
 #include "ui/theme_palette.h"
 #include "ui/theme_style.h"
+#include "ui/toolbar_icons.h"
 #include "ui/toolchain_overlay.h"
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
@@ -59,6 +61,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   setMinimumSize(1024, 700);  // 1366x768 / 2560x1440 下均不溢出、不可压缩到不可用
   buildUi();
   buildMenuAndShortcuts();
+  updateActionEnablement();
   LOG_INFO("MainWindow created");
 }
 
@@ -159,14 +162,21 @@ void MainWindow::buildUi() {
   errorBanner_ = new alg::ErrorBanner(central);
   errorBanner_->raise();
 
-  // 工具栏：Run / Test / Submit（左）+ 账号芯片（右）
+  // 工具栏：Run / Test / Submit / Debug（图标 + 文字 + 悬停提示）
   auto* toolbar = addToolBar(tr("运行"));
   toolbar->setMovable(false);
   toolbar->setObjectName(QStringLiteral("mainToolBar"));
+  toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+  toolbar->setIconSize(QSize(18, 18));
   runAction_ = toolbar->addAction(tr("运行"));
   testAction_ = toolbar->addAction(tr("测试"));
   submitAction_ = toolbar->addAction(tr("提交"));
   debugAction_ = toolbar->addAction(tr("调试"));
+  refreshToolbarIcons();
+  runAction_->setToolTip(tr("运行（F6）\n编译并用当前模式运行代码"));
+  testAction_->setToolTip(tr("测试（F7）\n运行全部本地测试用例"));
+  submitAction_->setToolTip(tr("提交（Ctrl+Enter）\n提交到 OJ 判题"));
+  debugAction_->setToolTip(tr("调试（F5）\n开始调试 / 继续执行"));
   if (auto* runBtn = qobject_cast<QToolButton*>(toolbar->widgetForAction(runAction_)))
     runBtn->setObjectName(QStringLiteral("primaryToolButton"));
   connect(runAction_, &QAction::triggered, this,
@@ -179,8 +189,12 @@ void MainWindow::buildUi() {
   connect(toolchainOverlay_, &alg::ToolchainOverlay::openDiagnosticsRequested, this,
           [this]() { emit openLogsRequested(); });
 
+  // 弹性占位：必须透明，否则 Windows 默认给 QWidget 铺一层系统灰底。
   auto* spacer = new QWidget(toolbar);
+  spacer->setObjectName(QStringLiteral("toolBarSpacer"));
   spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+  spacer->setAttribute(Qt::WA_StyledBackground, true);
+  spacer->setAutoFillBackground(false);
   toolbar->addWidget(spacer);
 
   accountButton_ = new QToolButton(toolbar);
@@ -251,32 +265,32 @@ void MainWindow::buildMenuAndShortcuts() {
   debugAction_->setShortcut(QKeySequence(Qt::Key_F5));         // 开始调试 / 继续
   submitAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Enter")));  // 提交
 
-  auto* fileMenu = menuBar()->addMenu(tr("文件(&F)"));
-  auto* openWsAction = fileMenu->addAction(tr("打开工作区目录"));
-  connect(openWsAction, &QAction::triggered, this, &MainWindow::openWorkspaceRequested);
-  fileMenu->addSeparator();
-  auto* exitAction = fileMenu->addAction(tr("退出"));
-  exitAction->setShortcut(QKeySequence::Quit);
-  connect(exitAction, &QAction::triggered, this, &QWidget::close);
-
   auto* editMenu = menuBar()->addMenu(tr("编辑(&E)"));
-  auto* undoAction = editMenu->addAction(tr("撤销"));
-  undoAction->setShortcut(QKeySequence::Undo);
-  connect(undoAction, &QAction::triggered, editor_, &QPlainTextEdit::undo);
-  auto* redoAction = editMenu->addAction(tr("重做"));
-  redoAction->setShortcut(QKeySequence::Redo);
-  connect(redoAction, &QAction::triggered, editor_, &QPlainTextEdit::redo);
+  undoAction_ = editMenu->addAction(tr("撤销"));
+  undoAction_->setShortcut(QKeySequence::Undo);
+  undoAction_->setEnabled(false);
+  connect(undoAction_, &QAction::triggered, editor_, &QPlainTextEdit::undo);
+  redoAction_ = editMenu->addAction(tr("重做"));
+  redoAction_->setShortcut(QKeySequence::Redo);
+  redoAction_->setEnabled(false);
+  connect(redoAction_, &QAction::triggered, editor_, &QPlainTextEdit::redo);
+  connect(editor_, &QPlainTextEdit::undoAvailable, this, [this](bool available) {
+    if (undoAction_) undoAction_->setEnabled(available && hasProblem_);
+  });
+  connect(editor_, &QPlainTextEdit::redoAvailable, this, [this](bool available) {
+    if (redoAction_) redoAction_->setEnabled(available && hasProblem_);
+  });
   editMenu->addSeparator();
-  auto* saveAction = editMenu->addAction(tr("保存"));
-  saveAction->setShortcut(QKeySequence::Save);  // Ctrl+S
-  connect(saveAction, &QAction::triggered, editor_, &alg::CodeEditorView::save);
-  auto* findAction = editMenu->addAction(tr("查找…"));
-  findAction->setShortcut(QKeySequence::Find);  // Ctrl+F
-  connect(findAction, &QAction::triggered, this,
+  saveAction_ = editMenu->addAction(tr("保存"));
+  saveAction_->setShortcut(QKeySequence::Save);  // Ctrl+S
+  connect(saveAction_, &QAction::triggered, editor_, &alg::CodeEditorView::save);
+  findAction_ = editMenu->addAction(tr("查找…"));
+  findAction_->setShortcut(QKeySequence::Find);  // Ctrl+F
+  connect(findAction_, &QAction::triggered, this,
           [this]() { findBar_->open(false); });
-  auto* replaceAction = editMenu->addAction(tr("替换…"));
-  replaceAction->setShortcut(QKeySequence::Replace);  // Ctrl+H
-  connect(replaceAction, &QAction::triggered, this,
+  replaceAction_ = editMenu->addAction(tr("替换…"));
+  replaceAction_->setShortcut(QKeySequence::Replace);  // Ctrl+H
+  connect(replaceAction_, &QAction::triggered, this,
           [this]() { findBar_->open(true); });
 
   auto* runMenu = menuBar()->addMenu(tr("运行(&R)"));
@@ -286,18 +300,18 @@ void MainWindow::buildMenuAndShortcuts() {
   compileAction_ = runMenu->addAction(tr("编译(&C)"));
   compileAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+B")));
   connect(compileAction_, &QAction::triggered, this, [this]() { emit compileRequested(); });
-  auto* debugStopAction = runMenu->addAction(tr("停止调试"));
-  debugStopAction->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F5));
-  connect(debugStopAction, &QAction::triggered, debugPanel_, &alg::DebugPanel::stopRequested);
-  auto* stepOverAction = runMenu->addAction(tr("单步"));
-  stepOverAction->setShortcut(QKeySequence(Qt::Key_F10));
-  connect(stepOverAction, &QAction::triggered, debugPanel_, &alg::DebugPanel::stepOverRequested);
-  auto* stepIntoAction = runMenu->addAction(tr("步入"));
-  stepIntoAction->setShortcut(QKeySequence(Qt::Key_F11));
-  connect(stepIntoAction, &QAction::triggered, debugPanel_, &alg::DebugPanel::stepIntoRequested);
-  auto* stepOutAction = runMenu->addAction(tr("步出"));
-  stepOutAction->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F11));
-  connect(stepOutAction, &QAction::triggered, debugPanel_, &alg::DebugPanel::stepOutRequested);
+  debugStopAction_ = runMenu->addAction(tr("停止调试"));
+  debugStopAction_->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F5));
+  connect(debugStopAction_, &QAction::triggered, debugPanel_, &alg::DebugPanel::stopRequested);
+  stepOverAction_ = runMenu->addAction(tr("单步"));
+  stepOverAction_->setShortcut(QKeySequence(Qt::Key_F10));
+  connect(stepOverAction_, &QAction::triggered, debugPanel_, &alg::DebugPanel::stepOverRequested);
+  stepIntoAction_ = runMenu->addAction(tr("步入"));
+  stepIntoAction_->setShortcut(QKeySequence(Qt::Key_F11));
+  connect(stepIntoAction_, &QAction::triggered, debugPanel_, &alg::DebugPanel::stepIntoRequested);
+  stepOutAction_ = runMenu->addAction(tr("步出"));
+  stepOutAction_->setShortcut(QKeySequence(Qt::SHIFT | Qt::Key_F11));
+  connect(stepOutAction_, &QAction::triggered, debugPanel_, &alg::DebugPanel::stepOutRequested);
   runMenu->addSeparator();
   runMenu->addAction(submitAction_);
 
@@ -328,22 +342,17 @@ void MainWindow::buildMenuAndShortcuts() {
   themeGroup->setExclusive(true);
   auto* darkAction = viewMenu->addAction(tr("深色主题"));
   auto* lightAction = viewMenu->addAction(tr("浅色主题"));
+  darkThemeAction_ = darkAction;
+  lightThemeAction_ = lightAction;
   darkAction->setCheckable(true);
   lightAction->setCheckable(true);
-  darkAction->setChecked(true);
   themeGroup->addAction(darkAction);
   themeGroup->addAction(lightAction);
+  syncThemeMenu();  // 跟随启动时已应用的持久化主题，勿写死深色
   const auto applyTheme = [this](alg::theme::Mode mode) {
     if (auto* app = qobject_cast<QApplication*>(QCoreApplication::instance())) {
       alg::theme::applyApplicationTheme(*app, mode);
-      // 审计 M16：主题切换全组件刷新（编辑器高亮/行号/补全 + 各面板内联色）
-      editor_->refreshTheme();
-      statusBar_->refreshTheme();
-      toolchainOverlay_->refreshTheme();
-      outputPanel_->refreshTheme();
-      testPanel_->refreshTheme();
-      logPanel_->refreshTheme();
-      detailPanel_->refreshTheme();
+      onThemeApplied();
     }
   };
   connect(darkAction, &QAction::triggered, this, [applyTheme, this]() {
@@ -361,6 +370,9 @@ void MainWindow::buildMenuAndShortcuts() {
   connect(openLogsAction, &QAction::triggered, this, [this]() { emit openLogsRequested(); });
 
   auto* toolsMenu = menuBar()->addMenu(tr("工具(&T)"));
+  openWorkspaceAction_ = toolsMenu->addAction(tr("打开工作区目录"));
+  connect(openWorkspaceAction_, &QAction::triggered, this, &MainWindow::openWorkspaceRequested);
+  toolsMenu->addSeparator();
   auto* settingsAction = toolsMenu->addAction(tr("设置…"));
   settingsAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+,")));
   connect(settingsAction, &QAction::triggered, this, [this]() { emit settingsRequested(); });
@@ -368,8 +380,6 @@ void MainWindow::buildMenuAndShortcuts() {
   auto* helpMenu = menuBar()->addMenu(tr("帮助(&H)"));
   auto* aboutAction = helpMenu->addAction(tr("关于 AlgoIDE"));
   connect(aboutAction, &QAction::triggered, this, &MainWindow::aboutRequested);
-  auto* licenseAction = helpMenu->addAction(tr("许可证"));
-  connect(licenseAction, &QAction::triggered, this, &MainWindow::licenseRequested);
 
   // 弹出前只刷菜单，避免 Windows 原生样式盖掉文字色
   for (QMenu* menu : findChildren<QMenu*>()) {
@@ -378,6 +388,41 @@ void MainWindow::buildMenuAndShortcuts() {
         alg::theme::refreshMenus(*app);
     });
   }
+}
+
+void MainWindow::onThemeApplied() {
+  syncThemeMenu();
+  refreshThemedWidgets();
+}
+
+void MainWindow::syncThemeMenu() {
+  const bool dark = alg::theme::isDark();
+  if (darkThemeAction_) darkThemeAction_->setChecked(dark);
+  if (lightThemeAction_) lightThemeAction_->setChecked(!dark);
+}
+
+void MainWindow::refreshThemedWidgets() {
+  refreshToolbarIcons();
+  if (problemsPanel_) problemsPanel_->refreshTheme();
+  if (detailPanel_) detailPanel_->refreshTheme();
+  QTimer::singleShot(0, this, [this]() {
+    if (editor_) editor_->refreshTheme();
+    if (statusBar_) statusBar_->refreshTheme();
+    if (toolchainOverlay_) toolchainOverlay_->refreshTheme();
+    if (outputPanel_) outputPanel_->refreshTheme();
+    if (testPanel_) testPanel_->refreshTheme();
+    if (submitPanel_) submitPanel_->refreshTheme();
+    if (logPanel_) logPanel_->refreshTheme();
+    if (debugPanel_) debugPanel_->refreshTheme();
+  });
+}
+
+void MainWindow::refreshToolbarIcons() {
+  const QColor ink = alg::theme::text0();
+  if (runAction_) runAction_->setIcon(alg::toolbar_icons::play(ink));
+  if (testAction_) testAction_->setIcon(alg::toolbar_icons::flask(ink));
+  if (submitAction_) submitAction_->setIcon(alg::toolbar_icons::upload(ink));
+  if (debugAction_) debugAction_->setIcon(alg::toolbar_icons::bug(ink));
 }
 
 void MainWindow::activateBottomTab(BottomTab tab, FocusPolicy policy) {
@@ -477,13 +522,72 @@ alg::DebugPanel* MainWindow::debugPanel() const {
 }
 
 void MainWindow::setDebugAvailable(bool available) {
-  if (debugAction_) debugAction_->setEnabled(available);
+  debugAvailable_ = available;
+  updateActionEnablement();
+}
+
+void MainWindow::setDebugState(alg::DebugState state) {
+  debugState_ = state;
+  updateActionEnablement();
+}
+
+void MainWindow::setProblemSelected(bool selected) {
+  hasProblem_ = selected;
+  updateActionEnablement();
+}
+
+void MainWindow::updateActionEnablement() {
+  const bool canOperate = hasProblem_ && !busy_;
+  const bool canSubmit = hasProblem_ && loggedIn_ && !busy_;
+  const bool canEdit = hasProblem_;
+  if (runAction_) runAction_->setEnabled(canOperate);
+  if (testAction_) testAction_->setEnabled(canOperate);
+  if (compileAction_) compileAction_->setEnabled(canOperate);
+  if (submitAction_) submitAction_->setEnabled(canSubmit);
+  if (openWorkspaceAction_) openWorkspaceAction_->setEnabled(hasProblem_);
+  if (saveAction_) saveAction_->setEnabled(canEdit);
+  if (findAction_) findAction_->setEnabled(canEdit);
+  if (replaceAction_) replaceAction_->setEnabled(canEdit);
+  if (undoAction_)
+    undoAction_->setEnabled(canEdit && editor_ && editor_->document()->isUndoAvailable());
+  if (redoAction_)
+    redoAction_->setEnabled(canEdit && editor_ && editor_->document()->isRedoAvailable());
+
+  const bool gdb = debugAvailable_;
+  const bool starting = debugState_ == alg::DebugState::Starting;
+  const bool running = debugState_ == alg::DebugState::Running;
+  const bool stopped = debugState_ == alg::DebugState::Stopped;
+  const bool sessionActive = starting || running || stopped;
+
+  if (!gdb) {
+    if (debugAction_) debugAction_->setEnabled(false);
+    if (debugStopAction_) debugStopAction_->setEnabled(false);
+    if (stepOverAction_) stepOverAction_->setEnabled(false);
+    if (stepIntoAction_) stepIntoAction_->setEnabled(false);
+    if (stepOutAction_) stepOutAction_->setEnabled(false);
+    return;
+  }
+
+  if (debugStopAction_) debugStopAction_->setEnabled(sessionActive);
+  if (stepOverAction_) stepOverAction_->setEnabled(stopped);
+  if (stepIntoAction_) stepIntoAction_->setEnabled(stopped);
+  if (stepOutAction_) stepOutAction_->setEnabled(stopped);
+
+  if (debugAction_) {
+    if (starting || running)
+      debugAction_->setEnabled(false);
+    else if (stopped)
+      debugAction_->setEnabled(true);  // 继续（F5 → debugRequested → cont）
+    else
+      debugAction_->setEnabled(canOperate);  // Idle：选题且非忙
+  }
 }
 
 void MainWindow::setSessionStatus(const QString& username, const QString& avatarUrl,
                                   const QString& userSlug) {
   accountOffline_ = false;
   accountUserSlug_ = userSlug;
+  loggedIn_ = !username.isEmpty();
   statusBar_->setSessionStatus(username);
   loginAction_->setEnabled(username.isEmpty());
   logoutAction_->setEnabled(!username.isEmpty());
@@ -498,12 +602,14 @@ void MainWindow::setSessionStatus(const QString& username, const QString& avatar
   if (accountButton_)
     accountButton_->setToolTip(username.isEmpty() ? tr("账号") : username);
   loadAccountAvatar(avatarUrl);
+  updateActionEnablement();
 }
 
 void MainWindow::setSessionOffline(const QString& username, const QString& avatarUrl,
                                    const QString& userSlug) {
   accountOffline_ = true;
   accountUserSlug_ = userSlug;
+  loggedIn_ = !username.isEmpty();
   statusBar_->setSessionStatus(username);
   loginAction_->setEnabled(true);
   logoutAction_->setEnabled(true);
@@ -518,6 +624,7 @@ void MainWindow::setSessionOffline(const QString& username, const QString& avata
     accountButton_->setToolTip(username.isEmpty() ? tr("账号 · 离线")
                                                   : tr("%1（离线）").arg(username));
   loadAccountAvatar(avatarUrl);
+  updateActionEnablement();
 }
 
 void MainWindow::setManualModeBanner(bool visible) {
@@ -525,7 +632,9 @@ void MainWindow::setManualModeBanner(bool visible) {
 }
 
 void MainWindow::setStatusBusy(bool busy) {
+  busy_ = busy;
   statusBar_->setBusy(busy);
+  updateActionEnablement();
 }
 
 void MainWindow::setToolchainStatus(const QString& text) {

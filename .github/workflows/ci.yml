@@ -16,6 +16,7 @@ jobs:
         with:
           version: '6.8.2'
           arch: win64_msvc2022_64
+          # WebEngine 为附加模块；Quick/Qml/QuickControls2/QuickWidgets 随桌面 kit 默认提供
           modules: qtwebengine
           tools: tools_ninja
           cache: true

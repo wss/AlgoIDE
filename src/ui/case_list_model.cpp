@@ -1,6 +1,7 @@
 #include "ui/case_list_model.h"
 
 #include <QColor>
+#include <QHash>
 #include <QPainter>
 #include <QPixmap>
 
@@ -124,9 +125,26 @@ QVariant CaseListModel::data(const QModelIndex& index, int role) const {
       return c.source;
     case RunStatusRole:
       return static_cast<int>(st);
+    case ActualRole: {
+      const auto it = resultsByFile_.constFind(c.file);
+      return it == resultsByFile_.cend() ? QString() : it->actual;
+    }
     default:
       return {};
   }
+}
+
+QHash<int, QByteArray> CaseListModel::roleNames() const {
+  return {
+      {Qt::DisplayRole, "display"},
+      {FileRole, "file"},
+      {InputRole, "input"},
+      {ExpectedRole, "expected"},
+      {EnabledRole, "enabled"},
+      {SourceRole, "source"},
+      {RunStatusRole, "runStatus"},
+      {ActualRole, "actual"},
+  };
 }
 
 const TestCase& CaseListModel::caseAt(int row) const {

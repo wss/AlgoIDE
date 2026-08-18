@@ -2,19 +2,23 @@
 
 #include <QWidget>
 
-class QPlainTextEdit;
-class QPushButton;
+class QQuickWidget;
 class QTimer;
 
 namespace alg {
 
-// 日志面板（TDD 7.1 底部 Log 标签页）：增量 tail 滚动日志文件
-// （logs/algoide.log），ERROR/WARN 行着色，跟随滚动，支持暂停/清空显示。
+class LogLineModel;
+class LogPanelBridge;
+class QmlTheme;
+
+// 日志面板（TDD 7.1 底部 Log 标签页）：C++ 增量 tail 日志文件，
+// QML ListView 着色展示，跟随滚动，支持暂停/清空显示（P2a）。
 class LogPanel : public QWidget {
   Q_OBJECT
 
  public:
   explicit LogPanel(QWidget* parent = nullptr);
+  ~LogPanel() override;
 
   // 追加系统信息（插件加载结果等），时间戳由调用方提供
   void appendSystemInfo(const QStringList& lines);
@@ -22,16 +26,17 @@ class LogPanel : public QWidget {
   void refreshTheme();
 
  private:
+  void setupQuickView();
   void pollFile();
   void readNewLines();
-  void appendLine(const QString& line);
+  void jumpToFileEnd();
 
-  QPlainTextEdit* view_ = nullptr;
-  QPushButton* followButton_ = nullptr;
-  QPushButton* clearButton_ = nullptr;
+  QQuickWidget* quickView_ = nullptr;
+  LogLineModel* logModel_ = nullptr;
+  LogPanelBridge* logBridge_ = nullptr;
+  QmlTheme* qmlTheme_ = nullptr;
   QTimer* pollTimer_ = nullptr;
   qint64 offset_ = 0;
-  bool follow_ = true;
 };
 
 }  // namespace alg

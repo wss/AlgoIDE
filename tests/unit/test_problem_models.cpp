@@ -91,7 +91,7 @@ TEST(ProblemListModelTest, SetProblemsReplacesContent) {
   EXPECT_EQ(m.rowCount(), 0);
 }
 
-TEST(ProblemFilterModelTest, KeywordMatchesIdOrTitle) {
+TEST(ProblemFilterModelTest, KeywordMatchesFrontendIdOnly) {
   ProblemListModel source;
   fillModel(&source);
   ProblemFilterModel proxy;
@@ -100,26 +100,29 @@ TEST(ProblemFilterModelTest, KeywordMatchesIdOrTitle) {
   EXPECT_EQ(proxy.rowCount(), 3);  // 无过滤
 
   proxy.setKeyword("sum");
-  EXPECT_EQ(proxy.rowCount(), 1);  // Two Sum（标题）
+  EXPECT_EQ(proxy.rowCount(), 0);  // 标题不再参与搜索
 
   proxy.setKeyword("4");
   EXPECT_EQ(proxy.rowCount(), 1);  // Median（题号）
+
+  proxy.setKeyword("1");
+  EXPECT_EQ(proxy.rowCount(), 1);  // Two Sum（题号）
 
   proxy.setKeyword("not-exist");
   EXPECT_EQ(proxy.rowCount(), 0);
 }
 
-TEST(ProblemFilterModelTest, KeywordMatchesChineseTitle) {
+TEST(ProblemFilterModelTest, KeywordIgnoresChineseTitle) {
   ProblemListModel source;
   fillModel(&source);
   ProblemFilterModel proxy;
   proxy.setSourceModel(&source);
 
-  proxy.setKeyword(QStringLiteral("两数"));  // 中文标题模糊匹配（PRD 8.1 V1.4）
-  EXPECT_EQ(proxy.rowCount(), 2);            // 两数之和 + 两数相加
+  proxy.setKeyword(QStringLiteral("两数"));
+  EXPECT_EQ(proxy.rowCount(), 0);
 
   proxy.setKeyword(QStringLiteral("中位数"));
-  EXPECT_EQ(proxy.rowCount(), 1);
+  EXPECT_EQ(proxy.rowCount(), 0);
 }
 
 TEST(ProblemFilterModelTest, FiltersByDifficulty) {
@@ -163,7 +166,7 @@ TEST(ProblemFilterModelTest, CombinesKeywordDifficultyAndTags) {
   ProblemFilterModel proxy;
   proxy.setSourceModel(&source);
 
-  proxy.setKeyword("two");
+  proxy.setKeyword("1");
   proxy.setDifficulty("easy");
   proxy.setTags({"array"});
   EXPECT_EQ(proxy.rowCount(), 1);

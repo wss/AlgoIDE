@@ -5,27 +5,24 @@
 #include "common/test_case.h"
 #include "core/test_engine.h"
 
-class QLabel;
-class QListView;
-class QPlainTextEdit;
-class QPushButton;
+class QQuickWidget;
 
 namespace alg {
 
 class CaseListModel;
+class QmlTheme;
+class TestPanelBridge;
 
-// 测试面板：左用例列表（色点状态）+ 右选中详情（输入/期望/实际）。
-// 用例 CRUD 只发信号，由 Application 经 WorkspaceManager 落盘后 setCases 回灌。
 class TestPanel : public QWidget {
   Q_OBJECT
 
  public:
   explicit TestPanel(QWidget* parent = nullptr);
+  ~TestPanel() override;
 
   void setResults(QVector<TestResult> results);
   void setCases(QVector<TestCase> cases);
   void setCaseCount(int count);
-  // 主路径进行中文案（P1）：编译中 / 测试中…
   void showProgress(const QString& text);
   int passedCount() const;
   void refreshTheme();
@@ -40,24 +37,14 @@ class TestPanel : public QWidget {
   TestCase selectedCase() const;
   void openEditDialog(const TestCase* preset);
   void updateDetail();
-  void applySummaryStyle();
-  void applyDetailChrome();
+  void updateSelectionChrome();
+  void applySummary(const QString& text, const QString& tip = {});
+  void setupQuickView();
 
-  QPushButton* runButton_ = nullptr;
-  QPushButton* addButton_ = nullptr;
-  QPushButton* editButton_ = nullptr;
-  QPushButton* deleteButton_ = nullptr;
-  QPushButton* toggleButton_ = nullptr;
-  QLabel* summaryLabel_ = nullptr;
-  QListView* caseList_ = nullptr;
-  QLabel* detailStatus_ = nullptr;
-  QLabel* inputLabel_ = nullptr;
-  QLabel* expectedLabel_ = nullptr;
-  QLabel* actualLabel_ = nullptr;
-  QPlainTextEdit* inputView_ = nullptr;
-  QPlainTextEdit* expectedView_ = nullptr;
-  QPlainTextEdit* actualView_ = nullptr;
+  QQuickWidget* quickView_ = nullptr;
   CaseListModel* caseModel_ = nullptr;
+  TestPanelBridge* testBridge_ = nullptr;
+  QmlTheme* qmlTheme_ = nullptr;
 
   bool hasResults_ = false;
   bool lastHadTimeout_ = false;

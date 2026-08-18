@@ -28,9 +28,9 @@ docs/superpowers/
 | GDB 调试 | `2026-08-16-gdb-debugger-design.md` | `2026-08-16-gdb-debugger.md` |
 | 面板交互 | `2026-08-16-algoide-panel-interaction-design.md` | `2026-08-16-panel-interaction-p0.md` 等 |
 | 瑞士风 UI | `2026-08-13-algoide-swiss-ui-design.md` | — |
-| QML 迁移（研究项） | `2026-08-16-qml-ui-migration-design.md` | — |
+| QML 迁移 | `2026-08-16-qml-ui-migration-design.md` | `2026-08-17-qml-ui-p0-problem-list.md` |
 
-说明：`qml-ui-migration` 等为 **V1+ 研究项**，V0.x 主界面仍以 Qt Widgets 为准（见 PRD ADR）。
+说明：QML 迁移已确认（ADR-11）：**逐步替换 View/Delegate**，核心仍为 C++ MVD；P0 为题目列表嵌板。编辑器与整窗换壳仍靠后。
 
 ## 阅读建议
 

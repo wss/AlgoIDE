@@ -40,5 +40,7 @@ int main(int argc, char* argv[]) {
   qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
           "--disable-smooth-scrolling --enable-gpu-rasterization "
           "--disable-features=TranslateUI,BackForwardCache");
+  // Quick Controls 用 Basic，避免 Windows 原生浅色滚动条渗入 QML
+  qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
   return Application::run(argc, argv);
 }

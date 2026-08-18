@@ -1,27 +1,25 @@
 #include "ui/submit_panel.h"
 
-#include <QCheckBox>
-#include <QFont>
-#include <QFrame>
-#include <QHBoxLayout>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLabel>
-#include <QListView>
-#include <QPlainTextEdit>
-#include <QPushButton>
+#include <QQmlContext>
+#include <QQmlEngine>
+#include <QQuickWidget>
 #include <QSizePolicy>
 #include <QVBoxLayout>
 
 #include "common/error_codes.h"
+#include "ui/qml_theme.h"
+#include "ui/qml_theme_apply.h"
 #include "ui/submit_list_model.h"
+#include "ui/submit_panel_bridge.h"
 #include "ui/theme_palette.h"
 
 namespace alg {
 
 namespace {
 
-// submission.status → 中文展示（TDD 8.2 取值）
 QString statusDisplay(const QString& status) {
   if (status == QLatin1String("Accepted")) return QStringLiteral("通过");
   if (status == QLatin1String("Wrong Answer")) return QStringLiteral("答案错误");
@@ -57,101 +55,104 @@ SubmitPanel::SubmitPanel(QWidget* parent) : QWidget(parent) {
   setMinimumHeight(0);
   setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(6, 4, 6, 4);
+  layout->setContentsMargins(0, 0, 0, 0);
 
-  auto* buttonRow = new QHBoxLayout;
-  submitButton_ = new QPushButton(tr("提交"), this);
-  submitButton_->setObjectName(QStringLiteral("primaryButton"));
-  buttonRow->addWidget(submitButton_);
-  autoTestCheck_ = new QCheckBox(tr("提交前先跑本地测试"), this);
-  autoTestCheck_->setChecked(true);  // PRD 8.6：默认提交前自动执行一次本地测试，可跳过
-  autoTestCheck_->setToolTip(tr("本地测试有失败用例时会先向你确认"));
-  buttonRow->addWidget(autoTestCheck_);
-  statusLabel_ = new QLabel(tr("尚未提交"), this);
-  statusLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text1().name()));
-  buttonRow->addWidget(statusLabel_);
-  buttonRow->addStretch(1);
-  layout->addLayout(buttonRow);
-
-  // 审计 M4：提交失败内联提示条（默认隐藏；错误文案 + 错误码）
-  errorFrame_ = new QFrame(this);
-  errorFrame_->setObjectName(QStringLiteral("submitErrorFrame"));
-  errorFrame_->hide();
-  auto* errorLayout = new QHBoxLayout(errorFrame_);
-  errorLayout->setContentsMargins(8, 4, 8, 4);
-  errorLabel_ = new QLabel(errorFrame_);
-  errorLabel_->setWordWrap(true);
-  errorLayout->addWidget(errorLabel_, 1);
-  layout->addWidget(errorFrame_);
-
-  detailView_ = new QPlainTextEdit(this);
-  detailView_->setReadOnly(true);
-  detailView_->setCursorWidth(0);
-  detailView_->setMinimumHeight(0);
-  detailView_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
-  detailView_->setFont(QFont(QStringLiteral("Consolas"), 10));
-  detailView_->setPlaceholderText(
-      tr("尚未提交。提交后在此显示判题状态、通过用例、耗时与失败输出。"));
-  layout->addWidget(detailView_, 2);
-
-  auto* historyLabel = new QLabel(tr("提交历史"), this);
-  historyLabel->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text1().name()));
-  layout->addWidget(historyLabel);
   historyModel_ = new SubmissionListModel(this);
-  historyList_ = new QListView(this);
-  historyList_->setObjectName(QStringLiteral("submissionList"));
-  historyList_->setModel(historyModel_);
-  layout->addWidget(historyList_, 3);
+  submitBridge_ = new SubmitPanelBridge(this);
+  qmlTheme_ = new QmlTheme(this);
+  submitBridge_->setStatus(tr("尚未提交"), theme::text1());
+  submitBridge_->setDetailText({});
+  submitBridge_->setError(false);
+  submitBridge_->setSubmitChrome(true, tr("提交"));
 
-  connect(submitButton_, &QPushButton::clicked, this,
-          [this]() { emit submitRequested(autoTestCheck_->isChecked()); });
-  // 审计 M5：历史行点击 → 请求完整记录（含源码快照）
-  connect(historyList_, &QListView::clicked, this, [this](const QModelIndex& index) {
-    const int id = index.data(SubmissionListModel::RecordIdRole).toInt();
-    if (id > 0) emit historyRecordRequested(id);
-  });
+  connect(submitBridge_, &SubmitPanelBridge::historyActivated, this,
+          &SubmitPanel::historyRecordRequested);
+  connect(submitBridge_, &SubmitPanelBridge::submitRequested, this, &SubmitPanel::submitRequested);
+
+  setupQuickView();
+  layout->addWidget(quickView_, 1);
+}
+
+void SubmitPanel::setupQuickView() {
+  quickView_ = new QQuickWidget(this);
+  quickView_->setObjectName(QStringLiteral("submitQuick"));
+  quickView_->setResizeMode(QQuickWidget::SizeRootObjectToView);
+  quickView_->setClearColor(qmlTheme_->bg1());
+  quickView_->setAttribute(Qt::WA_AlwaysStackOnTop, false);
+  quickView_->setFocusPolicy(Qt::ClickFocus);
+
+  QQmlEngine::setObjectOwnership(historyModel_, QQmlEngine::CppOwnership);
+  QQmlEngine::setObjectOwnership(submitBridge_, QQmlEngine::CppOwnership);
+  QQmlEngine::setObjectOwnership(qmlTheme_, QQmlEngine::CppOwnership);
+
+  QQmlContext* ctx = quickView_->rootContext();
+  ctx->setContextProperty(QStringLiteral("historyModel"), historyModel_);
+  ctx->setContextProperty(QStringLiteral("submitBridge"), submitBridge_);
+  ctx->setContextProperty(QStringLiteral("theme"), qmlTheme_);
+
+  quickView_->setSource(QUrl(QStringLiteral("qrc:/qt/qml/AlgoIDE/qml/SubmitPane.qml")));
+  if (quickView_->status() == QQuickWidget::Error) {
+    const auto errs = quickView_->errors();
+    QString msg = QStringLiteral("SubmitPane.qml load failed");
+    for (const auto& e : errs) msg += QLatin1Char('\n') + e.toString();
+    auto* fallback = new QLabel(msg, quickView_);
+    fallback->setWordWrap(true);
+    fallback->setStyleSheet(QStringLiteral("color:#f85149; padding:8px;"));
+  }
+  applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
+}
+
+SubmitPanel::~SubmitPanel() {
+  if (quickView_) {
+    quickView_->setSource(QUrl());
+    quickView_ = nullptr;
+  }
 }
 
 bool SubmitPanel::autoTestEnabled() const {
-  return autoTestCheck_->isChecked();
+  return submitBridge_ && submitBridge_->autoTestEnabled();
 }
 
 void SubmitPanel::setState(SubmissionService::State state) {
   state_ = state;
-  statusLabel_->setText(stateText(state));
+  submitBridge_->setStatus(stateText(state), theme::text1());
   updateSubmitButton();
 }
 
 void SubmitPanel::showResult(const SubmissionRecord& record) {
-  errorFrame_->hide();
-  statusLabel_->setText(
+  submitBridge_->setError(false);
+  submitBridge_->setStatus(
       record.status == QLatin1String("Timeout") ? stateText(SubmissionService::State::Timeout)
-                                                : stateText(SubmissionService::State::Done));
-  detailView_->setPlainText(detailText(record));
+                                                : stateText(SubmissionService::State::Done),
+      theme::text1());
+  submitBridge_->setDetailText(detailText(record));
 }
 
 void SubmitPanel::showError(int errorCode, const QString& message) {
-  // 审计 M4：内联错误条 + 详情视图（折叠区），错误分级文案来自统一目录
-  errorLabel_->setText(tr("%1\n（%2）").arg(message, err::errorText(errorCode)));
-  errorFrame_->show();
-  detailView_->setPlainText(
+  submitBridge_->setError(true, tr("%1\n（%2）").arg(message, err::errorText(errorCode)));
+  submitBridge_->setDetailText(
       tr("提交失败：%1\n\n提示：网络问题请检查连接后重试；"
          "服务器错误请稍后再试；修改代码后可直接再次提交。")
           .arg(message));
 }
 
 void SubmitPanel::showHistoryDetail(const SubmissionRecord& record) {
-  errorFrame_->hide();
+  submitBridge_->setError(false);
   QString text = detailText(record);
   if (!record.sourceCode.isEmpty()) {
     text += QStringLiteral("\n\n================ 提交代码 ================\n");
     text += record.sourceCode;
   }
-  detailView_->setPlainText(text);
+  submitBridge_->setDetailText(text);
 }
 
 void SubmitPanel::setHistory(QVector<SubmissionRecord> records) {
   historyModel_->setRecords(std::move(records));
+}
+
+void SubmitPanel::refreshTheme() {
+  applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
+  submitBridge_->setStatus(submitBridge_->statusText(), theme::text1());
 }
 
 QString SubmitPanel::detailText(const SubmissionRecord& record) const {
@@ -193,8 +194,7 @@ QString SubmitPanel::detailText(const SubmissionRecord& record) const {
 void SubmitPanel::updateSubmitButton() {
   const bool inFlight = state_ == SubmissionService::State::Submitting ||
                         state_ == SubmissionService::State::Waiting;
-  submitButton_->setEnabled(!inFlight);
-  submitButton_->setText(inFlight ? tr("提交中…") : tr("提交"));
+  submitBridge_->setSubmitChrome(!inFlight, inFlight ? tr("提交中…") : tr("提交"));
 }
 
 }  // namespace alg

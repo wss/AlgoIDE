@@ -1,7 +1,7 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V1.12（草案）  
-**关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.5（正式版）  
+**文档版本：** V1.14（草案）  
+**关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.7（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
 
@@ -9,6 +9,8 @@
 
 | 版本 | 日期 | 修订说明 |
 |---|---|---|
+| V1.14 | 2026-08-18 | QML P2a：底栏 Output/Log 只读换壳（`OutputPane.qml` / `LogView.qml` + `OutputTextModel` / `LogLineModel`）；自定义输入与 Test/Submit/Debug 仍为 QWidget。 |
+| V1.13 | 2026-08-17 | QML P0：题目列表经 QQuickWidget 绑 ProblemFilterModel；`QmlTheme` / `ProblemListBridge`；ADR-11 与规格确认「换壳允许、核心不热卸载」。 |
 | V1.12 | 2026-08-16 | 日志：文件 UTF-8；控制台 sink 与 AllocConsole 仅 Debug，并设 CP_UTF8 避免中文乱码。Debugger/QML：规格草案（GDB/MI V0.2、QML 绑现有 MVD），ADR-11 修订为允许 QML 壳、禁止核心热卸载。 |
 | V1.11 | 2026-08-16 | 发布与外观：CPack 改为 Qt IFW（若有 binarycreator）+ ZIP；菜单补文件/工具/帮助与关于框；SettingsService 增加 IDE/编辑器字号与编辑器正文色。ADR-11：V0.x 不把核心业务拆成可卸载插件。 |
 | V1.10 | 2026-08-16 | 本地编译 STL prelude：新增 `algoide_stl.h`（常用 STL + `using namespace std`），选题时随 `lc_support.h` 刷新到工作区；`CompilerService` 经 `g++ -include` 注入，不改写题面 `solution.cpp`（提交仍只交用户代码）。 |
@@ -875,7 +877,9 @@ src/ui/
 | ProblemListModel | ui/problem_list_model | UI | 题目列表数据源（Model） | setProblems()/reset(); 角色 ProblemId/Difficulty/Title/Tags | ProblemService（数据） | ProblemsPanel 持有 |
 | ProblemFilterModel | ui/problem_filter_model | UI | 搜索/难度/标签过滤（Proxy） | setKeyword()/setDifficulty()/setTags() | ProblemListModel | ProblemsPanel 持有 |
 | ProblemItemDelegate | ui/problem_item_delegate | UI | 题号/难度色块/标题绘制（Delegate） | paint()/sizeHint() | 无 | ProblemsPanel 持有 |
-| ErrorListModel | ui/error_list_model | UI | 编译错误列表（M2） | setErrors() | CompilerService | OutputPanel 持有 |
+| ErrorListModel | ui/error_list_model | UI | 编译错误列表（M2）；P2a 起 `roleNames()` 供 QML | setErrors() | CompilerService | OutputPanel 持有 |
+| OutputTextModel | ui/output_text_model | UI | 运行/编译只读文本（P2a） | setText()/appendText() | OutputPanel | OutputPanel 持有 |
+| LogLineModel | ui/log_line_model | UI | 日志行列表（P2a） | appendLines()/clear() | LogPanel | LogPanel 持有 |
 | TestResultListModel | ui/test_result_list_model | UI | 测试结果列表（M2） | setResults() | TestEngine | TestPanel 持有 |
 | SubmissionService | core/submission_service | 核心服务 | 提交状态机 + 判题轮询 + submission 表读写（6.9） | submit()/resubmit()/loadHistory()；信号 stateChanged/resultReady/errorOccurred | IProblemProvider、SqliteStore | Application 持有 |
 | SubmitPanel | ui/submit_panel | UI | 提交面板：按钮/本地测试开关/状态详情/历史列表（6.9） | setState()/showResult()/setHistory()；信号 submitRequested(bool) | SubmissionService（经 Application 接线） | MainWindow 持有 |
@@ -893,7 +897,7 @@ src/ui/
 | CompletionPopup | ui/completion_popup | UI | neovim 风格补全弹窗（无焦点 Popup + MVD） | setCandidates()/selectNext()/currentText()/candidateAccepted | 无 | 编辑器持有 |
 | FindBar | ui/find_bar | UI | 查找/替换输入条 | open(replaceMode)/setMatchStatus()；findRequested/replaceAllRequested 等信号 | 无 | MainWindow 持有 |
 | LineNumberArea | ui/line_number_area | UI | 行号区绘制（当前行强调） | paintEvent() | 编辑器 | 编辑器持有 |
-| LogPanel | ui/log_panel | UI | 日志 tail 视图（增量读取/着色/跟随滚动） | appendSystemInfo() | LogService（路径） | MainWindow 持有 |
+| LogPanel | ui/log_panel | UI | 日志 tail（C++ 读文件 + QML 展示，P2a） | appendSystemInfo() | LogService（路径） | MainWindow 持有 |
 | LoginWidget | ui/login_widget | UI | 登录五态控件（未登录/登录中/已登录/会话失效/网络错误） | setLoginState()/setUsername()/showError()；信号 connectRequested/logoutRequested/retryRequested | LeetCodeSessionManager（经 Application 接线） | MainWindow 持有 |
 
 UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / OutputPanel / TestPanel / LoginWidget / ToolchainOverlay / ErrorBanner / StatusBar）：生命周期归 MainWindow，依赖按 6.12.3 连接，不直接构造核心服务。
@@ -1080,7 +1084,7 @@ class ICompletionProvider {
 - 左：ProblemsPanel（搜索框 + 难度筛选 + 刷新按钮 + 题目列表）；
 - 中：CodeEditorView（行号区 + 语法高亮 + 自动补全 + 自动缩进 + 查找替换，见 6.13）；
 - 右：ProblemDetailPanel（题目描述、示例、代码模板预览）；
-- 底部：Output / Test / Submit / Log 四个标签页；OutputPanel 内再分「输出」（运行结果）与「编译」（原始 g++ 输出 + 可点击错误列表，现代 IDE 风格）两个子页；Log 为滚动日志 tail 视图（logs/algoide.log 增量读取、ERROR/WARN 着色、跟随滚动）；
+- 底部：Output / Test / Submit / Log 四个标签页；OutputPanel 内再分「输出」（运行结果）与「编译」（原始 g++ 输出 + 可点击错误列表，现代 IDE 风格）两个子页（P2a：只读区为 QML，自定义输入仍为 QWidget）；Log 为滚动日志 tail 视图（C++ 增量读取 logs/algoide.log，QML ListView 着色/跟随滚动）；
 - 顶部：菜单（编辑：保存/查找/替换；运行：Run/Test/Submit；视图：深色/浅色主题）+ 工具栏（Run / Test / Submit）；
 - 状态栏：光标行列 + 当前标准（左）、网络状态、Toolchain 状态、会话状态（右）。
 

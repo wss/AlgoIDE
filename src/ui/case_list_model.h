@@ -22,6 +22,7 @@ class CaseListModel : public QAbstractListModel {
     EnabledRole,
     SourceRole,
     RunStatusRole,  // RunStatus as int
+    ActualRole,     // 跑测实际输出（无结果为空）
   };
 
   enum class RunStatus {
@@ -42,6 +43,7 @@ class CaseListModel : public QAbstractListModel {
 
   int rowCount(const QModelIndex& parent = QModelIndex()) const override;
   QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
+  QHash<int, QByteArray> roleNames() const override;
 
   const TestCase& caseAt(int row) const;
   TestResult resultForFile(const QString& file) const;

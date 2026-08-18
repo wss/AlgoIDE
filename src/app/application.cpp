@@ -60,6 +60,7 @@
 #include "ui/output_panel.h"
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
+#include "ui/about_dialog.h"
 #include "ui/settings_dialog.h"
 #include "ui/submit_panel.h"
 #include "ui/test_panel.h"
@@ -255,6 +256,8 @@ int Application::run(int argc, char* argv[]) {
                    &alg::ProblemDetailPanel::showDetail);
   QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::problemSelected, &problemService,
                    &alg::ProblemService::openProblem);
+  QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::problemSelected, &window,
+                   [&window](const QString&) { window.setProblemSelected(true); });
   // 题目面板手动刷新（PRD 8.1；审计 H3：手动刷新强制重拉，不走 24h 新鲜缓存短路）
   QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::refreshRequested, &app,
                    [&problemService]() { problemService.refreshList(true); });
@@ -639,6 +642,8 @@ int Application::run(int argc, char* argv[]) {
                    [&](int index) { debuggerService.removeWatch(index); });
   QObject::connect(&debuggerService, &alg::DebuggerService::stateChanged, window.debugPanel(),
                    &alg::DebugPanel::setState);
+  QObject::connect(&debuggerService, &alg::DebuggerService::stateChanged, &window,
+                   &MainWindow::setDebugState);
   QObject::connect(&debuggerService, &alg::DebuggerService::stackChanged, window.debugPanel(),
                    &alg::DebugPanel::setStack);
   QObject::connect(&debuggerService, &alg::DebuggerService::localsChanged, window.debugPanel(),
@@ -658,6 +663,7 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(&debuggerService, &alg::DebuggerService::sessionEnded, &app, [&]() {
     window.editor()->setDebugLine(0);
     window.debugPanel()->setState(alg::DebugState::Idle);
+    window.setDebugState(alg::DebugState::Idle);
   });
   QObject::connect(&debuggerService, &alg::DebuggerService::failed, &app,
                    [&](const QString& message) {
@@ -820,6 +826,10 @@ int Application::run(int argc, char* argv[]) {
   // 设置与日志入口（PRD FR-12 / TDD 6.11）：设置页保存后重载运行时值
   QObject::connect(&window, &MainWindow::settingsRequested, &app, [&]() {
     alg::SettingsDialog dialog(&settings, &window);
+    QObject::connect(&dialog, &alg::SettingsDialog::openLogsRequested, &app, []() {
+      const QString dir = LogService::logDir();
+      if (!dir.isEmpty()) QDesktopServices::openUrl(QUrl::fromLocalFile(dir));
+    });
     QObject::connect(&dialog, &alg::SettingsDialog::settingsSaved, &app, [&]() {
       autosaveTimer.setInterval(settings.autosaveIntervalSec() * 1000);
       problemCache.setListFreshnessMinutes(settings.listFreshnessHours() * 60);
@@ -833,7 +843,7 @@ int Application::run(int argc, char* argv[]) {
             *qapp, settings.themeMode() == QLatin1String("light") ? alg::theme::Mode::Light
                                                                   : alg::theme::Mode::Dark);
       }
-      window.editor()->refreshTheme();
+      window.onThemeApplied();
       applyAppearance();
     });
     dialog.setModal(true);
@@ -851,25 +861,8 @@ int Application::run(int argc, char* argv[]) {
     QDesktopServices::openUrl(QUrl::fromLocalFile(currentWorkspace->path));
   });
   QObject::connect(&window, &MainWindow::aboutRequested, &app, [&window]() {
-    QMessageBox::about(
-        &window, MainWindow::tr("关于 AlgoIDE"),
-        MainWindow::tr(
-            "<b>AlgoIDE %1</b><br>"
-            "安装即用的算法练习 IDE。<br><br>"
-            "许可证：GPL-3.0<br>"
-            "界面：Qt 6.8 LTS<br>"
-            "用户代码由内置 MinGW-w64 在本机编译，提交仍只上传题解源码。")
-            .arg(QString::fromUtf8(ALGOIDE_VERSION_STRING)));
-  });
-  QObject::connect(&window, &MainWindow::licenseRequested, &app, [&window]() {
-    const QString licensePath =
-        QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("LICENSE"));
-    if (QFileInfo::exists(licensePath)) {
-      QDesktopServices::openUrl(QUrl::fromLocalFile(licensePath));
-      return;
-    }
-    QMessageBox::information(&window, MainWindow::tr("许可证"),
-                             MainWindow::tr("AlgoIDE 以 GNU GPL-3.0 发布。安装包根目录含 LICENSE 全文。"));
+    alg::AboutDialog dialog(QString::fromUtf8(ALGOIDE_VERSION_STRING), &window, 0);
+    dialog.exec();
   });
   // 视图菜单主题切换 → 持久化（下次启动生效）
   QObject::connect(&window, &MainWindow::themeChanged, &app,

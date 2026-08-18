@@ -1,5 +1,6 @@
 #include "ui/submit_list_model.h"
 
+#include <QHash>
 #include <utility>
 
 namespace alg {
@@ -40,6 +41,17 @@ QVariant SubmissionListModel::data(const QModelIndex& index, int role) const {
     default:
       return {};
   }
+}
+
+QHash<int, QByteArray> SubmissionListModel::roleNames() const {
+  return {
+      {Qt::DisplayRole, "display"},
+      {RecordIdRole, "recordId"},
+      {StatusRole, "status"},
+      {ProblemIdRole, "problemId"},
+      {SubmittedAtRole, "submittedAt"},
+      {DetailRole, "detail"},
+  };
 }
 
 }  // namespace alg

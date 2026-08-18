@@ -4,27 +4,28 @@
 
 #include "core/debugger_service.h"
 
-class QLabel;
-class QLineEdit;
-class QListView;
-class QPushButton;
+class QQuickWidget;
 
 namespace alg {
 
+class DebugPanelBridge;
 class DebugStackModel;
 class DebugVarModel;
+class QmlTheme;
 
 class DebugPanel : public QWidget {
   Q_OBJECT
 
  public:
   explicit DebugPanel(QWidget* parent = nullptr);
+  ~DebugPanel() override;
 
   void setState(DebugState state);
   void setStack(const QVector<DebugFrame>& frames);
   void setLocals(const QVector<DebugVar>& vars);
   void setWatches(const QVector<DebugVar>& vars);
   void setStatusText(const QString& text);
+  void refreshTheme();
 
  signals:
   void startRequested();
@@ -40,22 +41,14 @@ class DebugPanel : public QWidget {
 
  private:
   void refreshButtons(DebugState state);
+  void setupQuickView();
 
-  QLabel* status_ = nullptr;
-  QPushButton* startBtn_ = nullptr;
-  QPushButton* contBtn_ = nullptr;
-  QPushButton* pauseBtn_ = nullptr;
-  QPushButton* stopBtn_ = nullptr;
-  QPushButton* overBtn_ = nullptr;
-  QPushButton* intoBtn_ = nullptr;
-  QPushButton* outBtn_ = nullptr;
-  QListView* stackView_ = nullptr;
-  QListView* localsView_ = nullptr;
-  QListView* watchView_ = nullptr;
-  QLineEdit* watchEdit_ = nullptr;
+  QQuickWidget* quickView_ = nullptr;
+  DebugPanelBridge* debugBridge_ = nullptr;
   DebugStackModel* stackModel_ = nullptr;
   DebugVarModel* localsModel_ = nullptr;
   DebugVarModel* watchModel_ = nullptr;
+  QmlTheme* qmlTheme_ = nullptr;
 };
 
 }  // namespace alg
