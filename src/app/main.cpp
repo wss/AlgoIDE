@@ -11,7 +11,8 @@
 // 已有父控制台则挂接，否则分配新窗口。输出码页设为 UTF-8，避免中文乱码。
 static void attachDevConsole() {
 #ifdef Q_OS_WIN
-  if (AttachConsole(ATTACH_PARENT_PROCESS) || AllocConsole()) {
+  // 仅从已有父控制台挂接；双击/安装器启动时不分配新控制台窗口。
+  if (AttachConsole(ATTACH_PARENT_PROCESS)) {
     FILE* fp = nullptr;
     freopen_s(&fp, "CONOUT$", "w", stdout);
     freopen_s(&fp, "CONOUT$", "w", stderr);

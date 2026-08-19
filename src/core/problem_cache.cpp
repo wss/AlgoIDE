@@ -86,6 +86,9 @@ bool ProblemCache::putList(const QVector<Problem>& problems) {
   if (!store_ || !store_->isOpen()) return false;
   if (problems.isEmpty()) return true;
 
+  // 批量写入（~4400 行）开启事务，避免 UI 线程卡顿（~10000 次 stmt）。
+  if (!store_->database().transaction()) return false;
+
   QSqlQuery query(store_->database());
   query.prepare(
       QStringLiteral("INSERT INTO problem_cache"
@@ -113,9 +116,11 @@ bool ProblemCache::putList(const QVector<Problem>& problems) {
     query.addBindValue(now);
     if (!query.exec()) {
       LOG_WARN("problem_cache upsert failed: {}", query.lastError().text().toStdString());
+      store_->database().rollback();
       return false;
     }
   }
+  if (!store_->database().commit()) return false;
   return setSettingValue(store_, QString::fromUtf8(kListFetchedAtKey), now);
 }
 
@@ -213,6 +218,10 @@ ProblemDetail ProblemCache::detail(const QString& titleSlug) const {
   // 详情行 status 回填（列表行写入后可见；详情行若无 status 则为空）。
   d.status = query.value(12).toString();
   return d;
+}
+
+QString ProblemCache::dbPath() const {
+  return store_ ? store_->path() : QString();
 }
 
 bool ProblemCache::hasDetail(const QString& titleSlug) const {

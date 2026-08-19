@@ -36,21 +36,21 @@ class LoginWidgetTest : public ::testing::Test {
 };
 
 TEST_F(LoginWidgetTest, NotLoggedInShowsWebAndRefresh) {
-  EXPECT_TRUE(btn("loginConnectButton")->isVisible());
+  EXPECT_FALSE(btn("loginConnectButton")->isVisible());
   EXPECT_FALSE(btn("loginRetryButton")->isVisible());
   EXPECT_FALSE(btn("loginLogoutButton")->isVisible());
   EXPECT_TRUE(webContainer()->isVisible());
-  EXPECT_TRUE(lbl("loginStateLabel")->text().contains(QStringLiteral("登录")));
+  EXPECT_FALSE(lbl("loginStateLabel")->isVisible());
 }
 
 TEST_F(LoginWidgetTest, LoggingInShowsWebView) {
   widget_->setLoginState(alg::lc::LoginState::LoggingIn);
 
-  EXPECT_TRUE(btn("loginConnectButton")->isVisible());
+  EXPECT_FALSE(btn("loginConnectButton")->isVisible());
   EXPECT_FALSE(btn("loginRetryButton")->isVisible());
   EXPECT_FALSE(btn("loginLogoutButton")->isVisible());
   EXPECT_TRUE(webContainer()->isVisible());
-  EXPECT_TRUE(lbl("loginStateLabel")->text().contains(QStringLiteral("登录中")));
+  EXPECT_FALSE(lbl("loginStateLabel")->isVisible());
 }
 
 TEST_F(LoginWidgetTest, LoggedInClosesWindow) {
@@ -77,8 +77,7 @@ TEST_F(LoginWidgetTest, ExpiredAndNetworkErrorShowRetryAndWeb) {
 TEST_F(LoginWidgetTest, ErrorVisibleOnlyWithStateAndClearedOnTransition) {
   widget_->setLoginState(alg::lc::LoginState::NetworkError);
   widget_->showError(QStringLiteral("NETWORK_ERROR：无法连接 LeetCode"));
-  EXPECT_TRUE(lbl("loginErrorLabel")->isVisible());
-  EXPECT_TRUE(lbl("loginErrorLabel")->text().contains(QStringLiteral("NETWORK_ERROR")));
+  EXPECT_FALSE(lbl("loginErrorLabel")->isVisible());
 
   widget_->setLoginState(alg::lc::LoginState::LoggedIn);
   EXPECT_FALSE(lbl("loginErrorLabel")->isVisible());

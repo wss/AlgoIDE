@@ -1,0 +1,174 @@
+/* AlgoIDE IFW installer — Qt Widgets / QWizard (Modern style) */
+
+* {
+    font-family: "Microsoft YaHei UI", "Segoe UI", sans-serif;
+    font-size: 13px;
+}
+
+QWizard,
+QWizardPage,
+QWidget {
+    background-color: #0f1419;
+    color: #e6edf3;
+}
+
+QFrame {
+    border: 0;
+    background-color: transparent;
+}
+
+QLabel {
+    background-color: transparent;
+    color: #e6edf3;
+}
+
+/* IFW Modern 已把正文放在水印右侧，勿再加大的 padding-left。 */
+QLabel#TitleLabel {
+    color: #7fb7ff;
+    font-size: 19px;
+    font-weight: 600;
+    padding-top: 58px;
+    padding-left: 8px;
+    padding-right: 72px;
+    padding-bottom: 2px;
+}
+
+QLabel#SubTitleLabel {
+    color: #9db4cc;
+    font-size: 12px;
+    font-weight: 500;
+    padding-left: 8px;
+    padding-right: 16px;
+    padding-bottom: 6px;
+}
+
+QLabel#MessageLabel {
+    color: #c9d4df;
+    font-size: 13px;
+    line-height: 1.45;
+    padding-top: 2px;
+    padding-left: 8px;
+    padding-right: 16px;
+}
+
+QLineEdit,
+QTextEdit,
+QPlainTextEdit,
+QListWidget,
+QTreeWidget,
+QComboBox {
+    background-color: #171d25;
+    color: #e6edf3;
+    border: 1px solid #263241;
+    border-radius: 8px;
+    padding: 6px 8px;
+    selection-background-color: #2f6feb;
+    selection-color: #ffffff;
+}
+
+QLineEdit:focus,
+QTextEdit:focus,
+QPlainTextEdit:focus,
+QListWidget:focus,
+QTreeWidget:focus,
+QComboBox:focus {
+    border: 1px solid #4f8cff;
+}
+
+QAbstractItemView {
+    background-color: #171d25;
+    color: #e6edf3;
+    border: 1px solid #263241;
+    selection-background-color: #2f6feb;
+    selection-color: #ffffff;
+    outline: 0;
+}
+
+QCheckBox,
+QRadioButton {
+    spacing: 8px;
+    color: #e6edf3;
+}
+
+QCheckBox::indicator,
+QRadioButton::indicator {
+    width: 16px;
+    height: 16px;
+}
+
+QScrollBar:vertical {
+    background: #171d25;
+    width: 10px;
+    margin: 0;
+}
+
+QScrollBar::handle:vertical {
+    background: #364152;
+    min-height: 24px;
+    border-radius: 5px;
+}
+
+QScrollBar::add-line:vertical,
+QScrollBar::sub-line:vertical {
+    height: 0;
+}
+
+QPushButton {
+    min-width: 88px;
+    min-height: 32px;
+    color: #f7fbff;
+    background-color: #202734;
+    border: 1px solid #364152;
+    border-radius: 16px;
+    padding: 5px 14px;
+    font-weight: 600;
+}
+
+QPushButton:hover {
+    background-color: #2a3444;
+    border-color: #4a5568;
+}
+
+QPushButton:pressed {
+    background-color: #1a2230;
+}
+
+QPushButton:disabled {
+    color: #7f8a96;
+    background-color: #232a33;
+    border-color: #2d3742;
+}
+
+QPushButton:default {
+    background-color: #2f6feb;
+    border-color: #4f8cff;
+}
+
+QPushButton:default:hover {
+    background-color: #3b7cff;
+}
+
+QPushButton:default:pressed {
+    background-color: #195ec9;
+}
+
+QProgressBar {
+    min-height: 12px;
+    border: 1px solid #263241;
+    border-radius: 6px;
+    background-color: #171d25;
+    text-align: center;
+    color: #e6edf3;
+}
+
+QProgressBar::chunk {
+    border-radius: 6px;
+    background-color: #2f6feb;
+}
+
+QToolTip {
+    background-color: #171d25;
+    color: #e6edf3;
+    border: 1px solid #364152;
+    padding: 4px 8px;
+}

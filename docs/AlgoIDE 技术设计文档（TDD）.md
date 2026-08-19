@@ -1,6 +1,6 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V1.14（草案）  
+**文档版本：** V1.15（草案）  
 **关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.7（正式版）  
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
@@ -9,6 +9,7 @@
 
 | 版本 | 日期 | 修订说明 |
 |---|---|---|
+| V1.15 | 2026-08-19 | 打包与本地持久化收口：QML 打包继续沿 `windeployqt --qmldir qml` 路径；SQLite 默认库路径改为 `algoide.exe` 同目录 `algoide.db`，便于安装版/便携版统一迁移与排障。 |
 | V1.14 | 2026-08-18 | QML P2a：底栏 Output/Log 只读换壳（`OutputPane.qml` / `LogView.qml` + `OutputTextModel` / `LogLineModel`）；自定义输入与 Test/Submit/Debug 仍为 QWidget。 |
 | V1.13 | 2026-08-17 | QML P0：题目列表经 QQuickWidget 绑 ProblemFilterModel；`QmlTheme` / `ProblemListBridge`；ADR-11 与规格确认「换壳允许、核心不热卸载」。 |
 | V1.12 | 2026-08-16 | 日志：文件 UTF-8；控制台 sink 与 AllocConsole 仅 Debug，并设 CP_UTF8 避免中文乱码。Debugger/QML：规格草案（GDB/MI V0.2、QML 绑现有 MVD），ADR-11 修订为允许 QML 壳、禁止核心热卸载。 |
@@ -1213,7 +1214,7 @@ CREATE TABLE IF NOT EXISTS submission (
 - 用例的权威存储是 `workspace/tests/` 文件（`case_NNN.{in,out,meta.json}`，meta.json 存 `source/enabled`），`test_case` 表用于 UI 索引与自定义用例管理；
 - 停用用例 = 文件改名 `case_NNN.in.disabled`（驱动批量扫描只认 `*.in`，见 6.4.2）；`test_case` 表行在保存/删除/启停时同步 upsert/delete（M3）；
 - `problem_cache.examples_json` 是自动导入示例用例的数据源（M3 起为 `[{"input","output"}]`，v1 纯输入字符串数组兼容）；
-- 数据库文件位于用户数据目录：`%APPDATA%/AlgoIDE/algoide.db`（便携版位于应用目录 `data/`）。
+- 数据库文件位于应用目录：`<exe>/algoide.db`。
 
 ## 8.3 metadata.json
 

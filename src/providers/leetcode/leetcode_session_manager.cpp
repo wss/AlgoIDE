@@ -7,6 +7,8 @@
 #include <QWebEngineCookieStore>
 #include <QWebEnginePage>
 #include <QWebEngineProfile>
+#include <QWebEngineScript>
+#include <QWebEngineScriptCollection>
 #include <QWebEngineSettings>
 #include <QWebEngineView>
 #include <QWidget>
@@ -22,6 +24,237 @@ namespace alg::lc {
 namespace {
 
 constexpr int kValidationDebounceMs = 800;
+
+QString loginPageTrimScript() {
+  return QString::fromUtf8(R"JS(
+(() => {
+  if (window.__algoideLoginTrimInstalled) return;
+  window.__algoideLoginTrimInstalled = true;
+
+  const loginPathOk = () => location.pathname.includes('/accounts/login');
+  let trimRuns = 0;
+  const MAX_TRIM_RUNS = 3;
+
+  const anchorTexts = [
+    '输入手机号', '输入验证码', '验证码', '短信',
+    '帐号密码登录', '已有美国站帐号', '扫码登录更便捷', '登录 / 注册'
+  ];
+
+  function textOf(el) {
+    return (el.textContent || '').replace(/\s+/g, '');
+  }
+
+  function classText(el) {
+    const cls = el.className;
+    if (typeof cls === 'string') return cls.toLowerCase();
+    if (cls && cls.baseVal) return String(cls.baseVal).toLowerCase();
+    return '';
+  }
+
+  function isVisible(el) {
+    if (!el) return false;
+    const s = getComputedStyle(el);
+    return s.display !== 'none' && s.visibility !== 'hidden' && parseFloat(s.opacity) > 0.01;
+  }
+
+  function isAnchor(el) {
+    const ph = (el.getAttribute?.('placeholder') || '').replace(/\s+/g, '');
+    if (/输入手机号|验证码|短信|密码/.test(ph)) return true;
+    const t = textOf(el);
+    return anchorTexts.some(a => t.includes(a.replace(/\s+/g, '')));
+  }
+
+  function countAnchorMatchesInSubtree(el) {
+    let count = 0;
+    for (const a of anchorTexts) {
+      if (textOf(el).includes(a.replace(/\s+/g, ''))) count++;
+    }
+    if (el.querySelector?.('input[placeholder*="验证码" i], input[placeholder*="手机" i]')) count += 3;
+    return count;
+  }
+
+  function locateCard() {
+    const anchors = Array.from(document.querySelectorAll('input,button,a,div,span,section,form'))
+      .filter(isAnchor);
+    if (!anchors.length) return null;
+
+    let best = null;
+    let bestScore = -1;
+    for (const anchor of anchors) {
+      let node = anchor;
+      while (node && node !== document.body) {
+        const rect = node.getBoundingClientRect();
+        const sizeOk = rect.width >= 280 && rect.width <= 680 && rect.height >= 240 && rect.height <= 980;
+        if (sizeOk) {
+          const matches = countAnchorMatchesInSubtree(node);
+          const score = matches * 1000 - Math.abs(rect.width - 420) - Math.abs(rect.height - 680);
+          if (score > bestScore) {
+            best = node;
+            bestScore = score;
+          }
+        }
+        node = node.parentElement;
+      }
+    }
+    return best;
+  }
+
+  function isLiveCaptcha(el) {
+    if (!el || !isVisible(el)) return false;
+    return !!el.querySelector?.(
+      'iframe[src*="captcha" i], iframe[src*="geetest" i], iframe[src*="aliyun" i],'
+      + 'canvas, [class*="nc-container" i], [class*="slider" i], [class*="geetest" i]');
+  }
+
+  function isCaptchaPopup(el) {
+    if (!el || el.nodeType !== 1) return false;
+    const idClass = ((el.id || '') + ' ' + classText(el)).toLowerCase();
+    if (/captcha|geetest|aliyun|awsc|nc-container|nc_|nocaptcha|smarter/.test(idClass)) return true;
+    if (el.tagName === 'IFRAME') {
+      const src = (el.getAttribute('src') || '').toLowerCase();
+      if (/captcha|geetest|aliyun|nocaptcha|awsc|verify|slide/.test(src)) return true;
+    }
+    const role = (el.getAttribute('role') || '').toLowerCase();
+    if (role === 'dialog' || role === 'alertdialog') return isLiveCaptcha(el);
+    return isLiveCaptcha(el);
+  }
+
+  function shouldHideBodyChild(el, card, rootChild) {
+    if (el === rootChild) return false;
+    if (card && (el.contains(card) || el === card)) return false;
+    if (isCaptchaPopup(el)) return false;
+    return true;
+  }
+
+  function dismissStaleMasks(card) {
+    const selectors = '[class*="mask" i], [class*="overlay" i], [class*="modal" i], [class*="popup" i]';
+    document.querySelectorAll(selectors).forEach(el => {
+      if (card && card.contains(el)) return;
+      if (!isVisible(el)) return;
+      if (isLiveCaptcha(el)) return;
+      const rect = el.getBoundingClientRect();
+      const covers = rect.width >= window.innerWidth * 0.7 && rect.height >= window.innerHeight * 0.5;
+      if (!covers) return;
+      const hasInput = el.querySelector('input:not([type=hidden]), textarea');
+      if (hasInput) return;
+      el.style.display = 'none';
+      el.style.pointerEvents = 'none';
+    });
+    document.querySelectorAll('body > div').forEach(el => {
+      if (card && (el.contains(card) || el === card)) return;
+      if (!isVisible(el)) return;
+      if (isLiveCaptcha(el)) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < window.innerWidth * 0.85 || rect.height < window.innerHeight * 0.85) return;
+      if (el.querySelector('input:not([type=hidden]), textarea, iframe, canvas')) return;
+      el.style.display = 'none';
+      el.style.pointerEvents = 'none';
+    });
+  }
+
+  function ensureLoginInteractive(card) {
+    if (!card) return;
+    card.style.pointerEvents = 'auto';
+    card.style.position = 'relative';
+    card.style.zIndex = '2';
+    card.querySelectorAll('input, textarea, button, a, label, [role="button"], [contenteditable="true"]')
+      .forEach(el => {
+        el.style.pointerEvents = 'auto';
+        let p = el.parentElement;
+        while (p && p !== card) {
+          if (getComputedStyle(p).pointerEvents === 'none') p.style.pointerEvents = 'auto';
+          p = p.parentElement;
+        }
+      });
+  }
+
+  function injectChromeCss() {
+    if (document.getElementById('algoide-login-chrome-css')) return;
+    const style = document.createElement('style');
+    style.id = 'algoide-login-chrome-css';
+    style.textContent = 'header, footer, nav[role="navigation"] { display: none !important; }';
+    document.head.appendChild(style);
+  }
+
+  function applyTrim() {
+    if (!loginPathOk()) return;
+    if (trimRuns >= MAX_TRIM_RUNS) return;
+
+    const card = locateCard();
+    if (!card) return;
+    trimRuns++;
+
+    injectChromeCss();
+    dismissStaleMasks(card);
+
+    const rootChild = Array.from(document.body.children).find(el => el.contains(card)) || card;
+    Array.from(document.body.children).forEach(el => {
+      if (shouldHideBodyChild(el, card, rootChild)) el.style.display = 'none';
+    });
+
+    document.documentElement.style.overflow = 'auto';
+    document.body.style.overflow = 'auto';
+    document.body.style.margin = '0';
+    document.body.style.background = '#111315';
+    document.body.style.minHeight = '100vh';
+    document.body.style.pointerEvents = 'auto';
+
+    rootChild.style.display = 'flex';
+    rootChild.style.alignItems = 'flex-start';
+    rootChild.style.justifyContent = 'center';
+    rootChild.style.minHeight = '100vh';
+    rootChild.style.width = '100%';
+    rootChild.style.padding = '16px';
+    rootChild.style.boxSizing = 'border-box';
+    rootChild.style.background = '#111315';
+    rootChild.style.pointerEvents = 'auto';
+
+    card.style.margin = '0 auto';
+    card.style.maxWidth = '440px';
+    card.style.width = '100%';
+    card.style.transform = 'none';
+
+    ensureLoginInteractive(card);
+    dismissStaleMasks(card);
+  }
+
+  function onUserInteract() {
+    const card = locateCard();
+    dismissStaleMasks(card);
+    ensureLoginInteractive(card);
+  }
+
+  let trimTimer = null;
+  const scheduleTrim = () => {
+    if (trimRuns >= MAX_TRIM_RUNS) return;
+    clearTimeout(trimTimer);
+    trimTimer = setTimeout(applyTrim, 500);
+  };
+
+  applyTrim();
+  setTimeout(applyTrim, 800);
+
+  const observer = new MutationObserver((mutations) => {
+    for (const m of mutations) {
+      if (m.target !== document.body) continue;
+      for (const n of m.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        const idClass = classText(n);
+        if (/captcha|mask|overlay|modal|popup|geetest|aliyun/.test(idClass)) {
+          scheduleTrim();
+          return;
+        }
+      }
+    }
+  });
+  observer.observe(document.body, { childList: true, subtree: false });
+
+  document.addEventListener('focusin', onUserInteract, true);
+  document.addEventListener('mousedown', onUserInteract, true);
+  window.addEventListener('resize', scheduleTrim, { passive: true });
+})();
+)JS");
+}
 
 // 审计 C#13：登录页导航域名白名单——仅允许 leetcode.cn / leetcode.com（含子域）与
 // about:/data: 内部页面；拒绝离开官方站点的导航（防钓鱼/离域跳转）。
@@ -108,9 +341,17 @@ QWebEngineProfile* LeetCodeSessionManager::ensureWebEngine() {
     settings->setAttribute(QWebEngineSettings::FullScreenSupportEnabled, false);
     settings->setAttribute(QWebEngineSettings::PlaybackRequiresUserGesture, true);
     settings->setAttribute(QWebEngineSettings::JavascriptCanOpenWindows, false);
-    settings->setAttribute(QWebEngineSettings::DnsPrefetchEnabled, true);
-    settings->setAttribute(QWebEngineSettings::Accelerated2dCanvasEnabled, true);
-    settings->setAttribute(QWebEngineSettings::WebGLEnabled, true);
+    settings->setAttribute(QWebEngineSettings::DnsPrefetchEnabled, false);
+    settings->setAttribute(QWebEngineSettings::Accelerated2dCanvasEnabled, false);
+    settings->setAttribute(QWebEngineSettings::WebGLEnabled, false);
+
+    QWebEngineScript script;
+    script.setName(QStringLiteral("algoide_login_trim"));
+    script.setInjectionPoint(QWebEngineScript::DocumentReady);
+    script.setRunsOnSubFrames(false);
+    script.setWorldId(QWebEngineScript::MainWorld);
+    script.setSourceCode(loginPageTrimScript());
+    profile_->scripts()->insert(script);
 
     QWebEngineCookieStore* store = profile_->cookieStore();
     connect(store, &QWebEngineCookieStore::cookieAdded, this,
@@ -128,6 +369,7 @@ QWebEngineProfile* LeetCodeSessionManager::ensureWebEngine() {
   // 否则页面 Cookie 落入默认存储，cookieAdded 事件永远收不到（登录判定失效）
   view_->setPage(new LoginPage(profile_, view_));  // 审计 C#13：导航域名白名单
   view_->setAttribute(Qt::WA_OpaquePaintEvent, true);
+  view_->setZoomFactor(1.0);
   layout->addWidget(view_, 1);
   LOG_INFO("[LeetCode] WebEngine created (off-the-record profile, tuned settings)");
   return profile_;

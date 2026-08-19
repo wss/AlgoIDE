@@ -22,6 +22,9 @@ class ErrorBanner : public QFrame {
   // 兼容旧调用：等同 showToast（网络重试已迁至账号下拉）
   void showError(const QString& message, int durationMs = 2600);
 
+  // 主题切换后刷新气泡配色（避免白色主题下文字/边框对比度错误）
+  void refreshTheme();
+
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
 
@@ -30,6 +33,7 @@ class ErrorBanner : public QFrame {
   void reposition();
   void startFadeOut();
 
+  QLabel* iconLabel_ = nullptr;
   QLabel* messageLabel_ = nullptr;
   QGraphicsOpacityEffect* opacity_ = nullptr;
   QPropertyAnimation* fade_ = nullptr;

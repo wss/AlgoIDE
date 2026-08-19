@@ -16,6 +16,8 @@ class ProblemCache {
   explicit ProblemCache(SqliteStore* store);
 
   QVector<Problem> list() const;
+  // 供上层在后台线程写缓存时使用（同一 sqlite 文件，给每个线程独立连接）。
+  QString dbPath() const;
   bool putList(const QVector<Problem>& problems);
   // 缓存中的题目行数（空库判定 / 首次全量拉取）。
   int problemCount() const;

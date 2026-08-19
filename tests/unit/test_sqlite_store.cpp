@@ -1,3 +1,5 @@
+#include <QCoreApplication>
+#include <QDir>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QTemporaryDir>
@@ -37,10 +39,49 @@ TEST(SqliteStoreTest, OpenCreatesSchemaAndPersists) {
   EXPECT_EQ(query.value(0).toString(), "v");
 }
 
-TEST(SqliteStoreTest, DefaultPathUsesAppData) {
+TEST(SqliteStoreTest, DefaultPathUsesApplicationDir) {
   const QString path = alg::SqliteStore::defaultPath();
   EXPECT_FALSE(path.isEmpty());
   EXPECT_TRUE(path.endsWith("algoide.db"));
+  EXPECT_EQ(path, QDir(QCoreApplication::applicationDirPath()).filePath("algoide.db"));
+}
+
+TEST(SqliteStoreTest, OpenMigratesLegacyAppDataDatabase) {
+  QTemporaryDir appDataDir;
+  QTemporaryDir targetDir;
+  ASSERT_TRUE(appDataDir.isValid());
+  ASSERT_TRUE(targetDir.isValid());
+
+  const QByteArray oldAppData = qgetenv("APPDATA");
+  struct AppDataGuard {
+    QByteArray value;
+    ~AppDataGuard() {
+      if (value.isEmpty())
+        qunsetenv("APPDATA");
+      else
+        qputenv("APPDATA", value);
+    }
+  } guard{oldAppData};
+  qputenv("APPDATA", appDataDir.path().toUtf8());
+
+  const QString legacyDir = QDir(appDataDir.path()).filePath("AlgoIDE");
+  ASSERT_TRUE(QDir().mkpath(legacyDir));
+  const QString legacyPath = QDir(legacyDir).filePath("algoide.db");
+  {
+    alg::SqliteStore seed;
+    ASSERT_TRUE(seed.open(legacyPath));
+    ASSERT_TRUE(seed.exec("INSERT INTO settings(key, value) VALUES('legacy', 'copied')"));
+  }
+
+  const QString migratedPath = QDir(targetDir.path()).filePath("algoide.db");
+  alg::SqliteStore migrated;
+  ASSERT_TRUE(migrated.open(migratedPath));
+  EXPECT_TRUE(QFileInfo::exists(migratedPath));
+
+  QSqlQuery query(migrated.database());
+  ASSERT_TRUE(query.exec("SELECT value FROM settings WHERE key='legacy'"));
+  ASSERT_TRUE(query.next());
+  EXPECT_EQ(query.value(0).toString(), "copied");
 }
 
 TEST(SqliteStoreTest, RejectInvalidPath) {

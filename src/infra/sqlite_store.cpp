@@ -1,6 +1,9 @@
 #include "infra/sqlite_store.h"
 
+#include <QCoreApplication>
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QSqlDatabase>
 #include <QSqlError>
 #include <QSqlQuery>
@@ -11,6 +14,27 @@
 namespace alg {
 
 namespace {
+
+QString legacyDefaultPath() {
+  const QString appData = qEnvironmentVariable("APPDATA");
+  if (!appData.isEmpty()) return QDir(appData).filePath(QStringLiteral("AlgoIDE/algoide.db"));
+  return QDir::home().filePath(QStringLiteral(".algoide/algoide.db"));
+}
+
+void tryMigrateLegacyDb(const QString& path) {
+  if (QFile::exists(path)) return;
+  if (QFileInfo(path).fileName() != QStringLiteral("algoide.db")) return;
+  const QString legacyPath = legacyDefaultPath();
+  if (legacyPath == path || !QFile::exists(legacyPath)) return;
+  const QFileInfo targetInfo(path);
+  QDir().mkpath(targetInfo.absolutePath());
+  if (QFile::copy(legacyPath, path)) {
+    LOG_INFO("migrated legacy sqlite db: {} -> {}", legacyPath.toStdString(), path.toStdString());
+  } else {
+    LOG_WARN("failed to migrate legacy sqlite db: {} -> {}", legacyPath.toStdString(),
+             path.toStdString());
+  }
+}
 
 // TDD 8.2 SQLite Schema；problem_cache 在基线之上增补两个列，
 // 用于离线完整展示题目（中文描述 / 代码模板），见 TDD 修订记录。
@@ -80,15 +104,16 @@ SqliteStore::~SqliteStore() {
 }
 
 QString SqliteStore::defaultPath() {
-  const QString appData = qEnvironmentVariable("APPDATA");
-  if (!appData.isEmpty()) return QDir(appData).filePath(QStringLiteral("AlgoIDE/algoide.db"));
-  return QDir::home().filePath(QStringLiteral(".algoide/algoide.db"));
+  const QString appDir = QCoreApplication::applicationDirPath();
+  if (!appDir.isEmpty()) return QDir(appDir).filePath(QStringLiteral("algoide.db"));
+  return QDir::current().filePath(QStringLiteral("algoide.db"));
 }
 
 bool SqliteStore::open(const QString& path) {
   if (open_) return true;
   path_ = path;
   connectionName_ = QStringLiteral("algoide_") + QUuid::createUuid().toString(QUuid::WithoutBraces);
+  tryMigrateLegacyDb(path);
 
   const auto closeAndForget = [this]() {
     if (!connectionName_.isEmpty()) {

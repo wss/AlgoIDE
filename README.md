@@ -27,12 +27,13 @@ An install-and-go native Windows IDE for algorithm practice: sign in to LeetCode
 
 | 项 | 选型 |
 |---|---|
-| 应用语言 / GUI | C++20 / Qt 6.8 LTS（Widgets + WebEngine） |
+| 应用语言 / GUI | C++20 / Qt 6.8 LTS（Widgets + WebEngine + QQuickWidget/QML） |
 | 用户代码 | C++17（与 LeetCode 判题环境对齐） |
 | 构建 | CMake ≥ 3.20 + Ninja |
 | 应用编译器 | **MSVC 2022**（Windows 上 Qt WebEngine 仅提供 MSVC 预编译库） |
 | 用户代码工具链 | 内置 / 本机 MinGW-w64（g++、gdb） |
-| 存储 | SQLite（题目缓存、会话、设置、提交记录） |
+| UI / 主题 | QSS + palette（深/浅主题；QML 控件复用同一色板） |
+| 存储 | SQLite（题目缓存、会话、设置、提交记录；会话 Cookie DPAPI 加密落库） |
 | 测试 / 日志 | GoogleTest / spdlog（见 [`third_party/`](third_party/README.md)，可跳转上游仓库） |
 | 协议 | GPL-3.0 |
 
@@ -91,7 +92,7 @@ ctest --test-dir build --output-on-failure
 
 产物：`build/algoide.exe`。日常开发版本串为 `x.y.z-dev`；发版加 `-DALGOIDE_RELEASE=ON`。
 
-打包（ZIP；本机有 Qt IFW 时可出安装向导）：
+打包（ZIP +（可选）Qt IFW 安装向导；同时部署 QML 依赖，`windeployqt` 使用 `--qmldir qml`）：
 
 ```powershell
 cmake --build build --target package

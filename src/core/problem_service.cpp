@@ -170,15 +170,14 @@ void ProblemService::fetchListInternal() {
     listWatcher_ = new QFutureWatcher<ProblemListFetchResult>(this);
     connect(listWatcher_, &QFutureWatcher<ProblemListFetchResult>::finished, this, [this]() {
       listRequestInFlight_ = false;
-      const ProblemListFetchResult result = listWatcher_->result();
+      ProblemListFetchResult result = listWatcher_->result();
       // complete=true 才覆盖写缓存（H2：不完整结果不覆盖既有全量缓存）。
       if (result.complete) {
+        // 避免在 UI 线程重复读库一次：完整拉满时直接用 result 发 UI，
+        // 同时再写缓存（putList 已加事务，减少卡顿）。
         if (cache_) cache_->putList(result.problems);
-        if (cache_)
-          emitCachedList();
-        else
-          emit listReady(
-              ProblemListPage{static_cast<int>(result.problems.size()), result.problems});
+        emit listReady(
+            ProblemListPage{static_cast<int>(result.problems.size()), result.problems});
         return;
       }
       // 不完整但有部分结果：展示部分结果 + 提示网络失败；

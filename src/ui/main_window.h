@@ -139,7 +139,6 @@ class MainWindow : public QMainWindow {
   QSplitter* verticalSplitter_ = nullptr;
   QTabWidget* bottomTabs_ = nullptr;
   bool suppressBottomFocusOnTabChange_ = false;
-  QToolButton* accountButton_ = nullptr;
   QAction* loginAction_ = nullptr;
   QAction* logoutAction_ = nullptr;
   QAction* profileAction_ = nullptr;
@@ -162,6 +161,9 @@ class MainWindow : public QMainWindow {
   QAction* findAction_ = nullptr;
   QAction* replaceAction_ = nullptr;
   QLabel* manualModeBanner_ = nullptr;
+  QWidget* accountChip_ = nullptr;
+  QLabel* accountToolbarAvatar_ = nullptr;
+  QMenu* accountMenu_ = nullptr;
   QLabel* accountMenuNameLabel_ = nullptr;
   QLabel* accountMenuHintLabel_ = nullptr;
   QLabel* accountMenuAvatarLabel_ = nullptr;
@@ -171,6 +173,7 @@ class MainWindow : public QMainWindow {
   QString accountUserSlug_;
   QPixmap accountAvatar_;
   bool accountOffline_ = false;
+  bool accountNetworkError_ = false;
   bool hasProblem_ = false;
   bool loggedIn_ = false;
   bool busy_ = false;

@@ -178,23 +178,20 @@ QToolButton#primaryToolButton:disabled {
     font-weight: 700;
 }
 
-QToolButton#accountToolButton {
-    border: none;
-    border-radius: 16px;
-    padding: 0;
-    margin: 4px 8px;
-    min-width: 32px;
-    max-width: 32px;
-    min-height: 32px;
-    max-height: 32px;
+QWidget#accountToolButton {
+    background: transparent;
+    margin: 0 8px;
+    min-width: 38px;
+    max-width: 38px;
+    min-height: 38px;
+    max-height: 38px;
+}
+
+QWidget#accountToolButton:hover {
     background: transparent;
 }
 
-QToolButton#accountToolButton:hover {
-    background: transparent;
-}
-
-QToolButton#accountToolButton[networkError="true"] {
+QWidget#accountToolButton[networkError="true"] {
     background: transparent;
 }
 
@@ -506,9 +503,12 @@ QFrame#loginWebFrame {
     border-radius: 0px;
 }
 
-QFrame#errorBanner {
-    background-color: #1C1414;
-    border-bottom: 1px solid #3A2222;
+QLabel#manualModeBanner {
+    background-color: #1A1A1A;
+    color: #E3B341;
+    border: 1px solid #262626;
+    padding: 6px 10px;
+    border-radius: 4px;
 }
 
 /* ---- 编辑器组件（M4：补全菜单 / 查找条 / 日志视图） ---- */

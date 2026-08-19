@@ -30,6 +30,7 @@ if(WIN32 AND TARGET Qt6::windeployqt)
   install(CODE "
     execute_process(COMMAND \"$<TARGET_FILE:Qt6::windeployqt>\"
       --no-translations --no-system-d3d-compiler
+      --qmldir \"${CMAKE_CURRENT_SOURCE_DIR}/qml\"
       \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/algoide.exe\")
   " COMPONENT App)
 endif()
@@ -63,10 +64,18 @@ endif()
 set(CPACK_PACKAGE_NAME "AlgoIDE")
 set(CPACK_PACKAGE_VENDOR "AlgoIDE")
 set(CPACK_PACKAGE_VERSION "${PROJECT_VERSION}")
-set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "安装即用的算法练习 IDE（V0.1 MVP）")
-set(CPACK_PACKAGE_INSTALL_DIRECTORY "AlgoIDE")
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+    "AlgoIDE Preview：登录题库、选择题目、编写 C++17、运行测试、提交判题与调试，一站式完成刷题流程。")
+set(CPACK_PACKAGE_INSTALL_DIRECTORY "AlgoIDE Preview")
 set(CPACK_PACKAGE_FILE_NAME "AlgoIDE-${PROJECT_VERSION}-win64")
 set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+set(ALGOIDE_IFW_ASSET_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake/ifw-assets")
+set(ALGOIDE_IFW_BANNER "${ALGOIDE_IFW_ASSET_DIR}/banner.png")
+set(ALGOIDE_IFW_LOGO "${ALGOIDE_IFW_ASSET_DIR}/logo.png")
+set(ALGOIDE_IFW_WATERMARK "${ALGOIDE_IFW_ASSET_DIR}/watermark.png")
+set(ALGOIDE_IFW_WINDOW_ICON "${ALGOIDE_IFW_ASSET_DIR}/window_icon.png")
+set(ALGOIDE_IFW_STYLE_SHEET "${ALGOIDE_IFW_ASSET_DIR}/installer.qss")
+set(ALGOIDE_IFW_CONTROL_SCRIPT "${ALGOIDE_IFW_ASSET_DIR}/controller.qs")
 set(CPACK_ARCHIVE_COMPONENT_INSTALL OFF)
 if(_algoide_has_toolchain)
   set(CPACK_COMPONENTS_ALL App Toolchain)
@@ -91,10 +100,37 @@ if(ALGOIDE_BINARYCREATOR)
   list(INSERT CPACK_GENERATOR 0 IFW)
   get_filename_component(_ifw_bin "${ALGOIDE_BINARYCREATOR}" DIRECTORY)
   get_filename_component(CPACK_IFW_ROOT "${_ifw_bin}" DIRECTORY)
-  set(CPACK_IFW_PACKAGE_TITLE "AlgoIDE")
+  set(CPACK_IFW_PACKAGE_TITLE "AlgoIDE Preview")
   set(CPACK_IFW_PACKAGE_PUBLISHER "AlgoIDE")
-  set(CPACK_IFW_PACKAGE_WIZARD_DEFAULT_WIDTH 800)
-  set(CPACK_IFW_PACKAGE_WIZARD_DEFAULT_HEIGHT 560)
+  set(CPACK_IFW_PACKAGE_WIZARD_STYLE "Modern")
+  set(CPACK_IFW_PACKAGE_WIZARD_DEFAULT_WIDTH 680)
+  set(CPACK_IFW_PACKAGE_WIZARD_DEFAULT_HEIGHT 520)
+  set(CPACK_IFW_PACKAGE_WIZARD_SHOW_PAGE_LIST OFF)
+  if(EXISTS "${ALGOIDE_IFW_BANNER}")
+    set(CPACK_IFW_PACKAGE_BANNER "${ALGOIDE_IFW_BANNER}")
+  endif()
+  if(EXISTS "${ALGOIDE_IFW_LOGO}")
+    set(CPACK_IFW_PACKAGE_LOGO "${ALGOIDE_IFW_LOGO}")
+  endif()
+  if(EXISTS "${ALGOIDE_IFW_WATERMARK}")
+    set(CPACK_IFW_PACKAGE_WATERMARK "${ALGOIDE_IFW_WATERMARK}")
+  endif()
+  if(EXISTS "${ALGOIDE_IFW_WINDOW_ICON}")
+    set(CPACK_IFW_PACKAGE_WINDOW_ICON "${ALGOIDE_IFW_WINDOW_ICON}")
+  endif()
+  if(EXISTS "${ALGOIDE_IFW_STYLE_SHEET}")
+    set(CPACK_IFW_PACKAGE_STYLE_SHEET "${ALGOIDE_IFW_STYLE_SHEET}")
+  endif()
+  if(EXISTS "${ALGOIDE_IFW_CONTROL_SCRIPT}")
+    set(CPACK_IFW_PACKAGE_CONTROL_SCRIPT "${ALGOIDE_IFW_CONTROL_SCRIPT}")
+  endif()
+  set(CPACK_IFW_PACKAGE_TITLE_COLOR "#7FB7FF")
+  set(CPACK_IFW_PACKAGE_RUN_PROGRAM "@TargetDir@/algoide.exe")
+  set(CPACK_IFW_PACKAGE_RUN_PROGRAM_DESCRIPTION "Launch AlgoIDE after installation")
+  if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+    message(WARNING "当前为 ${CMAKE_BUILD_TYPE} 构建：安装包会附带调试控制台行为与 *d.dll。"
+                    "对外发版请 -DCMAKE_BUILD_TYPE=Release -DALGOIDE_RELEASE=ON 后重新 package。")
+  endif()
   message(STATUS "打包生成器：IFW（${ALGOIDE_BINARYCREATOR}）+ ZIP")
 else()
   message(STATUS "打包生成器：ZIP 便携包（未检测到 Qt IFW binarycreator；"
@@ -105,11 +141,18 @@ if(ALGOIDE_BINARYCREATOR)
   include(CPackIFW)
   cpack_ifw_configure_component(App
     NAME com.algoide.app
+    DISPLAY_NAME "AlgoIDE 主程序"
+    DESCRIPTION "AlgoIDE 主程序与运行时：题库浏览、编辑器、运行测试、提交判题、调试，以及所需 Qt 运行库。"
+    LICENSES "GPL-3.0" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
     VERSION ${PROJECT_VERSION}
     ESSENTIAL FORCED_INSTALLATION)
   if(_algoide_has_toolchain)
     cpack_ifw_configure_component(Toolchain
       NAME com.algoide.toolchain
+      DISPLAY_NAME "MinGW-w64 工具链（可选）"
+      DESCRIPTION "为本机未预装编译环境的用户提供 g++ / gdb 等工具链。若你已具备可用工具链，可取消勾选以减小安装体积。"
+      LICENSES "GPL-3.0" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+      DEFAULT FALSE
       VERSION ${PROJECT_VERSION})
   endif()
 endif()

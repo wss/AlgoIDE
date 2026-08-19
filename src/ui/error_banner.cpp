@@ -24,17 +24,14 @@ ErrorBanner::ErrorBanner(QWidget* parent) : QFrame(parent) {
   layout->setContentsMargins(18, 10, 18, 10);
   layout->setSpacing(8);
 
-  auto* icon = new QLabel(QStringLiteral("●"), this);
-  icon->setObjectName(QStringLiteral("toastIcon"));
-  icon->setStyleSheet(QStringLiteral("color: %1; font-size: 9px;").arg(theme::easy().name()));
-  layout->addWidget(icon, 0, Qt::AlignVCenter);
+  iconLabel_ = new QLabel(QStringLiteral("●"), this);
+  iconLabel_->setObjectName(QStringLiteral("toastIcon"));
+  layout->addWidget(iconLabel_, 0, Qt::AlignVCenter);
 
   messageLabel_ = new QLabel(this);
   messageLabel_->setObjectName(QStringLiteral("toastMessage"));
   messageLabel_->setWordWrap(false);
   messageLabel_->setAlignment(Qt::AlignCenter);
-  messageLabel_->setStyleSheet(
-      QStringLiteral("color: %1; font-size: 13px;").arg(theme::text0().name()));
   layout->addWidget(messageLabel_, 1);
 
   opacity_ = new QGraphicsOpacityEffect(this);
@@ -51,12 +48,30 @@ ErrorBanner::ErrorBanner(QWidget* parent) : QFrame(parent) {
   hideTimer_->setSingleShot(true);
   connect(hideTimer_, &QTimer::timeout, this, &ErrorBanner::startFadeOut);
 
-  setStyleSheet(QStringLiteral("#errorBanner {"
-                               "  background: %1;"
-                               "  border: 1px solid %2;"
-                               "  border-radius: 10px;"
-                               "}")
-                    .arg(theme::bg1().name(), theme::bg3().name()));
+  refreshTheme();
+}
+
+void ErrorBanner::refreshTheme() {
+  // 必须用 QFrame#errorBanner（与全局 QSS 同特异性），且挂在组件自身 stylesheet 上，
+  // 才能在 app 切主题后覆盖 QToolTip/QLabel 等继承色，避免「背景变了字还是反色」。
+  setStyleSheet(QStringLiteral(
+                    "QFrame#errorBanner {"
+                    "  background: %1;"
+                    "  border: 1px solid %2;"
+                    "  border-radius: 10px;"
+                    "}"
+                    "QLabel#toastIcon {"
+                    "  color: %3;"
+                    "  font-size: 9px;"
+                    "  background: transparent;"
+                    "}"
+                    "QLabel#toastMessage {"
+                    "  color: %4;"
+                    "  font-size: 13px;"
+                    "  background: transparent;"
+                    "}")
+                    .arg(theme::bg1().name(), theme::bg3().name(), theme::easy().name(),
+                         theme::text0().name()));
 }
 
 void ErrorBanner::showToast(const QString& message, int durationMs) {
@@ -68,6 +83,7 @@ void ErrorBanner::showError(const QString& message, int durationMs) {
 }
 
 void ErrorBanner::present(const QString& message, int durationMs) {
+  refreshTheme();
   messageLabel_->setText(message);
   messageLabel_->setAlignment(Qt::AlignCenter);
 

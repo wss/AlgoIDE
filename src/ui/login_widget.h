@@ -24,6 +24,7 @@ class LoginWidget : public QWidget {
   void setLoginState(alg::lc::LoginState state);
   void setUsername(const QString& username);
   void showError(const QString& message);
+  void refreshTheme();
   QString username() const { return username_; }
 
  public slots:

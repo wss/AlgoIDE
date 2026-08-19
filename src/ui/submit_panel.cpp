@@ -153,6 +153,10 @@ void SubmitPanel::setHistory(QVector<SubmissionRecord> records) {
 void SubmitPanel::refreshTheme() {
   applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
   submitBridge_->setStatus(submitBridge_->statusText(), theme::text1());
+  if (submitBridge_->errorVisible()) {
+    // 触发 QML 错误气泡重绘（bg2 / hard 随 theme.revision 更新）
+    submitBridge_->setError(true, submitBridge_->errorText());
+  }
 }
 
 QString SubmitPanel::detailText(const SubmissionRecord& record) const {

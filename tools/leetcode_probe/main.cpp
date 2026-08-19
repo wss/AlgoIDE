@@ -14,7 +14,7 @@
 //                  密码仅用于本次内存传输：不落盘、不落日志、不进应用会话）
 // 说明：
 //   --cookie-file   浏览器 DevTools → Application → Cookies 里任意域名的 Cookie 原始字符串。
-//   --use-app-session 读取 AlgoIDE 应用会话（%APPDATA%/AlgoIDE/algoide.db → DPAPI 解密），
+//   --use-app-session 读取 AlgoIDE 应用会话（algoide.exe 同目录 algoide.db → DPAPI 解密），
 //                     无需手动复制 Cookie；与 --cookie-file 互斥。
 //   --probe-login   登录可行性探测（评估 QNAM 密码登录备用通道，见 TDD 6.1 备用通道评估），
 //                   与 --cookie-file/--use-app-session/--anonymous/--list/--detail 等互斥。
@@ -446,7 +446,7 @@ int probeSubmit(QNetworkAccessManager* nam, const QString& site, const QByteArra
 }
 
 // 从应用会话读取 Cookie（--use-app-session）：
-// %APPDATA%/AlgoIDE/algoide.db → session 表（provider_id=leetcode-cn）→ DPAPI 解密。
+// algoide.exe 同目录 algoide.db → session 表（provider_id=leetcode-cn）→ DPAPI 解密。
 // 返回成功与否；cookieHeader/csrf 由调用方按 URL 计算。
 bool loadAppSession(const QString& site, QByteArray* cookieOut, QByteArray* csrfOut) {
   alg::SqliteStore store;

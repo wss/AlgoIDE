@@ -7,7 +7,7 @@ class QSqlDatabase;
 namespace alg {
 
 // SQLite 存储封装（TDD 8.2）：打开/建库、建表/迁移、连接管理。
-// 数据库文件默认位于 %APPDATA%/AlgoIDE/algoide.db（TDD 8.2）。
+// 数据库文件默认位于 algoide.exe 同目录下的 algoide.db。
 class SqliteStore {
  public:
   SqliteStore() = default;
@@ -21,7 +21,7 @@ class SqliteStore {
   bool isOpen() const { return open_; }
   QString path() const { return path_; }
 
-  // 默认数据库路径：%APPDATA%/AlgoIDE/algoide.db。
+  // 默认数据库路径：algoide.exe 同目录下的 algoide.db。
   static QString defaultPath();
 
   // 供上层模块使用的连接对象（ProblemCache / SessionManager）。

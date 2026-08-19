@@ -55,6 +55,11 @@
 #include "ui/toolbar_icons.h"
 #include "ui/toolchain_overlay.h"
 
+namespace {
+constexpr int kToolbarAvatarSize = 38;
+constexpr int kMenuAvatarSize = 32;
+}  // namespace
+
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
   setWindowTitle(tr("AlgoIDE"));
   resize(1360, 860);
@@ -197,25 +202,34 @@ void MainWindow::buildUi() {
   spacer->setAutoFillBackground(false);
   toolbar->addWidget(spacer);
 
-  accountButton_ = new QToolButton(toolbar);
-  accountButton_->setObjectName(QStringLiteral("accountToolButton"));
-  accountButton_->setPopupMode(QToolButton::InstantPopup);
-  accountButton_->setToolButtonStyle(Qt::ToolButtonIconOnly);
-  accountButton_->setFixedSize(32, 32);
-  accountButton_->setIconSize(QSize(28, 28));
-  accountButton_->setCursor(Qt::PointingHandCursor);
-  accountButton_->setToolTip(tr("账号"));
+  accountChip_ = new QWidget(toolbar);
+  accountChip_->setObjectName(QStringLiteral("accountToolButton"));
+  accountChip_->setFixedSize(kToolbarAvatarSize, kToolbarAvatarSize);
+  accountChip_->setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+  accountChip_->setCursor(Qt::PointingHandCursor);
+  accountChip_->setToolTip(tr("账号"));
+  accountChip_->setAttribute(Qt::WA_StyledBackground, true);
+  auto* chipLayout = new QHBoxLayout(accountChip_);
+  chipLayout->setContentsMargins(0, 0, 0, 0);
+  chipLayout->setSpacing(0);
+  accountToolbarAvatar_ = new QLabel(accountChip_);
+  accountToolbarAvatar_->setObjectName(QStringLiteral("accountToolbarAvatar"));
+  accountToolbarAvatar_->setFixedSize(kToolbarAvatarSize, kToolbarAvatarSize);
+  accountToolbarAvatar_->setScaledContents(true);
+  accountToolbarAvatar_->setAlignment(Qt::AlignCenter);
+  chipLayout->addWidget(accountToolbarAvatar_);
+  accountChip_->installEventFilter(this);
   avatarNam_ = new QNetworkAccessManager(this);
 
-  auto* accountMenu = new QMenu(accountButton_);
-  accountMenu->setObjectName(QStringLiteral("accountMenu"));
-  auto* header = new QWidget(accountMenu);
+  accountMenu_ = new QMenu(accountChip_);
+  accountMenu_->setObjectName(QStringLiteral("accountMenu"));
+  auto* header = new QWidget(accountMenu_);
   header->setObjectName(QStringLiteral("accountMenuHeader"));
   auto* headerLayout = new QHBoxLayout(header);
   headerLayout->setContentsMargins(10, 8, 12, 8);
   headerLayout->setSpacing(10);
   accountMenuAvatarLabel_ = new QLabel(header);
-  accountMenuAvatarLabel_->setFixedSize(36, 36);
+  accountMenuAvatarLabel_->setFixedSize(kMenuAvatarSize, kMenuAvatarSize);
   accountMenuAvatarLabel_->setScaledContents(true);
   auto* nameCol = new QVBoxLayout;
   nameCol->setContentsMargins(0, 0, 0, 0);
@@ -228,20 +242,19 @@ void MainWindow::buildUi() {
   nameCol->addWidget(accountMenuHintLabel_);
   headerLayout->addWidget(accountMenuAvatarLabel_);
   headerLayout->addLayout(nameCol, 1);
-  auto* headerAction = new QWidgetAction(accountMenu);
+  auto* headerAction = new QWidgetAction(accountMenu_);
   headerAction->setDefaultWidget(header);
-  accountMenu->addAction(headerAction);
-  accountMenu->addSeparator();
-  profileAction_ = accountMenu->addAction(tr("个人信息"));
+  accountMenu_->addAction(headerAction);
+  accountMenu_->addSeparator();
+  profileAction_ = accountMenu_->addAction(tr("个人信息"));
   profileAction_->setEnabled(false);
-  retryNetworkAction_ = accountMenu->addAction(tr("立即重试"));
+  retryNetworkAction_ = accountMenu_->addAction(tr("立即重试"));
   retryNetworkAction_->setVisible(false);
-  accountMenu->addSeparator();
-  loginAction_ = accountMenu->addAction(tr("登录…"));
-  logoutAction_ = accountMenu->addAction(tr("退出登录"));
+  accountMenu_->addSeparator();
+  loginAction_ = accountMenu_->addAction(tr("登录…"));
+  logoutAction_ = accountMenu_->addAction(tr("退出登录"));
   logoutAction_->setEnabled(false);
-  accountButton_->setMenu(accountMenu);
-  toolbar->addWidget(accountButton_);
+  toolbar->addWidget(accountChip_);
   refreshAccountChip();
   connect(loginAction_, &QAction::triggered, this, [this]() { emit loginRequested(); });
   connect(logoutAction_, &QAction::triggered, this, [this]() { emit logoutRequested(); });
@@ -405,6 +418,8 @@ void MainWindow::refreshThemedWidgets() {
   refreshToolbarIcons();
   if (problemsPanel_) problemsPanel_->refreshTheme();
   if (detailPanel_) detailPanel_->refreshTheme();
+  if (errorBanner_) errorBanner_->refreshTheme();
+  if (loginWidget_) loginWidget_->refreshTheme();
   QTimer::singleShot(0, this, [this]() {
     if (editor_) editor_->refreshTheme();
     if (statusBar_) statusBar_->refreshTheme();
@@ -461,6 +476,13 @@ void MainWindow::cycleBottomTab(int delta) {
 
 // 双击 splitter 手柄 → 复位到初始比例（交互细节：可复位到合理比例）
 bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
+  if (event->type() == QEvent::MouseButtonRelease) {
+    auto* mouseEvent = static_cast<QMouseEvent*>(event);
+    if (mouseEvent->button() == Qt::LeftButton && watched == accountChip_ && accountMenu_) {
+      accountMenu_->popup(accountChip_->mapToGlobal(QPoint(0, accountChip_->height())));
+      return true;
+    }
+  }
   if (event->type() == QEvent::MouseButtonDblClick) {
     auto* mouseEvent = static_cast<QMouseEvent*>(event);
     if (mouseEvent->button() == Qt::LeftButton) {
@@ -599,8 +621,8 @@ void MainWindow::setSessionStatus(const QString& username, const QString& avatar
                                                       : (userSlug.isEmpty() ? QString() : userSlug));
     accountMenuHintLabel_->setVisible(username.isEmpty() || !userSlug.isEmpty());
   }
-  if (accountButton_)
-    accountButton_->setToolTip(username.isEmpty() ? tr("账号") : username);
+  if (accountChip_)
+    accountChip_->setToolTip(username.isEmpty() ? tr("账号") : username);
   loadAccountAvatar(avatarUrl);
   updateActionEnablement();
 }
@@ -620,8 +642,8 @@ void MainWindow::setSessionOffline(const QString& username, const QString& avata
     accountMenuHintLabel_->setText(tr("网络不可用，已保留本地会话"));
     accountMenuHintLabel_->setVisible(true);
   }
-  if (accountButton_)
-    accountButton_->setToolTip(username.isEmpty() ? tr("账号 · 离线")
+  if (accountChip_)
+    accountChip_->setToolTip(username.isEmpty() ? tr("账号 · 离线")
                                                   : tr("%1（离线）").arg(username));
   loadAccountAvatar(avatarUrl);
   updateActionEnablement();
@@ -651,11 +673,13 @@ void MainWindow::setNetworkStatus(const QString& text) {
 
 void MainWindow::setNetworkErrorActive(bool active) {
   if (retryNetworkAction_) retryNetworkAction_->setVisible(active);
-  if (!accountButton_) return;
-  accountButton_->setProperty("networkError", active);
-  if (auto* s = accountButton_->style()) {
-    s->unpolish(accountButton_);
-    s->polish(accountButton_);
+  accountNetworkError_ = active;
+  if (accountChip_) {
+    accountChip_->setProperty("networkError", active);
+    if (auto* s = accountChip_->style()) {
+      s->unpolish(accountChip_);
+      s->polish(accountChip_);
+    }
   }
   updateAccountButtonIcon(active);
 }
@@ -666,13 +690,10 @@ void MainWindow::updateAccountButtonIcon(bool networkError) {
 }
 
 void MainWindow::refreshAccountChip() {
-  if (!accountButton_) return;
-  const QPixmap pm = makeCircularAvatar(28);
-  accountButton_->setIcon(QIcon(pm));
-  accountButton_->setIconSize(QSize(28, 28));
-  accountButton_->setText(QString());
+  if (accountToolbarAvatar_)
+    accountToolbarAvatar_->setPixmap(makeCircularAvatar(kToolbarAvatarSize));
   if (accountMenuAvatarLabel_)
-    accountMenuAvatarLabel_->setPixmap(makeCircularAvatar(36));
+    accountMenuAvatarLabel_->setPixmap(makeCircularAvatar(kMenuAvatarSize));
 }
 
 void MainWindow::loadAccountAvatar(const QString& url) {
@@ -743,7 +764,7 @@ QPixmap MainWindow::makeCircularAvatar(int size) const {
     p.drawText(QRect(0, 0, size, size), Qt::AlignCenter, letter);
   }
   p.setClipping(false);
-  const bool error = accountButton_ && accountButton_->property("networkError").toBool();
+  const bool error = accountNetworkError_;
   QPen pen(error ? alg::theme::hard() : QColor(0x444440));
   pen.setWidth(error ? 2 : 1);
   p.setPen(pen);
