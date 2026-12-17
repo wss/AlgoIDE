@@ -150,6 +150,7 @@ class CodeEditorView : public QPlainTextEdit {
   QVector<alg::editor::ICompletionProvider*> completionProviders_;
   QString completionPrefix_;
   bool completionManual_ = false;
+  bool completionKeyHandling_ = false;
 
   int errorLine_ = -1;   // 0-based
   int debugLine_ = -1;   // 0-based，-1 无

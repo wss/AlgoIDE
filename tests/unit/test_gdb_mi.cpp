@@ -1,6 +1,11 @@
 #include <gtest/gtest.h>
 
+#include <QDir>
+#include <QFile>
+#include <QTemporaryDir>
+
 #include "core/gdb_mi.h"
+#include "core/gdb_mi_session.h"
 
 using alg::miField;
 using alg::parseMiResultClass;
@@ -9,6 +14,33 @@ using alg::parseMiStopped;
 using alg::parseMiVariables;
 using alg::isMiPrompt;
 using alg::MiStopped;
+
+TEST(GdbMiSessionTest, DetectsOnlyCompleteBundledPython) {
+  QTemporaryDir temp;
+  ASSERT_TRUE(temp.isValid());
+  QDir root(temp.path());
+  ASSERT_TRUE(root.mkpath(QStringLiteral("bin")));
+  ASSERT_TRUE(root.mkpath(QStringLiteral("lib/python3.9")));
+  const QString runtime = root.filePath(QStringLiteral("bin/libpython3.9.dll"));
+  const QString stdlib = root.filePath(QStringLiteral("lib/python3.9/os.py"));
+  QFile runtimeFile(runtime);
+  ASSERT_TRUE(runtimeFile.open(QIODevice::WriteOnly));
+  runtimeFile.close();
+  QFile stdlibFile(stdlib);
+  ASSERT_TRUE(stdlibFile.open(QIODevice::WriteOnly));
+  stdlibFile.close();
+
+#ifdef Q_OS_WIN
+  const QString gdbPath = root.filePath(QStringLiteral("bin/gdb.exe"));
+  EXPECT_EQ(alg::GdbMiSession::bundledPythonHome(gdbPath),
+            QDir::toNativeSeparators(root.absolutePath()));
+  ASSERT_TRUE(QFile::remove(runtime));
+  EXPECT_TRUE(alg::GdbMiSession::bundledPythonHome(gdbPath).isEmpty());
+#else
+  EXPECT_TRUE(alg::GdbMiSession::bundledPythonHome(
+                  root.filePath(QStringLiteral("bin/gdb"))).isEmpty());
+#endif
+}
 
 TEST(GdbMiTest, ParsesStoppedBreakpoint) {
   const QString line =

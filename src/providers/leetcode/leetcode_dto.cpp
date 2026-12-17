@@ -105,6 +105,18 @@ QJsonObject graphqlData(const QJsonObject& root) {
   return root.value("data").toObject();
 }
 
+QString graphqlErrorSummary(const QJsonObject& root) {
+  const QJsonArray errors = root.value(QStringLiteral("errors")).toArray();
+  QStringList messages;
+  for (const QJsonValue& value : errors) {
+    const QString message = value.toObject().value(QStringLiteral("message")).toString().trimmed();
+    if (!message.isEmpty()) messages << message.left(240);
+    if (messages.size() == 3) break;
+  }
+  if (errors.size() > messages.size()) messages << QStringLiteral("…");
+  return messages.join(QStringLiteral(" | "));
+}
+
 ProblemListPage parseProblemList(const QJsonObject& data) {
   ProblemListPage page;
   const QJsonObject list = data.value("problemsetQuestionList").toObject();
@@ -130,7 +142,7 @@ ProblemListPage parseProblemList(const QJsonObject& data) {
     // 做题状态：值 "AC"/"NOT_STARTED"/"TRIED"；null 或缺失记空串（列表右侧 ✅ 标记）。
     const QJsonValue statusVal = o.value("status");
     p.status = statusVal.isString() ? statusVal.toString() : QString();
-    // 会员专属题（leetcode.cn 全为 false）。
+    // 保留服务端会员标记，由缓存与服务层按社区版边界保守阻断。
     p.paidOnly = o.value("paidOnly").toBool();
     p.tags = parseTags(o.value("topicTags").toArray());
     page.problems.push_back(std::move(p));
@@ -147,6 +159,8 @@ ProblemDetail parseQuestionDetail(const QJsonObject& data) {
   d.titleSlug = safeString(q, "titleSlug");
   d.translatedTitle = safeString(q, "translatedTitle");
   d.difficulty = safeString(q, "difficulty").toLower();
+  // QuestionNode 的会员字段为 isPaidOnly；兼容早期 fixture 的 paidOnly（列表仍用后者）。
+  d.paidOnly = q.value("isPaidOnly").toBool(q.value("paidOnly").toBool());
   d.content = safeString(q, "content");
   d.translatedContent = safeString(q, "translatedContent");
   d.sampleTestCase = safeString(q, "sampleTestCase");
@@ -263,7 +277,7 @@ Problem parseQuestionSummary(const QJsonObject& data) {
   if (p.titleCn.isEmpty()) p.titleCn = safeString(q, "titleCn");
   p.titleSlug = safeString(q, "titleSlug");
   p.difficulty = safeString(q, "difficulty").toLower();
-  p.paidOnly = q.value("paidOnly").toBool();
+  p.paidOnly = q.value("isPaidOnly").toBool(q.value("paidOnly").toBool());
   p.tags = parseTags(q.value("topicTags").toArray());
   return p;
 }

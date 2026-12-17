@@ -23,7 +23,12 @@ endfunction()
 
 include(GNUInstallDirs)
 install(TARGETS algoide RUNTIME DESTINATION . COMPONENT App)
-install(FILES "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE" DESTINATION . COMPONENT App)
+install(FILES
+  "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+  "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
+  DESTINATION . COMPONENT App)
+install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/licenses/"
+        DESTINATION licenses COMPONENT App)
 
 # 安装期 windeployqt：把 Qt 运行库部署进安装前缀（CPack 打包时同样生效）
 if(WIN32 AND TARGET Qt6::windeployqt)
@@ -48,9 +53,50 @@ set(_algoide_has_toolchain FALSE)
 if(ALGOIDE_BUNDLE_TOOLCHAIN)
   alg_find_mingw_root(ALGOIDE_MINGW_DETECTED)
   if(ALGOIDE_MINGW_DETECTED AND EXISTS "${ALGOIDE_MINGW_DETECTED}/bin/g++.exe")
+    # 只分发 IDE 需要的 C++ 编译、链接和 GDB 调试能力，不搬运完整 WinLibs 开发套件。
+    # 保留 gcc/g++、binutils、标准库、lto1、GDB、Python DLL/标准库/pretty printer。
+    # 删除额外语言前端、独立构建/文档/静态分析工具和 Python 自测数据；不修改第三方二进制。
     install(DIRECTORY "${ALGOIDE_MINGW_DETECTED}/" DESTINATION toolchains/mingw
             COMPONENT Toolchain
-            PATTERN "*.pyc" EXCLUDE)
+            PATTERN "share/cmake-*" EXCLUDE
+            PATTERN "share/man" EXCLUDE
+            PATTERN "share/info" EXCLUDE
+            PATTERN "share/doc" EXCLUDE
+            PATTERN "lib/python3.9/test" EXCLUDE
+            PATTERN "include/python3.9" EXCLUDE
+            PATTERN "lib/libpython*.a" EXCLUDE
+            PATTERN "install-tools" EXCLUDE
+            PATTERN "cc1.exe" EXCLUDE
+            PATTERN "cc1obj.exe" EXCLUDE
+            PATTERN "cc1objplus.exe" EXCLUDE
+            PATTERN "f951.exe" EXCLUDE
+            PATTERN "gfortran.exe" EXCLUDE
+            PATTERN "lto-dump.exe" EXCLUDE
+            PATTERN "cmake.exe" EXCLUDE
+            PATTERN "cmcldeps.exe" EXCLUDE
+            PATTERN "cpack.exe" EXCLUDE
+            PATTERN "ctest.exe" EXCLUDE
+            PATTERN "ninja.exe" EXCLUDE
+            PATTERN "doxygen.exe" EXCLUDE
+            PATTERN "ccache.exe" EXCLUDE
+            PATTERN "cppcheck.exe" EXCLUDE
+            PATTERN "ctags.exe" EXCLUDE
+            PATTERN "readtags.exe" EXCLUDE
+            PATTERN "premake5.exe" EXCLUDE
+            PATTERN "pkgconf.exe" EXCLUDE
+            PATTERN "pexports.exe" EXCLUDE
+            PATTERN "ntldd.exe" EXCLUDE
+            PATTERN "wl-*.exe" EXCLUDE
+            PATTERN "yasm.exe" EXCLUDE
+            PATTERN "ytasm.exe" EXCLUDE
+            PATTERN "vsyasm.exe" EXCLUDE
+            PATTERN "nasm.exe" EXCLUDE
+            PATTERN "ndisasm.exe" EXCLUDE
+            PATTERN "jwasm.exe" EXCLUDE
+            PATTERN "dos2unix.exe" EXCLUDE
+            PATTERN "unix2dos.exe" EXCLUDE
+            PATTERN "mac2unix.exe" EXCLUDE
+            PATTERN "unix2mac.exe" EXCLUDE)
     set(_algoide_has_toolchain TRUE)
     message(STATUS "打包内置工具链：${ALGOIDE_MINGW_DETECTED}")
   else()
@@ -89,8 +135,12 @@ if(_algoide_has_toolchain)
 endif()
 
 set(CPACK_GENERATOR "ZIP")
-# 探测 Qt IFW：优先 QTIFWDIR；再扫常见默认安装前缀（无个人盘符）。
-file(GLOB _algoide_ifw_bins "C:/Qt/Tools/QtInstallerFramework/*/bin")
+# 探测 Qt IFW：优先 QTIFWDIR；再扫当前 Qt SDK 与常见默认安装前缀（无个人盘符）。
+# Qt6_DIR 形如 <SDK>/<version>/<kit>/lib/cmake/Qt6，向上五级即 SDK 根。
+get_filename_component(_algoide_qt_sdk_root "${Qt6_DIR}/../../../../.." ABSOLUTE)
+file(GLOB _algoide_ifw_bins
+  "${_algoide_qt_sdk_root}/Tools/QtInstallerFramework/*/bin"
+  "C:/Qt/Tools/QtInstallerFramework/*/bin")
 find_program(ALGOIDE_BINARYCREATOR NAMES binarycreator binarycreator.exe
   HINTS
     "$ENV{QTIFWDIR}/bin"
@@ -144,6 +194,7 @@ if(ALGOIDE_BINARYCREATOR)
     DISPLAY_NAME "AlgoIDE 主程序"
     DESCRIPTION "AlgoIDE 主程序与运行时：题库浏览、编辑器、运行测试、提交判题、调试，以及所需 Qt 运行库。"
     LICENSES "GPL-3.0" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
+             "Third-party" "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
     VERSION ${PROJECT_VERSION}
     ESSENTIAL FORCED_INSTALLATION)
   if(_algoide_has_toolchain)
@@ -152,7 +203,7 @@ if(ALGOIDE_BINARYCREATOR)
       DISPLAY_NAME "MinGW-w64 工具链（可选）"
       DESCRIPTION "为本机未预装编译环境的用户提供 g++ / gdb 等工具链。若你已具备可用工具链，可取消勾选以减小安装体积。"
       LICENSES "GPL-3.0" "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
-      DEFAULT FALSE
+      DEFAULT TRUE
       VERSION ${PROJECT_VERSION})
   endif()
 endif()

@@ -1,6 +1,9 @@
 #include "core/gdb_mi_session.h"
 
+#include <QDir>
+#include <QFileInfo>
 #include <QProcess>
+#include <QProcessEnvironment>
 
 #include "core/gdb_mi.h"
 #include "infra/log_service.h"
@@ -17,11 +20,43 @@ bool GdbMiSession::isRunning() const {
   return process_ && process_->state() != QProcess::NotRunning;
 }
 
+QString GdbMiSession::bundledPythonHome(const QString& gdbPath) {
+#ifdef Q_OS_WIN
+  if (gdbPath.isEmpty()) return {};
+  const QDir binDir = QFileInfo(gdbPath).absoluteDir();
+  QDir root(binDir);
+  if (!root.cdUp()) return {};
+  const QDir libDir(root.filePath(QStringLiteral("lib")));
+  const QStringList versions =
+      libDir.entryList({QStringLiteral("python3.*")}, QDir::Dirs | QDir::NoDotAndDotDot,
+                       QDir::Name | QDir::Reversed);
+  for (const QString& version : versions) {
+    const QString runtime = binDir.filePath(QStringLiteral("lib%1.dll").arg(version));
+    const QString stdlib = libDir.filePath(version + QStringLiteral("/os.py"));
+    if (QFileInfo::exists(runtime) && QFileInfo::exists(stdlib))
+      return QDir::toNativeSeparators(QDir::cleanPath(root.absolutePath()));
+  }
+#else
+  Q_UNUSED(gdbPath)
+#endif
+  return {};
+}
+
 void GdbMiSession::start(const QString& gdbPath, const QString& exePath,
                          const QString& workingDir) {
   stop();
   process_ = new QProcess(this);
   process_->setWorkingDirectory(workingDir);
+  QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+  // GDB 启动的被调试程序不继承 GDB 自身 exe 目录的 DLL 搜索路径。
+  // 前置当前工具链 bin，避免干净机器上 inferior 以 0xc0000135 退出。
+  const QString toolchainBin = QFileInfo(gdbPath).absolutePath();
+  if (!toolchainBin.isEmpty())
+    env.insert(QStringLiteral("PATH"),
+               toolchainBin + QDir::listSeparator() + env.value(QStringLiteral("PATH")));
+  const QString pythonHome = bundledPythonHome(gdbPath);
+  if (!pythonHome.isEmpty()) env.insert(QStringLiteral("PYTHONHOME"), pythonHome);
+  process_->setProcessEnvironment(env);
   process_->setProcessChannelMode(QProcess::MergedChannels);
   connect(process_, &QProcess::readyRead, this, &GdbMiSession::onReadyRead);
   connect(process_, &QProcess::finished, this, [this](int code) {

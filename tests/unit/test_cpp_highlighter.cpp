@@ -112,6 +112,57 @@ TEST_F(CppHighlighterTest, HandlesMultiLineComment) {
   EXPECT_TRUE(hasFormatWithColor(second, 0, closePos + 2, alg::theme::syntaxComment()));
 }
 
+TEST_F(CppHighlighterTest, HighlightsPascalCaseCustomTypesButNotMacros) {
+  setCode(QStringLiteral("Solution solution; MyStruct data; int MAX_VALUE = 1;"));
+  const QTextBlock block = document_->firstBlock();
+  EXPECT_TRUE(hasFormatWithColor(block, 0, 8, alg::theme::syntaxType()));
+  EXPECT_TRUE(hasFormatWithColor(block, block.text().indexOf(QStringLiteral("MyStruct")), 8,
+                                 alg::theme::syntaxType()));
+  EXPECT_FALSE(hasFormatWithColor(block, block.text().indexOf(QStringLiteral("MAX_VALUE")), 9,
+                                  alg::theme::syntaxType()));
+}
+
+TEST_F(CppHighlighterTest, HandlesDefaultRawStringAcrossLines) {
+  setCode(QStringLiteral("auto text = R\"(first line\nreturn 42; // raw, not code\n)\"; int n = 7;"));
+  QTextBlock first = document_->firstBlock();
+  EXPECT_EQ(first.userState(), 2);
+  EXPECT_TRUE(hasFormatWithColor(first, first.text().indexOf(QStringLiteral("R\"")),
+                                 first.text().size() - first.text().indexOf(QStringLiteral("R\"")),
+                                 alg::theme::syntaxString()));
+
+  const QTextBlock second = first.next();
+  EXPECT_EQ(second.userState(), 2);
+  EXPECT_TRUE(hasFormatWithColor(second, 0, second.text().size(), alg::theme::syntaxString()));
+  EXPECT_FALSE(hasFormatWithColor(second, 0, 6, alg::theme::syntaxKeyword()));
+
+  const QTextBlock third = second.next();
+  EXPECT_EQ(third.userState(), 0);
+  EXPECT_TRUE(hasFormatWithColor(third, 0, 2, alg::theme::syntaxString()));
+  EXPECT_TRUE(hasFormatWithColor(third, third.text().indexOf(QStringLiteral("int")), 3,
+                                 alg::theme::syntaxType()));
+  EXPECT_TRUE(hasFormatWithColor(third, third.text().indexOf(QLatin1Char('7')), 1,
+                                 alg::theme::syntaxNumber()));
+}
+
+TEST_F(CppHighlighterTest, HandlesSingleLineCustomRawDelimiter) {
+  setCode(QStringLiteral("auto text = R\"tag(raw )\" // text)tag\"; return 1;"));
+  const QTextBlock block = document_->firstBlock();
+  const int rawStart = block.text().indexOf(QStringLiteral("R\""));
+  const int rawEnd = block.text().indexOf(QStringLiteral(")tag\"")) + 5;
+  EXPECT_TRUE(hasFormatWithColor(block, rawStart, rawEnd - rawStart, alg::theme::syntaxString()));
+  EXPECT_TRUE(hasFormatWithColor(block, block.text().indexOf(QStringLiteral("return")), 6,
+                                 alg::theme::syntaxKeyword()));
+  EXPECT_EQ(block.userState(), 0);
+}
+
+TEST_F(CppHighlighterTest, RawStringDelimitersDoNotStartCommentHighlighting) {
+  setCode(QStringLiteral("auto text = R\"(// not a comment\n/* still raw */\n)\";"));
+  EXPECT_EQ(document_->firstBlock().userState(), 2);
+  const QTextBlock second = document_->firstBlock().next();
+  EXPECT_EQ(second.userState(), 2);
+  EXPECT_TRUE(hasFormatWithColor(second, 0, second.text().size(), alg::theme::syntaxString()));
+}
+
 TEST_F(CppHighlighterTest, ReloadColorsIsInvokableViaMetaObject) {
   // H4：reloadColors 必须注册进元对象系统，编辑器才能经 QMetaObject::invokeMethod 命中。
   const QMetaObject* mo = highlighter_->metaObject();

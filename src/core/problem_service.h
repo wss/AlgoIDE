@@ -3,6 +3,7 @@
 #include <QFutureWatcher>
 #include <QHash>
 #include <QObject>
+#include <QSet>
 
 #include "common/problem.h"
 #include "core/problem_provider.h"
@@ -31,10 +32,12 @@ class ProblemService : public QObject {
   void openProblem(const QString& titleSlug);
 
   const ProblemDetail* cachedDetail(const QString& titleSlug) const;
+  bool isPaidOnly(const QString& titleSlug) const;
 
  signals:
   void listReady(alg::ProblemListPage page);
   void detailReady(alg::ProblemDetail detail);
+  void paidContentBlocked(const QString& titleSlug);
   void networkFailed(int errorCode);
   // 拉取进度（M8）：(已拉取数, total；total 未知为 -1)。
   void listProgress(int fetched, int total);
@@ -45,14 +48,17 @@ class ProblemService : public QObject {
   void fetchNewcomerSummaries(const QVector<QString>& slugs);
   void fetchDetailInternal(const QString& titleSlug);
   void emitCachedList();
+  void rememberPaidProblems(const QVector<Problem>& problems);
+  void blockPaidContent(const QString& titleSlug);
 
   IProblemProvider* provider_ = nullptr;
   ProblemCache* cache_ = nullptr;
   QFutureWatcher<ProblemListFetchResult>* listWatcher_ = nullptr;
   QFutureWatcher<ProblemStatusPage>* statusWatcher_ = nullptr;
-  QFutureWatcher<QVector<Problem>>* summaryWatcher_ = nullptr;
+  QFutureWatcher<ProblemSummaryResult>* summaryWatcher_ = nullptr;
   QHash<QString, QFutureWatcher<ProblemDetail>*> detailWatchers_;
   QHash<QString, ProblemDetail> detailCache_;
+  QSet<QString> paidSlugs_;
   QHash<QString, QString> pendingNewcomerStatus_;
   bool listRequestInFlight_ = false;
   bool pendingForce_ = false;

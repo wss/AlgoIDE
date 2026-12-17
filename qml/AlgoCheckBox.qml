@@ -1,4 +1,5 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Layouts
 
 Item {
@@ -35,7 +36,7 @@ Item {
         return root.enabled ? uiTheme.text0 : uiTheme.text2
     }
 
-    Rectangle {
+    Squircle {
         id: box
         width: 16
         height: 16
@@ -44,16 +45,20 @@ Item {
         color: root.fill
         border.width: 1
         border.color: root.stroke
-        Behavior on border.color { ColorAnimation { duration: 90 } }
-        Behavior on color { ColorAnimation { duration: 90 } }
+        Behavior on border.color { ColorAnimation { duration: root.ctxOk ? uiTheme.motionFast : 90 } }
+        Behavior on color { ColorAnimation { duration: root.ctxOk ? uiTheme.motionFast : 90 } }
 
         Text {
             anchors.centerIn: parent
             text: "✓"
-            visible: root.checked
+            visible: opacity > 0
+            opacity: root.checked ? 1 : 0
             color: root.mark
             font.pixelSize: 12
             font.bold: true
+            Behavior on opacity {
+                NumberAnimation { duration: root.ctxOk ? uiTheme.motionFast : 90; easing.type: Easing.OutCubic }
+            }
         }
     }
 

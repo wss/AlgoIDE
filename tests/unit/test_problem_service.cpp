@@ -63,7 +63,7 @@ struct FakeProvider : alg::IProblemProvider {
   alg::ProblemStatusPage statusPage;  // 默认 ok=false（不支持 → 上层走旧回退路径）
   int statusCalls = 0;
   int incrementalSkip = -1;
-  QVector<alg::Problem> summaryResult;
+  alg::ProblemSummaryResult summaryResult;
   int summaryCalls = 0;
   QVector<QString> requestedSummarySlugs;
 
@@ -110,7 +110,7 @@ struct FakeProvider : alg::IProblemProvider {
     return ready(statusPage);
   }
 
-  QFuture<QVector<alg::Problem>> fetchProblemSummaries(const QVector<QString>& slugs) override {
+  QFuture<alg::ProblemSummaryResult> fetchProblemSummaries(const QVector<QString>& slugs) override {
     ++summaryCalls;
     requestedSummarySlugs = slugs;
     return ready(summaryResult);
@@ -372,7 +372,8 @@ TEST(ProblemServiceTest, IncrementalFetchAppendsNewProblems) {
   Problem summary = makeProblem("2", "add-two-numbers");
   summary.titleCn = QStringLiteral("两数相加");
   summary.difficulty = QStringLiteral("medium");
-  provider.summaryResult = {summary};
+  provider.summaryResult.problems = {summary};
+  provider.summaryResult.attempted = true;
 
   alg::ProblemService service(&provider, &cache);
   QSignalSpy spy(&service, &alg::ProblemService::listReady);
@@ -387,6 +388,88 @@ TEST(ProblemServiceTest, IncrementalFetchAppendsNewProblems) {
   ASSERT_EQ(page.problems.size(), 2);  // 旧题 + 新题合并
   EXPECT_EQ(page.problems.at(0).status, QStringLiteral("AC"));
   EXPECT_EQ(page.problems.at(1).titleCn, QStringLiteral("两数相加"));
+}
+
+TEST(ProblemServiceTest, PaidNewcomerSkipsSummaryAndStaysBlocked) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({makeProblem("1", "two-sum")}));
+  FakeProvider provider;
+  provider.statusPage.ok = true;
+  provider.statusPage.items = {
+      {QStringLiteral("1"), QString(), QStringLiteral("two-sum")},
+      {QStringLiteral("9001"), QString(), QStringLiteral("member-demo"),
+       QStringLiteral("Member Demo"), QStringLiteral("hard"), true}};
+  alg::ProblemService service(&provider, &cache);
+  QSignalSpy listSpy(&service, &alg::ProblemService::listReady);
+  QSignalSpy failedSpy(&service, &alg::ProblemService::networkFailed);
+  service.refreshList();
+  QTRY_VERIFY_WITH_TIMEOUT(listSpy.count() >= 3, 2000);
+  EXPECT_EQ(provider.summaryCalls, 0);
+  EXPECT_EQ(failedSpy.count(), 0);
+  EXPECT_TRUE(service.isPaidOnly(QStringLiteral("member-demo")));
+  QSignalSpy detailSpy(&service, &alg::ProblemService::detailReady);
+  service.openProblem(QStringLiteral("member-demo"));
+  EXPECT_EQ(detailSpy.count(), 0);
+  EXPECT_EQ(provider.detailCalls, 0);
+}
+
+TEST(ProblemServiceTest, SummaryRejectionKeepsMetadataWithoutGlobalNetworkFailure) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({makeProblem("1", "two-sum")}));
+  FakeProvider provider;
+  provider.statusPage.ok = true;
+  provider.statusPage.items = {
+      {QStringLiteral("1"), QString(), QStringLiteral("two-sum")},
+      {QStringLiteral("2"), QString(), QStringLiteral("new-free-problem"),
+       QStringLiteral("New Free Problem"), QStringLiteral("easy")}};
+  provider.summaryResult.attempted = true;
+  provider.summaryResult.failedSlugs = {QStringLiteral("new-free-problem")};
+  alg::ProblemService service(&provider, &cache);
+  QSignalSpy listSpy(&service, &alg::ProblemService::listReady);
+  QSignalSpy failedSpy(&service, &alg::ProblemService::networkFailed);
+  service.refreshList();
+  QTRY_VERIFY_WITH_TIMEOUT(listSpy.count() >= 3, 2000);
+  EXPECT_EQ(provider.summaryCalls, 1);
+  EXPECT_EQ(failedSpy.count(), 0);
+  const auto page = listSpy.last().at(0).value<alg::ProblemListPage>();
+  ASSERT_EQ(page.problems.size(), 2);
+  EXPECT_EQ(page.problems.at(1).title, QStringLiteral("New Free Problem"));
+  EXPECT_EQ(page.problems.at(1).difficulty, QStringLiteral("easy"));
+}
+
+TEST(ProblemServiceTest, SummaryTransportFailureEmitsOneNoticeAfterCache) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({makeProblem("1", "two-sum")}));
+  FakeProvider provider;
+  provider.statusPage.ok = true;
+  provider.statusPage.items = {
+      {QStringLiteral("1"), QString(), QStringLiteral("two-sum")},
+      {QStringLiteral("2"), QString(), QStringLiteral("new-free-problem")}};
+  provider.summaryResult.attempted = true;
+  provider.summaryResult.failedSlugs = {QStringLiteral("new-free-problem")};
+  provider.summaryResult.retryableFailure = true;
+  alg::ProblemService service(&provider, &cache);
+  QSignalSpy listSpy(&service, &alg::ProblemService::listReady);
+  QSignalSpy failedSpy(&service, &alg::ProblemService::networkFailed);
+  service.refreshList();
+  QTRY_VERIFY_WITH_TIMEOUT(listSpy.count() >= 3, 2000);
+  EXPECT_EQ(failedSpy.count(), 1);
+  const auto page = listSpy.last().at(0).value<alg::ProblemListPage>();
+  ASSERT_EQ(page.problems.size(), 2);
+  EXPECT_EQ(page.problems.at(1).title, QStringLiteral("new-free-problem"));
+  EXPECT_EQ(page.problems.at(1).titleSlug, QStringLiteral("new-free-problem"));
 }
 
 TEST(ProblemServiceTest, ManyNewProblemsFallsBackToFullFetch) {
@@ -478,6 +561,86 @@ TEST(ProblemServiceTest, EmitsListProgress) {
   ASSERT_EQ(progressSpy.count(), 1);  // M8：Provider 回调 → listProgress 信号
   EXPECT_EQ(progressSpy.at(0).at(0).toInt(), 1);
   EXPECT_EQ(progressSpy.at(0).at(1).toInt(), 1);
+}
+
+TEST(ProblemServiceTest, KnownPaidProblemBlocksBeforeDetailOrProvider) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+  Problem paid = makeProblem("9001", "member-demo");
+  paid.paidOnly = true;
+  ASSERT_TRUE(cache.putList({paid}));
+  // 旧版本题面即使残留，也不得命中内存/持久详情。
+  ASSERT_TRUE(store.exec("UPDATE problem_cache SET question_id='9001',"
+                         " description='<p>legacy paid text</p>', examples_json='[]'"
+                         " WHERE title_slug='member-demo'"));
+
+  FakeProvider provider;
+  provider.detailResult = makeDetail("member-demo");
+  alg::ProblemService service(&provider, &cache);
+  QSignalSpy detailSpy(&service, &alg::ProblemService::detailReady);
+  QSignalSpy blockedSpy(&service, &alg::ProblemService::paidContentBlocked);
+  service.openProblem("member-demo");
+
+  EXPECT_EQ(blockedSpy.count(), 1);
+  EXPECT_EQ(blockedSpy.at(0).at(0).toString(), QStringLiteral("member-demo"));
+  EXPECT_EQ(detailSpy.count(), 0);
+  EXPECT_EQ(provider.detailCalls, 0);
+  EXPECT_EQ(service.cachedDetail("member-demo"), nullptr);
+  EXPECT_TRUE(service.isPaidOnly("member-demo"));
+}
+
+TEST(ProblemServiceTest, ListResultFeedsPaidProblemGuardWithoutCache) {
+  FakeProvider provider;
+  Problem paid = makeProblem("9001", "member-demo");
+  paid.paidOnly = true;
+  provider.listResult.totalNum = 1;
+  provider.listResult.problems = {paid};
+  provider.detailResult = makeDetail("member-demo");
+  alg::ProblemService service(&provider);
+  QSignalSpy listSpy(&service, &alg::ProblemService::listReady);
+  service.refreshList();
+  ASSERT_TRUE(listSpy.wait(2000));
+
+  QSignalSpy detailSpy(&service, &alg::ProblemService::detailReady);
+  QSignalSpy blockedSpy(&service, &alg::ProblemService::paidContentBlocked);
+  service.openProblem("member-demo");
+  EXPECT_EQ(blockedSpy.count(), 1);
+  EXPECT_EQ(detailSpy.count(), 0);
+  EXPECT_EQ(provider.detailCalls, 0);
+}
+
+TEST(ProblemServiceTest, RemotePaidDetailIsBlockedAndNeverCached) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({makeProblem("9001", "member-demo")}));
+
+  FakeProvider provider;
+  provider.detailResult = makeDetail("member-demo");
+  provider.detailResult.frontendId = "9001";
+  provider.detailResult.questionId = "9001";
+  provider.detailResult.paidOnly = true;
+  alg::ProblemService service(&provider, &cache);
+  QSignalSpy detailSpy(&service, &alg::ProblemService::detailReady);
+  QSignalSpy blockedSpy(&service, &alg::ProblemService::paidContentBlocked);
+  service.openProblem("member-demo");
+  ASSERT_TRUE(blockedSpy.wait(2000));
+
+  EXPECT_EQ(provider.detailCalls, 1);
+  EXPECT_EQ(detailSpy.count(), 0);
+  EXPECT_EQ(service.cachedDetail("member-demo"), nullptr);
+  EXPECT_FALSE(cache.hasDetail("member-demo"));
+  EXPECT_TRUE(cache.isPaidOnly("member-demo"));
+
+  // 第二次打开直接阻断，不再请求远端。
+  service.openProblem("member-demo");
+  EXPECT_EQ(blockedSpy.count(), 2);
+  EXPECT_EQ(provider.detailCalls, 1);
 }
 
 }  // namespace

@@ -62,7 +62,7 @@ QVector<Problem> ProblemCache::list() const {
   QSqlQuery query(store_->database());
   // M9：离线排序与在线 problemIdLess 一致——纯数字题号升序在前，LCP/剑指等非数字题号殿后。
   if (!query.exec(QStringLiteral(
-          "SELECT id, title, title_cn, title_slug, difficulty, tags_json, status "
+          "SELECT id, title, title_cn, title_slug, difficulty, tags_json, status, paid_only "
           "FROM problem_cache "
           "ORDER BY (id GLOB '[0-9]*') DESC, CAST(id AS INTEGER) ASC, id ASC"))) {
     LOG_WARN("problem_cache list query failed: {}", query.lastError().text().toStdString());
@@ -77,6 +77,7 @@ QVector<Problem> ProblemCache::list() const {
     p.difficulty = query.value(4).toString();
     p.tags = tagsFromJson(query.value(5).toByteArray());
     p.status = query.value(6).toString();  // 做题状态（列表右侧 ✅ 标记）
+    p.paidOnly = query.value(7).toBool();
     out.push_back(std::move(p));
   }
   return out;
@@ -92,8 +93,8 @@ bool ProblemCache::putList(const QVector<Problem>& problems) {
   QSqlQuery query(store_->database());
   query.prepare(
       QStringLiteral("INSERT INTO problem_cache"
-                     " (id, title, title_cn, title_slug, difficulty, tags_json, status, fetched_at)"
-                     " VALUES(?, ?, ?, ?, ?, ?, ?, ?)"
+                     " (id, title, title_cn, title_slug, difficulty, tags_json, status, paid_only,"
+                     "  fetched_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)"
                      " ON CONFLICT(id) DO UPDATE SET"
                      " title = excluded.title,"
                      " title_cn = excluded.title_cn,"
@@ -101,6 +102,7 @@ bool ProblemCache::putList(const QVector<Problem>& problems) {
                      " difficulty = excluded.difficulty,"
                      " tags_json = excluded.tags_json,"
                      " status = excluded.status,"
+                     " paid_only = excluded.paid_only,"
                      " fetched_at = excluded.fetched_at"));
 
   const QString now = nowIso();
@@ -113,6 +115,7 @@ bool ProblemCache::putList(const QVector<Problem>& problems) {
     query.addBindValue(p.difficulty);
     query.addBindValue(QString::fromUtf8(tagsToJson(p.tags)));
     query.addBindValue(p.status);  // 做题状态（列表右侧 ✅ 标记）
+    query.addBindValue(p.paidOnly ? 1 : 0);
     query.addBindValue(now);
     if (!query.exec()) {
       LOG_WARN("problem_cache upsert failed: {}", query.lastError().text().toStdString());
@@ -185,7 +188,7 @@ ProblemDetail ProblemCache::detail(const QString& titleSlug) const {
   query.prepare(
       QStringLiteral("SELECT id, title, title_cn, title_slug, difficulty, description,"
                      " translated_content, meta_json, examples_json, tags_json,"
-                     " code_snippets_json, question_id, status"
+                     " code_snippets_json, question_id, status, paid_only"
                      " FROM problem_cache WHERE title_slug = ?"));
   query.addBindValue(titleSlug);
   if (!query.exec()) {
@@ -193,6 +196,8 @@ ProblemDetail ProblemCache::detail(const QString& titleSlug) const {
     return d;
   }
   if (!query.next()) return d;
+  // RC-2：即使旧版本曾缓存会员题面，也绝不向社区版 UI 返回。
+  if (query.value(13).toBool()) return {};
 
   d.frontendId = query.value(0).toString();
   d.title = query.value(1).toString();
@@ -228,16 +233,33 @@ bool ProblemCache::hasDetail(const QString& titleSlug) const {
   return detail(titleSlug).isValid();
 }
 
+bool ProblemCache::isPaidOnly(const QString& titleSlug) const {
+  if (titleSlug.isEmpty() || !store_ || !store_->isOpen()) return false;
+  QSqlQuery query(store_->database());
+  query.prepare(QStringLiteral("SELECT paid_only FROM problem_cache WHERE title_slug = ?"));
+  query.addBindValue(titleSlug);
+  return query.exec() && query.next() && query.value(0).toBool();
+}
+
+bool ProblemCache::setPaidOnly(const QString& titleSlug, bool paidOnly) {
+  if (titleSlug.isEmpty() || !store_ || !store_->isOpen()) return false;
+  QSqlQuery query(store_->database());
+  query.prepare(QStringLiteral("UPDATE problem_cache SET paid_only = ? WHERE title_slug = ?"));
+  query.addBindValue(paidOnly ? 1 : 0);
+  query.addBindValue(titleSlug);
+  return query.exec();
+}
+
 bool ProblemCache::putDetail(const ProblemDetail& detail) {
-  if (!detail.isValid() || !store_ || !store_->isOpen()) return false;
+  if (!detail.isValid() || !store_ || !store_->isOpen() || detail.paidOnly) return false;
 
   QSqlQuery query(store_->database());
   query.prepare(
       QStringLiteral("INSERT INTO problem_cache"
                      " (id, title, title_cn, title_slug, difficulty, tags_json, description,"
                      "  translated_content, starter_code, code_snippets_json, meta_json,"
-                     "  question_id, examples_json, fetched_at)"
-                     " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+                     "  question_id, examples_json, paid_only, fetched_at)"
+                     " VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
                      " ON CONFLICT(id) DO UPDATE SET"
                      " title = excluded.title,"
                      " title_cn = excluded.title_cn,"
@@ -251,6 +273,7 @@ bool ProblemCache::putDetail(const ProblemDetail& detail) {
                      " meta_json = excluded.meta_json,"
                      " question_id = excluded.question_id,"
                      " examples_json = excluded.examples_json,"
+                     " paid_only = excluded.paid_only,"
                      " fetched_at = excluded.fetched_at"));
 
   query.addBindValue(detail.frontendId);
@@ -274,6 +297,7 @@ bool ProblemCache::putDetail(const ProblemDetail& detail) {
       examples.push_back({detail.sampleTestCase, QString()});
     query.addBindValue(examplesToJson(examples));
   }
+  query.addBindValue(0);  // paidOnly=true 的详情在入口即拒绝，不写入社区版缓存
   query.addBindValue(nowIso());
   if (!query.exec()) {
     LOG_WARN("problem_cache detail upsert failed: {}", query.lastError().text().toStdString());

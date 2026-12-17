@@ -1,4 +1,5 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Controls.Basic
 
 // 上下文：logModel / logBridge / theme
@@ -19,7 +20,7 @@ Rectangle {
         anchors.margins: 6
         spacing: 8
 
-        Rectangle {
+        Squircle {
             id: followBtn
             width: followLabel.implicitWidth + 16
             height: 24
@@ -49,7 +50,7 @@ Rectangle {
             }
         }
 
-        Rectangle {
+        Squircle {
             id: clearBtn
             width: clearLabel.implicitWidth + 16
             height: 24
@@ -103,7 +104,7 @@ Rectangle {
                 implicitWidth: 10
                 color: root.ctxOk ? theme.scrollTrack : "transparent"
             }
-            contentItem: Rectangle {
+            contentItem: Squircle {
                 implicitWidth: 6
                 radius: 3
                 color: {
@@ -121,6 +122,7 @@ Rectangle {
             width: list.width
             height: lineLabel.implicitHeight + 2
 
+            // Model 按等级提供整行颜色：INFO 绿、WARNING 黄、ERROR 红、DEBUG/TRACE 灰。
             Text {
                 id: lineLabel
                 anchors.left: parent.left

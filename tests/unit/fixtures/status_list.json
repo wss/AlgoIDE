@@ -1,31 +1,31 @@
 {
-  "user_name": "",
+  "user_name": "algoide-fixture",
   "num_solved": 1,
   "num_total": 4,
   "stat_status_pairs": [
     {
-      "stat": {"question_id": 1000001, "frontend_question_id": "1", "question__title_slug": "two-sum"},
+      "stat": {"question_id": 1000001, "frontend_question_id": "101", "question__title_slug": "pair-sum", "question__title": "Pair Sum"},
       "status": "ac",
       "difficulty": {"level": 1},
       "paid_only": false
     },
     {
-      "stat": {"question_id": 1000002, "frontend_question_id": "2", "question__title_slug": "add-two-numbers"},
+      "stat": {"question_id": 1000002, "frontend_question_id": "102", "question__title_slug": "concatenate-values", "question__title": "Concatenate Values"},
       "status": "notac",
       "difficulty": {"level": 2},
       "paid_only": false
     },
     {
-      "stat": {"question_id": 1000003, "frontend_question_id": "3", "question__title_slug": "longest-substring-without-repeating-characters"},
+      "stat": {"question_id": 1000003, "frontend_question_id": "103", "question__title_slug": "distinct-characters", "question__title": "Distinct Characters"},
       "status": null,
       "difficulty": {"level": 2},
       "paid_only": false
     },
     {
-      "stat": {"question_id": 1000570, "frontend_question_id": "LCP 82", "question__title_slug": "cnHoX6"},
+      "stat": {"question_id": 1000004, "frontend_question_id": "INTERVIEW 82", "question__title_slug": "interview-demo-82", "question__title": "Interview Demo"},
       "status": null,
       "difficulty": {"level": 3},
-      "paid_only": false
+      "paid_only": true
     }
   ]
 }

@@ -8,6 +8,7 @@
 #include <QVBoxLayout>
 #include <QGuiApplication>
 
+#include "ui/smooth_widgets.h"
 #include "ui/theme_palette.h"
 
 namespace alg::ui {
@@ -34,11 +35,12 @@ LoginWidget::LoginWidget(QWidget* parent) : QWidget(parent) {
   header->addWidget(usernameLabel_);
   root->addLayout(header);
 
-  webContainer_ = new QFrame(this);
-  webContainer_->setObjectName(QStringLiteral("loginWebFrame"));
-  webContainer_->setAttribute(Qt::WA_StyledBackground, true);
+  auto* webFrame = new SmoothFrame(this);
+  webFrame->setObjectName(QStringLiteral("loginWebFrame"));
+  webFrame->setClipToShape(true);
+  webContainer_ = webFrame;
   webLayout_ = new QVBoxLayout(webContainer_);
-  webLayout_->setContentsMargins(0, 0, 0, 0);
+  webLayout_->setContentsMargins(1, 1, 1, 1);
   webLayout_->setSpacing(0);
   root->addWidget(webContainer_, 1);
 
@@ -51,13 +53,13 @@ LoginWidget::LoginWidget(QWidget* parent) : QWidget(parent) {
   auto* buttons = new QHBoxLayout;
   buttons->addStretch(1);
 
-  connectButton_ = new QPushButton(tr("刷新登录页"), this);
+  connectButton_ = new SmoothButton(tr("刷新登录页"), this);
   connectButton_->setObjectName(QStringLiteral("loginConnectButton"));
 
-  retryButton_ = new QPushButton(tr("重新登录"), this);
+  retryButton_ = new SmoothButton(tr("重新登录"), this);
   retryButton_->setObjectName(QStringLiteral("loginRetryButton"));
 
-  logoutButton_ = new QPushButton(tr("退出登录"), this);
+  logoutButton_ = new SmoothButton(tr("退出登录"), this);
   logoutButton_->setObjectName(QStringLiteral("loginLogoutButton"));
 
   buttons->addWidget(connectButton_);
@@ -82,32 +84,23 @@ void LoginWidget::refreshTheme() {
     usernameLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text1().name()));
   }
   if (webContainer_) {
+    static_cast<SmoothFrame*>(webContainer_)->setSurface(theme::bg0(), theme::bg3(), 12);
     webContainer_->setStyleSheet(QStringLiteral(
-        "#loginWebFrame {"
-        "  background: %1;"
-        "  border: 1px solid %2;"
-        "  border-radius: 12px;"
-        "}")
-                                     .arg(theme::bg0().name(), theme::bg3().name()));
+        "#loginWebFrame { background: transparent; border: none; }"));
   }
   if (errorLabel_) {
     errorLabel_->setStyleSheet(
         QStringLiteral("color: %1; padding: 4px 0;").arg(theme::hard().name()));
   }
   const QString primaryBtn = QStringLiteral(
-      "QPushButton { background:%1; color:%2; border:1px solid %1; font-weight:700; "
-      "padding:5px 14px; }"
-      "QPushButton:hover { background:%3; }")
-                                   .arg(theme::solid().name(), theme::solidInk().name(),
-                                        theme::text0().name());
+      "QPushButton { color:%1; font-weight:700; padding:5px 14px; }")
+                                   .arg(theme::solidInk().name());
   if (connectButton_) connectButton_->setStyleSheet(primaryBtn);
   if (retryButton_) retryButton_->setStyleSheet(primaryBtn);
   if (logoutButton_) {
     logoutButton_->setStyleSheet(
-        QStringLiteral(
-            "QPushButton { background:transparent; color:%1; border:1px solid %1; padding:5px 14px; }"
-            "QPushButton:hover { background:%2; }")
-            .arg(theme::hard().name(), theme::bg2().name()));
+        QStringLiteral("QPushButton { color:%1; padding:5px 14px; }")
+            .arg(theme::hard().name()));
   }
 }
 

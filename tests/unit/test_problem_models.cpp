@@ -1,7 +1,13 @@
+#include <QSignalSpy>
+
 #include <gtest/gtest.h>
 
+#include "ui/problem_detail_model.h"
+#include "ui/problem_detail_panel.h"
 #include "ui/problem_filter_model.h"
+#include "ui/problem_list_bridge.h"
 #include "ui/problem_list_model.h"
+#include "ui/problems_panel.h"
 
 namespace {
 
@@ -91,7 +97,7 @@ TEST(ProblemListModelTest, SetProblemsReplacesContent) {
   EXPECT_EQ(m.rowCount(), 0);
 }
 
-TEST(ProblemFilterModelTest, KeywordMatchesFrontendIdOnly) {
+TEST(ProblemFilterModelTest, KeywordMatchesIdEnglishTitleAndSlug) {
   ProblemListModel source;
   fillModel(&source);
   ProblemFilterModel proxy;
@@ -100,7 +106,10 @@ TEST(ProblemFilterModelTest, KeywordMatchesFrontendIdOnly) {
   EXPECT_EQ(proxy.rowCount(), 3);  // 无过滤
 
   proxy.setKeyword("sum");
-  EXPECT_EQ(proxy.rowCount(), 0);  // 标题不再参与搜索
+  EXPECT_EQ(proxy.rowCount(), 1);  // 英文标题 / slug
+
+  proxy.setKeyword("MEDIAN-OF-TWO");
+  EXPECT_EQ(proxy.rowCount(), 1);  // slug，大小写不敏感
 
   proxy.setKeyword("4");
   EXPECT_EQ(proxy.rowCount(), 1);  // Median（题号）
@@ -112,17 +121,17 @@ TEST(ProblemFilterModelTest, KeywordMatchesFrontendIdOnly) {
   EXPECT_EQ(proxy.rowCount(), 0);
 }
 
-TEST(ProblemFilterModelTest, KeywordIgnoresChineseTitle) {
+TEST(ProblemFilterModelTest, KeywordMatchesChineseTitle) {
   ProblemListModel source;
   fillModel(&source);
   ProblemFilterModel proxy;
   proxy.setSourceModel(&source);
 
   proxy.setKeyword(QStringLiteral("两数"));
-  EXPECT_EQ(proxy.rowCount(), 0);
+  EXPECT_EQ(proxy.rowCount(), 2);
 
   proxy.setKeyword(QStringLiteral("中位数"));
-  EXPECT_EQ(proxy.rowCount(), 0);
+  EXPECT_EQ(proxy.rowCount(), 1);
 }
 
 TEST(ProblemFilterModelTest, FiltersByDifficulty) {
@@ -188,6 +197,16 @@ TEST(ProblemListModelTest, ExposesStatusRole) {
   EXPECT_FALSE(m.data(QModelIndex(), ProblemListModel::StatusRole).isValid());
 }
 
+TEST(ProblemListModelTest, ExposesPaidOnlyRole) {
+  ProblemListModel m;
+  Problem p = makeProblem("9001", "Member Demo", "member-demo", "Medium", {});
+  p.paidOnly = true;
+  m.setProblems({p});
+  EXPECT_TRUE(m.data(m.index(0, 0), ProblemListModel::PaidOnlyRole).toBool());
+  EXPECT_EQ(m.roleNames().value(ProblemListModel::PaidOnlyRole), QByteArray("paidOnly"));
+  EXPECT_FALSE(m.data(QModelIndex(), ProblemListModel::PaidOnlyRole).isValid());
+}
+
 TEST(ProblemFilterModelTest, PassesThroughStatusRole) {
   ProblemListModel source;
   Problem p = makeProblem("1", "Two Sum", "two-sum", "Easy", {});
@@ -197,6 +216,87 @@ TEST(ProblemFilterModelTest, PassesThroughStatusRole) {
   proxy.setSourceModel(&source);
   const QModelIndex idx = proxy.index(0, 0);
   EXPECT_EQ(proxy.data(idx, ProblemListModel::StatusRole).toString(), QStringLiteral("AC"));
+}
+
+TEST(ProblemFilterModelTest, TagFilterMatchesSlugEnglishAndChineseNames) {
+  ProblemListModel source;
+  Problem p = makeProblem("1", "Pair Sum", "pair-sum", "Easy", {});
+  p.tags = {{QStringLiteral("array"), QStringLiteral("Array"), QStringLiteral("数组")}};
+  source.setProblems({p});
+  ProblemFilterModel proxy;
+  proxy.setSourceModel(&source);
+  for (const QString& key : {QStringLiteral("array"), QStringLiteral("Array"),
+                             QStringLiteral("数组")}) {
+    proxy.setTags({key});
+    EXPECT_EQ(proxy.rowCount(), 1) << key.toStdString();
+  }
+  proxy.setTags({QStringLiteral("math")});
+  EXPECT_EQ(proxy.rowCount(), 0);
+}
+
+TEST(ProblemListBridgeTest, ClearFiltersRestoresAllControls) {
+  alg::ProblemListBridge bridge;
+  bridge.setAvailableTags({QStringLiteral("全部标签"), QStringLiteral("数组")},
+                          {QString(), QStringLiteral("array")});
+  bridge.setKeyword(QStringLiteral("pair"));
+  bridge.setDifficultyIndex(2);
+  bridge.setTagIndex(1);
+  QSignalSpy tagSpy(&bridge, &alg::ProblemListBridge::tagEdited);
+  bridge.clearFilters();
+  EXPECT_TRUE(bridge.keyword().isEmpty());
+  EXPECT_EQ(bridge.difficultyIndex(), 0);
+  EXPECT_EQ(bridge.tagIndex(), 0);
+  ASSERT_EQ(tagSpy.count(), 1);
+  EXPECT_TRUE(tagSpy.at(0).at(0).toString().isEmpty());
+}
+
+TEST(ProblemsPanelTest, TagSelectionSurvivesRefreshAndClearRestoresRows) {
+  QVector<Problem> problems;
+  for (int i = 0; i < 3; ++i) {
+    Problem p = makeProblem(QString::number(i + 1), QStringLiteral("Problem %1").arg(i),
+                            QStringLiteral("problem-%1").arg(i), "Easy", {});
+    alg::ProblemTag tag;
+    tag.slug = i == 2 ? QStringLiteral("string") : QStringLiteral("array");
+    tag.name = i == 2 ? QStringLiteral("String") : QStringLiteral("Array");
+    tag.translatedName = i == 2 ? QStringLiteral("字符串") : QStringLiteral("数组");
+    p.tags = {tag};
+    problems.push_back(p);
+  }
+  alg::ProblemsPanel panel;
+  panel.setProblems(problems);
+  auto* bridge = panel.findChild<alg::ProblemListBridge*>();
+  ASSERT_NE(bridge, nullptr);
+  EXPECT_TRUE(bridge->availableTags().contains(QStringLiteral("数组")));
+  panel.setTagFilter(QStringLiteral("array"));
+  EXPECT_EQ(panel.visibleCount(), 2);
+  const int selected = bridge->tagIndex();
+  panel.setProblems(problems);
+  EXPECT_EQ(bridge->tagIndex(), selected);
+  EXPECT_EQ(panel.visibleCount(), 2);
+  bridge->clearFilters();
+  EXPECT_EQ(panel.visibleCount(), 3);
+}
+
+TEST(ProblemDetailModelTest, ExposesLocalizedUniqueTags) {
+  alg::ProblemDetailModel model;
+  alg::ProblemDetail detail;
+  detail.tags = {{QStringLiteral("array"), QStringLiteral("Array"), QStringLiteral("数组")},
+                 {QStringLiteral("array-copy"), QString(), QStringLiteral("数组")},
+                 {QStringLiteral("hash-table"), QStringLiteral("Hash Table"), QString()}};
+  model.setDetail(detail);
+  EXPECT_EQ(model.tags(), QStringList({QStringLiteral("数组"), QStringLiteral("Hash Table")}));
+  model.clear();
+  EXPECT_TRUE(model.tags().isEmpty());
+}
+
+TEST(ProblemDetailPanelTest, AcceptsOnlyHttpAndHttpsExternalLinks) {
+  EXPECT_TRUE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("https://example.com/a")));
+  EXPECT_TRUE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("http://example.com")));
+  EXPECT_FALSE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("javascript:alert(1)")));
+  EXPECT_FALSE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("file:///C:/a.txt")));
+  EXPECT_FALSE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("ftp://example.com/a")));
+  EXPECT_FALSE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("https:///missing-host")));
+  EXPECT_FALSE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("/relative")));
 }
 
 }  // namespace

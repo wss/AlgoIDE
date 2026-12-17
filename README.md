@@ -14,7 +14,7 @@ An install-and-go native Windows IDE for algorithm practice: sign in to LeetCode
 | 能力 | 说明 |
 |---|---|
 | 题库与登录 | 应用内 WebEngine 登录 leetcode.cn；会话 DPAPI 加密落库，重启可恢复 |
-| 题目浏览 | 全量列表（中文标题优先）、搜索、难度/标签/已做筛选、详情与示例 |
+| 题目浏览 | 全量列表（中文标题优先）、搜索、难度/标签筛选、已做标记、详情与示例 |
 | 本地编码 | C++17 编辑器：高亮、补全（片段 + 库函数）、行号、查找替换、自动保存 |
 | Run / Test | 内置 MinGW 编译；自定义输入运行；示例 + 自定义用例批量测试 |
 | 提交判题 | 一键提交；快轮询 + 兜底轮询；结果与历史提交展示 |
@@ -129,6 +129,12 @@ CI：push / PR 走 `.github/workflows/ci.yml`；打 `v*` tag 走 release 工作�
 
 ---
 
+## 非官方声明与内容边界
+
+AlgoIDE 是独立的非官方社区项目，与 LeetCode / 力扣及其运营方无隶属、赞助或背书关系。项目不绕过登录、验证码、访问控制或会员限制；已知会员题只显示摘要与 VIP 标识，详情统一跳转官方页面，不在应用内读取、展示、缓存或提交。
+
+GPL-3.0 仅覆盖 AlgoIDE 自身代码，不代表平台题面、测试数据、商标或在线内容随之开源。使用者和发布者应遵守平台服务条款及内容授权；完整说明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
 ## License
 
-[GPL-3.0](LICENSE)
+[GPL-3.0](LICENSE)。第三方组件适用各自许可，发布包同时携带 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) 与 [`licenses/`](licenses/) 中的许可原文。

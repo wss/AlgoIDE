@@ -1,4 +1,5 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -53,23 +54,30 @@ Rectangle {
         }
 
         RowLayout {
-            id: filterRow
             Layout.fillWidth: true
-            Layout.fillHeight: false
             Layout.preferredHeight: 32
             Layout.minimumHeight: 32
-            spacing: 8
             AlgoTextField {
+                id: searchField
                 Layout.fillWidth: true
                 uiTheme: theme
-                placeholderText: "搜索题号"
+                placeholderText: "搜索题号 / 中英文标题 / slug"
                 text: root.ctxOk ? problemBridge.keyword : ""
                 onTextEdited: function (t) {
                     if (problemBridge) problemBridge.keyword = t
                 }
+                onAccepted: list.forceActiveFocus()
             }
+        }
+
+        RowLayout {
+            id: filterRow
+            Layout.fillWidth: true
+            Layout.preferredHeight: 32
+            Layout.minimumHeight: 32
+            spacing: 8
             AlgoComboBox {
-                Layout.preferredWidth: 110
+                Layout.preferredWidth: 104
                 uiTheme: theme
                 model: ["全部难度", "简单", "中等", "困难"]
                 currentIndex: root.ctxOk ? problemBridge.difficultyIndex : 0
@@ -77,13 +85,35 @@ Rectangle {
                     if (problemBridge) problemBridge.difficultyIndex = i
                 }
             }
-            Text {
-                visible: root.ctxOk && problemBridge.progressVisible
-                text: root.ctxOk ? problemBridge.progressText : ""
-                color: root.ctxOk ? theme.text2 : "#888888"
-                font.pixelSize: 11
-                Layout.alignment: Qt.AlignVCenter
+            AlgoComboBox {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 120
+                uiTheme: theme
+                model: root.ctxOk ? problemBridge.availableTags : ["全部标签"]
+                currentIndex: root.ctxOk ? problemBridge.tagIndex : 0
+                onActivated: function (i) {
+                    if (problemBridge) problemBridge.tagIndex = i
+                }
             }
+            AlgoButton {
+                text: "清空"
+                flat: true
+                uiTheme: theme
+                toolTip: "清空关键词、难度和标签筛选"
+                onClicked: {
+                    if (problemBridge) problemBridge.clearFilters()
+                    searchField.forceActiveFocus()
+                }
+            }
+        }
+
+        Text {
+            visible: root.ctxOk && problemBridge.progressVisible
+            text: root.ctxOk ? problemBridge.progressText : ""
+            color: root.ctxOk ? theme.text2 : "#888888"
+            font.pixelSize: 11
+            Layout.fillWidth: true
+            elide: Text.ElideRight
         }
 
         ListView {
@@ -98,6 +128,35 @@ Rectangle {
             cacheBuffer: 240
             maximumFlickVelocity: 2500
             flickDeceleration: 2500
+            focus: true
+            activeFocusOnTab: true
+            keyNavigationWraps: false
+            highlightFollowsCurrentItem: true
+
+            function activateCurrent() {
+                if (currentIndex >= 0 && currentItem && problemBridge)
+                    problemBridge.select(currentItem.titleSlug)
+            }
+            onCountChanged: {
+                if (count <= 0) currentIndex = -1
+                else if (currentIndex < 0 || currentIndex >= count) currentIndex = 0
+            }
+            Keys.onUpPressed: function (event) {
+                if (currentIndex > 0) --currentIndex
+                event.accepted = true
+            }
+            Keys.onDownPressed: function (event) {
+                if (currentIndex < count - 1) ++currentIndex
+                event.accepted = true
+            }
+            Keys.onReturnPressed: function (event) {
+                activateCurrent()
+                event.accepted = true
+            }
+            Keys.onEnterPressed: function (event) {
+                activateCurrent()
+                event.accepted = true
+            }
 
             ScrollBar.vertical: ScrollBar {
                 id: vbar
@@ -109,7 +168,7 @@ Rectangle {
                     implicitWidth: 10
                     color: root.ctxOk ? theme.scrollTrack : "transparent"
                 }
-                contentItem: Rectangle {
+                contentItem: Squircle {
                     implicitWidth: 6
                     radius: 3
                     color: {
@@ -126,14 +185,19 @@ Rectangle {
                 required property string translatedTitle
                 required property string difficulty
                 required property string status
+                required property bool paidOnly
                 required property int index
 
                 width: list.width
                 height: 40
                 readonly property bool selected: list.currentIndex === del.index
                 readonly property bool ac: (del.status || "").toUpperCase() === "AC"
+                Accessible.role: Accessible.ListItem
+                Accessible.name: del.frontendId + " " + del.translatedTitle +
+                                 (del.paidOnly ? "，会员题，将在官方页面打开" : "")
+                Accessible.focusable: true
 
-                Rectangle {
+                Squircle {
                     anchors.fill: parent
                     radius: 4
                     color: {
@@ -141,15 +205,22 @@ Rectangle {
                         if (del.selected) return theme.bg2
                         return delMouse.containsMouse ? theme.bg2 : "transparent"
                     }
-                    Behavior on color { ColorAnimation { duration: 80 } }
+                    Behavior on color {
+                        ColorAnimation { duration: root.ctxOk ? theme.motionFast : 90; easing.type: Easing.OutCubic }
+                    }
 
-                    Rectangle {
+                    Squircle {
+                        objectName: "problemSelectionIndicator"
                         width: 3
                         height: parent.height - 8
                         anchors.verticalCenter: parent.verticalCenter
                         radius: 1
                         color: root.ctxOk ? theme.lineAccent : "transparent"
-                        visible: del.selected
+                        opacity: del.selected ? 1 : 0
+                        // 保留几何，只淡入选中指示，不让题库行随选择发生位移。
+                        Behavior on opacity {
+                            NumberAnimation { duration: root.ctxOk ? theme.motionFast : 90; easing.type: Easing.OutCubic }
+                        }
                     }
 
                     Text {
@@ -163,12 +234,24 @@ Rectangle {
                     }
                     Text {
                         x: 54
-                        width: parent.width - 54 - 72
+                        width: parent.width - 54 - 112
                         anchors.verticalCenter: parent.verticalCenter
                         text: del.translatedTitle
                         color: root.ctxOk ? theme.text0 : "transparent"
                         font.pixelSize: 13
                         elide: Text.ElideRight
+                    }
+                    Text {
+                        visible: del.paidOnly
+                        anchors.right: parent.right
+                        anchors.rightMargin: 74
+                        width: 28
+                        anchors.verticalCenter: parent.verticalCenter
+                        horizontalAlignment: Text.AlignHCenter
+                        text: "VIP"
+                        color: root.ctxOk ? theme.medium : "#9A6700"
+                        font.pixelSize: 10
+                        font.bold: true
                     }
                     Text {
                         anchors.right: parent.right
@@ -203,6 +286,32 @@ Rectangle {
                             problemBridge.select(del.titleSlug)
                         }
                     }
+                }
+            }
+        }
+
+        Column {
+            anchors.centerIn: list
+            width: Math.max(180, list.width - 32)
+            spacing: 10
+            visible: list.count === 0
+            Text {
+                width: parent.width
+                horizontalAlignment: Text.AlignHCenter
+                wrapMode: Text.Wrap
+                text: "未找到匹配题目\n试试清空关键词、难度或标签筛选"
+                color: root.ctxOk ? theme.text2 : "#888888"
+                font.pixelSize: 13
+                lineHeight: 1.4
+            }
+            AlgoButton {
+                anchors.horizontalCenter: parent.horizontalCenter
+                text: "清空筛选"
+                primary: true
+                uiTheme: theme
+                onClicked: {
+                    if (problemBridge) problemBridge.clearFilters()
+                    searchField.forceActiveFocus()
                 }
             }
         }

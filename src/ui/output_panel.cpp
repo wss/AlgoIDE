@@ -1,14 +1,21 @@
 #include "ui/output_panel.h"
 
+#include <QComboBox>
 #include <QFont>
+#include <QHBoxLayout>
+#include <QKeyEvent>
 #include <QLabel>
 #include <QPlainTextEdit>
+#include <QPushButton>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickWidget>
+#include <QSignalBlocker>
 #include <QSizePolicy>
+#include <QTextCursor>
 #include <QVBoxLayout>
 
+#include "common/problem.h"
 #include "core/compiler_service.h"
 #include "core/runner_engine.h"
 #include "ui/error_list_model.h"
@@ -16,6 +23,7 @@
 #include "ui/output_text_model.h"
 #include "ui/qml_theme.h"
 #include "ui/qml_theme_apply.h"
+#include "ui/smooth_widgets.h"
 #include "ui/theme_palette.h"
 
 namespace alg {
@@ -26,17 +34,54 @@ OutputPanel::OutputPanel(QWidget* parent) : QWidget(parent) {
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(6, 4, 6, 4);
 
-  inputLabel_ = new QLabel(
-      tr("自定义输入：运行时作为单用例运行；留空则批量运行全部测试用例"), this);
-  layout->addWidget(inputLabel_);
+  auto* inputHeader = new QHBoxLayout();
+  inputHeader->setContentsMargins(0, 0, 0, 0);
+  inputHeader->setSpacing(8);
+  inputLabel_ = new QLabel(tr("自定义输入 · 当前：批量运行全部用例"), this);
+  inputLabel_->setObjectName(QStringLiteral("customInputLabel"));
+  inputHeader->addWidget(inputLabel_, 1);
+  exampleCombo_ = new QComboBox(this);
+  exampleCombo_->setObjectName(QStringLiteral("exampleComboBox"));
+  exampleCombo_->setSizeAdjustPolicy(QComboBox::AdjustToContents);
+  exampleCombo_->setToolTip(tr("切换示例只更新填入提示，不覆盖输入框内容"));
+  inputHeader->addWidget(exampleCombo_);
+  exampleHint_ = new QLabel(tr("空输入按 Tab 填入"), this);
+  exampleHint_->setObjectName(QStringLiteral("exampleHint"));
+  inputHeader->addWidget(exampleHint_);
+  exampleButton_ = new SmoothButton(tr("使用示例"), this);
+  exampleButton_->setObjectName(QStringLiteral("useExampleButton"));
+  exampleButton_->setFlat(true);
+  inputHeader->addWidget(exampleButton_);
+  clearButton_ = new SmoothButton(tr("清空"), this);
+  clearButton_->setObjectName(QStringLiteral("clearInputButton"));
+  clearButton_->setFlat(true);
+  clearButton_->setToolTip(tr("清空当前输入，清空后可选择示例填入"));
+  inputHeader->addWidget(clearButton_);
+  layout->addLayout(inputHeader);
 
   inputEdit_ = new QPlainTextEdit(this);
+  inputEdit_->setObjectName(QStringLiteral("customInputEdit"));
   inputEdit_->setMinimumHeight(0);  // 允许底栏被竖直分割条压矮
   inputEdit_->setMaximumHeight(200);
   inputEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   inputEdit_->setFont(QFont(QStringLiteral("Consolas"), 10));
-  inputEdit_->setPlaceholderText(tr("nums = [2,7,11,15]\ntarget = 9"));
+  inputEdit_->setTabChangesFocus(false);  // 非空时 Tab 仍是普通缩进
+  inputEdit_->installEventFilter(this);
   layout->addWidget(inputEdit_);
+
+  connect(exampleButton_, &QPushButton::clicked, this, &OutputPanel::acceptExampleInput);
+  connect(clearButton_, &QPushButton::clicked, this, [this]() {
+    inputEdit_->clear();
+    inputEdit_->setFocus(Qt::OtherFocusReason);
+  });
+  connect(exampleCombo_, &QComboBox::currentIndexChanged, this, [this](int index) {
+    if (index < 0 || index >= exampleInputs_.size()) return;
+    exampleIndex_ = index;
+    updateExampleUi();
+  });
+  connect(inputEdit_, &QPlainTextEdit::textChanged, this, &OutputPanel::updateExampleUi);
+  connect(inputEdit_, &QPlainTextEdit::textChanged, this, &OutputPanel::customInputEdited);
+  updateExampleUi();
 
   runModel_ = new OutputTextModel(
       tr("运行结果（退出码 / stdout / stderr）显示在这里"), this);
@@ -151,13 +196,135 @@ QString OutputPanel::customInput() const {
   return inputEdit_->toPlainText().trimmed();
 }
 
+QString OutputPanel::customInputDraft() const {
+  return inputEdit_->toPlainText();
+}
+
 void OutputPanel::setCustomInput(const QString& text) {
   inputEdit_->setPlainText(text);
+}
+
+void OutputPanel::setProblemExample(const ProblemDetail& detail) {
+  examplesLoading_ = false;
+  exampleInputs_.clear();
+  if (!detail.examples.isEmpty()) {
+    for (const ProblemExample& example : detail.examples) exampleInputs_ << example.input;
+  } else if (!detail.sampleTestCase.trimmed().isEmpty()) {
+    exampleInputs_ << detail.sampleTestCase;
+  }
+  exampleIndex_ = 0;
+  {
+    const QSignalBlocker blocker(exampleCombo_);
+    exampleCombo_->clear();
+    for (int i = 0; i < exampleInputs_.size(); ++i)
+      exampleCombo_->addItem(tr("示例 %1").arg(i + 1));
+    exampleCombo_->setCurrentIndex(exampleInputs_.isEmpty() ? -1 : 0);
+  }
+  updateExampleUi();
+}
+
+void OutputPanel::setExampleInput(const QString& text) {
+  examplesLoading_ = false;
+  exampleInputs_.clear();
+  if (!text.trimmed().isEmpty()) exampleInputs_ << text;
+  exampleIndex_ = 0;
+  {
+    const QSignalBlocker blocker(exampleCombo_);
+    exampleCombo_->clear();
+    if (!exampleInputs_.isEmpty()) {
+      exampleCombo_->addItem(tr("示例 1"));
+      exampleCombo_->setCurrentIndex(0);
+    }
+  }
+  updateExampleUi();
+}
+
+void OutputPanel::beginProblemLoading() {
+  examplesLoading_ = true;
+  exampleInputs_.clear();
+  exampleIndex_ = 0;
+  {
+    const QSignalBlocker blocker(exampleCombo_);
+    exampleCombo_->clear();
+  }
+  updateExampleUi();
+}
+
+void OutputPanel::finishProblemLoading() {
+  if (!examplesLoading_) return;
+  examplesLoading_ = false;
+  updateExampleUi();
+}
+
+void OutputPanel::fillExampleInput(int index) {
+  if (examplesLoading_ || !inputEdit_->toPlainText().isEmpty() || index < 0 ||
+      index >= exampleInputs_.size() || exampleInputs_.at(index).trimmed().isEmpty())
+    return;
+  exampleIndex_ = index;
+  exampleCombo_->setCurrentIndex(index);
+  acceptExampleInput();
+}
+
+QString OutputPanel::currentExampleInput() const {
+  return exampleIndex_ >= 0 && exampleIndex_ < exampleInputs_.size()
+             ? exampleInputs_.at(exampleIndex_)
+             : QString();
+}
+
+void OutputPanel::updateExampleUi() {
+  const QString exampleText = currentExampleInput();
+  const bool hasExample = !examplesLoading_ && !exampleText.trimmed().isEmpty();
+  const bool inputEmpty = inputEdit_->toPlainText().isEmpty();
+  inputEdit_->setPlaceholderText(
+      examplesLoading_
+          ? tr("当前题示例加载中…")
+          : (hasExample ? exampleText : tr("暂无当前题示例，可手动输入；留空运行全部用例")));
+  inputLabel_->setText(inputEdit_->toPlainText().trimmed().isEmpty()
+                           ? tr("自定义输入 · 当前：批量运行全部用例")
+                           : tr("自定义输入 · 当前：单用例运行"));
+  exampleCombo_->setVisible(!examplesLoading_ && exampleInputs_.size() > 1);
+  exampleCombo_->setEnabled(!examplesLoading_);
+  exampleHint_->setVisible(hasExample);
+  exampleButton_->setEnabled(hasExample && inputEmpty);
+  exampleButton_->setToolTip(examplesLoading_
+                                 ? tr("当前题示例加载中")
+                                 : (!hasExample
+                                        ? tr("当前题目暂无可用示例")
+                                        : (inputEmpty
+                                               ? tr("填入当前选中的示例（也可按 Tab）")
+                                               : tr("清空当前输入后才能填入示例，已有内容不会被覆盖"))));
+  clearButton_->setEnabled(!inputEmpty);
+}
+
+void OutputPanel::acceptExampleInput() {
+  // Tab 与鼠标共用同一保护：空白字符也属于用户内容，不擅自覆盖。
+  const QString exampleText = currentExampleInput();
+  if (examplesLoading_ || exampleText.trimmed().isEmpty() ||
+      !inputEdit_->toPlainText().isEmpty())
+    return;
+  inputEdit_->setPlainText(exampleText);
+  inputEdit_->moveCursor(QTextCursor::End);
+  inputEdit_->setFocus(Qt::OtherFocusReason);
+}
+
+bool OutputPanel::eventFilter(QObject* watched, QEvent* event) {
+  if (watched == inputEdit_ && event->type() == QEvent::KeyPress) {
+    const auto* keyEvent = static_cast<QKeyEvent*>(event);
+    if (keyEvent->key() == Qt::Key_Tab && keyEvent->modifiers() == Qt::NoModifier) {
+      if (!currentExampleInput().trimmed().isEmpty() && inputEdit_->toPlainText().isEmpty()) {
+        acceptExampleInput();
+        return true;
+      }
+    }
+  }
+  return QWidget::eventFilter(watched, event);
 }
 
 void OutputPanel::refreshTheme() {
   if (inputLabel_)
     inputLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text1().name()));
+  if (exampleHint_)
+    exampleHint_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text2().name()));
   applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
 }
 

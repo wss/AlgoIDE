@@ -9,11 +9,12 @@
 #include <QTimer>
 #include <QWidget>
 
+#include "ui/smooth_widgets.h"
 #include "ui/theme_palette.h"
 
 namespace alg {
 
-ErrorBanner::ErrorBanner(QWidget* parent) : QFrame(parent) {
+ErrorBanner::ErrorBanner(QWidget* parent) : SmoothFrame(parent) {
   setObjectName(QStringLiteral("errorBanner"));
   setAttribute(Qt::WA_StyledBackground, true);
   hide();
@@ -52,13 +53,12 @@ ErrorBanner::ErrorBanner(QWidget* parent) : QFrame(parent) {
 }
 
 void ErrorBanner::refreshTheme() {
-  // 必须用 QFrame#errorBanner（与全局 QSS 同特异性），且挂在组件自身 stylesheet 上，
-  // 才能在 app 切主题后覆盖 QToolTip/QLabel 等继承色，避免「背景变了字还是反色」。
+  // 背景由共享 squircle 路径绘制，局部 QSS 只负责文字，避免矩形背景叠加。
+  setSurface(theme::bg1(), theme::bg3(), 10);
   setStyleSheet(QStringLiteral(
                     "QFrame#errorBanner {"
-                    "  background: %1;"
-                    "  border: 1px solid %2;"
-                    "  border-radius: 10px;"
+                    "  background: transparent;"
+                    "  border: none;"
                     "}"
                     "QLabel#toastIcon {"
                     "  color: %3;"
@@ -70,8 +70,7 @@ void ErrorBanner::refreshTheme() {
                     "  font-size: 13px;"
                     "  background: transparent;"
                     "}")
-                    .arg(theme::bg1().name(), theme::bg3().name(), theme::easy().name(),
-                         theme::text0().name()));
+                    .arg(theme::easy().name(), theme::text0().name()));
 }
 
 void ErrorBanner::showToast(const QString& message, int durationMs) {

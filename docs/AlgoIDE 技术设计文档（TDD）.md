@@ -1,7 +1,7 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V1.15（草案）  
-**关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.7（正式版）  
+**文档版本：** V1.24（草案）
+**关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.16（正式版）
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
 
@@ -9,6 +9,15 @@
 
 | 版本 | 日期 | 修订说明 |
 |---|---|---|
+| V1.24 | 2026-12-18 | 交互与便携运行收口：QML 统一 90/160ms 低干扰动画、0.985 按压反馈及减少动画降级；修复原生菜单标题注册顺序。`ProcessEngine` 与 GDB 子进程按当前工具链前置 `bin`，不改变父进程或系统 PATH，解决无外部 MinGW 时用户程序／被调试程序 `0xc0000135`。Debug 与 Release 各 343 项／58 套件通过；WebEngine 视图与 Profile 虽惰性创建，静态链接 DLL 仍在启动加载，AC-08 内存目标未达成。最终 ZIP（294.29MiB）与 IFW（231.38MiB）均完成审计、隔离安装／解压和包内编译、运行、GDB、插件及 GUI 冒烟。 |
+| V1.23 | 2026-12-17 | 题面示例与自定义输入闭环：输出区支持多示例切换、清空和实际运行模式提示；题面示例支持复制、按索引填入及添加为自定义用例；新增 `custom_input.txt` 按题原样保存草稿，切题／自动保存／关闭落盘。修复缓存同步详情被后执行加载态覆盖的问题，网络失败与会员阻断可退出加载态。新增工作区、输入区和题面动作测试，7 项聚焦测试通过，完整 CTest 1/1 通过（62.42 秒）；真实应用选题／滚动检查显示正常并以 0 退出。 |
+| V1.22 | 2026-12-17 | 自定义输入示例快捷填入：`detailReady` 同步到 `OutputPanel::setProblemExample`，优先取第一组结构化示例并以 `sampleTestCase` 兜底；选题开始先撤下旧示例但保留用户输入。输入完全为空时可通过无修饰键 Tab 或「使用示例」按钮填入，非空（含空白字符）不覆盖；无示例时隐藏提示并禁用按钮。新增 Tab/按钮、多个示例、切题与无示例交互测试，聚焦测试及完整 CTest 通过。 |
+| V1.21 | 2026-12-16 | 日志四级配色调整：INFO 由冰蓝改为绿色，复用 `theme::easy()`；WARNING 黄、ERROR/CRITICAL 红、DEBUG/TRACE 灰保持不变，无等级文本继续使用普通正文色。同步更新深浅主题颜色断言与 QML 注释。 |
+| V1.20 | 2026-12-16 | 补全与日志体验完善：普通输入、Backspace/Delete 在按键结束后统一刷新一次，弹窗关闭后删除也能重估候选；编辑器析构屏蔽文档信号引发的保存/补全副作用。日志按等级整行着色，INFO 冰蓝、WARNING 黄、ERROR/CRITICAL 红、DEBUG/TRACE 灰，适配深浅主题。新增删除恢复补全与等级颜色回归测试，完整 CTest 通过。 |
+| V1.19 | 2026-12-16 | 关闭崩溃修复：完整堆栈确认高亮器销毁解绑文档时触发 `textEdited`，自动保存回调访问已先析构的栈上 `QTimer`；自动保存与布局保存信号改以对应定时器作为接收者，定时器析构时由 Qt 自动断开。新增真实插件高亮器销毁回归测试，完整 CTest 通过；真实应用连续两轮启动/关闭均以 0 退出。V1.18 圆角加固保留，但不是本次关闭崩溃的根因。 |
+| V1.18 | 2026-12-15 | 稳定性修复：Windows 故障偏移经 Qt PDB 定位到 `QBindingStorage::registerDependency`；QML 边框子对象显式采用 C++ 所有权，圆角路径、填充色和边框快照的 GUI/渲染线程访问增加互斥保护。独立排查出强制 `AA_ShareOpenGLContexts` 导致的启动期崩溃，移除后最小 WebEngine 程序可渲染本地 HTML 并正常退出。新增动态详情与完整主窗口选题/缩放回归测试，完整 CTest 通过；原始 QML 故障路径未完整复现，真实窗口关闭及长期稳定性仍需观察。 |
+| V1.17 | 2026-12-15 | 修复 LeetCode `QuestionNode` 字段兼容：详情与 `questionTitle` 摘要改用 `isPaidOnly`，列表仍用 `paidOnly`；GraphQL 错误按 operation 记录脱敏摘要；增量摘要局部失败保留 REST 元数据，缺标题以 slug 兜底，已知会员新题跳过摘要/详情请求。QML 与原生控件共享 Figma 风格曲率渐入 squircle 路径，保留按钮、输入、菜单和补全交互；新增 `--contract` 免费题只读契约检查与界面回归测试。 |
+| V1.16 | 2026-12-15 | RC-1～RC-3 落地：保留 Qt Widgets 主骨架与现有 QML 面板；会员标记贯通详情 DTO 与 `paid_only` 缓存迁移，服务、缓存及应用层保守阻断并统一官方跳转；题库搜索/标签筛选与详情标签完善；主窗口布局持久化、三面板显隐和共享控件交互完善；补全增加变量类型感知与 scoped access 空前缀触发，高亮增加 PascalCase 类型与 Raw String；真实账号、全新 Windows、Release 性能及人工视觉检查保留至 RC-4。 |
 | V1.15 | 2026-08-19 | 打包与本地持久化收口：QML 打包继续沿 `windeployqt --qmldir qml` 路径；SQLite 默认库路径改为 `algoide.exe` 同目录 `algoide.db`，便于安装版/便携版统一迁移与排障。 |
 | V1.14 | 2026-08-18 | QML P2a：底栏 Output/Log 只读换壳（`OutputPane.qml` / `LogView.qml` + `OutputTextModel` / `LogLineModel`）；自定义输入与 Test/Submit/Debug 仍为 QWidget。 |
 | V1.13 | 2026-08-17 | QML P0：题目列表经 QQuickWidget 绑 ProblemFilterModel；`QmlTheme` / `ProblemListBridge`；ADR-11 与规格确认「换壳允许、核心不热卸载」。 |
@@ -169,9 +178,10 @@ algoide_tests    # 单元/集成测试
 职责：
 
 - 内嵌浏览器登录、Cookie 结构化维护、DPAPI 加密持久化、失效检测与清除；
-- WebEngine 按需创建 / 用后销毁（登录内存优化）：启动 restore 校验走 QNAM，
-  恢复成功则整个运行期零 WebEngine 占用；仅在实际打开登录页时惰性创建，
-  登录成功 / 登出 / 会话失效即整体销毁渲染进程（详见 6.1.2）；
+- WebEngine 视图按需创建 / 用后销毁（登录内存优化）：启动 restore 校验走 QNAM，
+  恢复成功则不创建 WebEngine 视图、Profile 或渲染进程；仅在实际打开登录页时惰性创建，
+  登录成功 / 登出 / 会话失效即整体销毁视图与 Profile（详见 6.1.2）。
+  当前应用静态链接 WebEngine，相关 DLL 仍在启动时加载，不能把“无渲染进程”表述为“零 WebEngine 内存占用”；
 - 不保存明文密码，不做账号密码登录。
 
 V0.1 登录方式（V1.2 决策，取代旧"本地桥页面 + 粘贴"双通道，见 PRD ADR-02 修订）：
@@ -242,11 +252,16 @@ signals:
 LeetCodeSessionManager 维护 QList<LeetCodeCookie> → LeetCodeClient::applyCookies() 注入独立 QNAM →
 GraphQL userStatus 认证请求 → 状态机迁移 → persist() 落库 → teardownWebEngine() 销毁渲染进程`
 
+Windows 图形初始化（V1.18）：应用不再显式设置 `Qt::AA_ShareOpenGLContexts`。本机最小
+`QApplication + QWebEngineView` 程序在强制共享 OpenGL 上下文时发生初始化崩溃，移除该设置后可
+加载本地 HTML 并正常退出；这是独立于 QML 属性绑定故障的启动问题。登录仍使用 WebEngine，
+QML 仍按既有渲染路径工作，不切换软件渲染或 `offscreen` 平台。
+
 职责边界：
 
 - `QWebEngineView` 只展示 LeetCode 网页并让用户完成登录（程序不接触密码 / 验证码 / 第三方凭据）；
 - `QWebEngineProfile` 负责浏览器会话环境，生命周期归 `LeetCodeSessionManager`，**按需惰性创建**：
-  启动 restore 校验走 QNAM，无需登录页时不创建 WebEngine（零渲染进程占用）；
+  启动 restore 校验走 QNAM，无需登录页时不创建 WebEngine 视图、Profile 或渲染进程；
   登录成功 / 登出 / 会话失效即整体销毁（`teardownWebEngine`：视图 → 容器 → Profile 顺序），
   下次登录重建全新 Profile。使用 OffTheRecord Profile（`NoPersistentCookies`），Cookie 只存内存，
   且已由 CookieStore 事件同步到内存 `cookies_` 并注入 QNAM Jar——WebEngine 销毁不影响已登录会话；
@@ -336,7 +351,8 @@ LeetCodeProvider 实现说明：
 |---|---|---|---|---|
 | GraphQL 入口 | POST `/graphql/` | Cookie（LEETCODE_SESSION、csrftoken）、浏览器 UA | `{query, variables}` | 见各 operation |
 | 题目列表 | 同上，operation `problemsetQuestionList` | 可匿名 | `variables: {categorySlug:"", skip, limit, filters}` | `data.problemsetQuestionList.{total, hasMore, questions[]}`，问题含 `frontendQuestionId / title / titleCn / titleSlug / difficulty / paidOnly / status / topicTags[{slug,name,nameTranslated}]`（V1.8：`status` 用于列表 ✅ 已做标记） |
-| 题目详情 | 同上，operation `questionData` | 可匿名 | `variables: {titleSlug}` | `data.question.{content, translatedContent, metaData(JSON 字符串), sampleTestCase, exampleTestcaseList[], codeSnippets[], questionFrontendId}` |
+| 标题摘要 | 同上，operation `questionTitle` | 可匿名 | `variables: {titleSlug}` | `data.question.{questionId, title, translatedTitle, titleSlug, difficulty, isPaidOnly, topicTags[{slug,name,nameTranslated}]}`；用于增量新题补中文标题/标签，已知会员题跳过该请求 |
+| 题目详情 | 同上，operation `questionData` | 可匿名 | `variables: {titleSlug}` | `data.question.{content, translatedContent, metaData(JSON 字符串), sampleTestCase, exampleTestcaseList[], codeSnippets[], questionFrontendId, isPaidOnly}`；`isPaidOnly=true` 时不进入详情 UI 或缓存 |
 | 提交 | POST `/problems/{slug}/submit/` | Cookie、`x-csrftoken`、Referer `/problems/{slug}/submissions/`、Origin、浏览器 UA | JSON `{lang, question_id, typed_code}` | `{submission_id}`（实测 leetcode.cn 为 JSON 数字，非字符串） |
 | 轮询判题 | GET `/submissions/detail/{id}/check/` | Cookie | - | `{state, status_msg, status_code, total_correct, total_testcases, status_runtime, memory, status_memory, code_output, code_answer, runtime_error, compile_error}`（实测 leetcode.cn `memory` 为字节数字，人类可读文案在 `status_memory`） |
 | 登录态校验 | 同上 GraphQL，operation `userStatus` | Cookie | - | `data.userStatus.{isSignedIn, username, realName, userSlug}`；UI 展示名 `realName` → `username` → `userSlug`（cn 站网页顶栏是昵称 `realName`） |
@@ -366,7 +382,7 @@ status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer�
 
 联调回填记录（2026-08-14，leetcode.cn 真实登录态，probe-out/problemset_list.json 原始响应）：
 
-- `problemsetQuestionList` 增补字段：**`titleCn`**（中文标题，如 "两数之和"；leetcode.com 无此字段 → UI 回退英文）、**`nameTranslated`**（topicTags 中文标签名）、`hasMore`（分页标志）、`paidOnly`（leetcode.cn 全为 false）；`total` 实测 4406（全量题目，cn 无会员墙）；
+- `problemsetQuestionList` 增补字段：**`titleCn`**（中文标题，如 "两数之和"；leetcode.com 无此字段 → UI 回退英文）、**`nameTranslated`**（topicTags 中文标签名）、`hasMore`（分页标志）、`paidOnly`；`total` 在该次样本中实测为 4406。该次样本曾观察到 `paidOnly=false`，**不能据此推断题库当前没有会员内容**；当前实现遇到 `paidOnly=true` 时一律按 ADR-12 保守阻断，不以该历史观察放行；
 - 分页策略落地：单页 `limit=100` 实测可用；`fetchAllProblems()` 每波并发 4 页（`QtFuture::whenAll`）逐波拉取直至 `skip >= total`（4406 题 ≈ 45 页 ≈ 12 波），结果按题号升序（数字题号优先，LCP 等非数字题号字典序殿后）；首波失败（total 未知）立即收尾由缓存兜底；`problem_cache` 增 `title_cn` 列（ALTER 迁移，旧行回退英文标题）；列表展示/搜索/详情标题均优先中文（PRD 8.1 V1.4）。
 
 联调回填记录（2026-08-15，V1.8 审计修复）：
@@ -374,6 +390,13 @@ status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer�
 - `status`：列表问题含做题状态（`AC` / `NOT_STARTED` / `TRIED`），DTO 解析为 Problem.status，`problem_cache` 增 `status` 列（ALTER 迁移），列表右侧对 `AC` 显示 ✅、未做留空（PRD 8.1 V1.5）；离线时读缓存 status；
 - 分页失败策略修订：中途波某页失败不再静默丢题——失败页重试一次，仍失败则提前收尾并标记结果不完整（`ProblemListFetchResult.complete=false`），ProblemService 只在完整成功时覆盖缓存，否则保留旧缓存并提示（修复审计 H2）；
 - `questionId` 持久化：`problem_cache` 增 `question_id` 列，`putDetail` 写入真实 questionId（提交用），`detail()` 读取，旧行 NULL 回退 frontendId（修复审计 M1）。
+
+联调回填记录（2026-12-15，leetcode.cn 免费题只读契约检查，`tools/leetcode_probe --use-app-session --site cn --contract`）：
+
+- 旧版 `questionData` / `questionTitle` 请求 `paidOnly` 时，服务端返回 HTTP 400：`Cannot query field "paidOnly" on type "QuestionNode".`；这是增量补全连续请求失败的直接原因，不是会员内容放行或账号问题。`problemsetQuestionList` 的 `paidOnly` 仍有效，详情与摘要应使用 **`isPaidOnly`**，DTO 保留旧 fixture 的 `paidOnly` 兼容解析；
+- 固定免费题 `two-sum` 的 `questionTitle` 与 `questionData` 均已成功返回，摘要 `isPaidOnly=false`，含中文标题及标签。本次检查未提交代码、未访问已知会员题详情。列表请求即使 `limit=1` 服务端仍返回 100 条，该现象仅作为服务端行为记录；
+- GraphQL 错误日志包含 operation、slug/offset、HTTP 状态与最多三条脱敏 `errors.message`，不记录 Cookie、请求头或完整正文；HTTP 400 不做无意义重试，传输错误与 5xx 才标记可重试；
+- 增量摘要局部失败保留 REST 元数据，避免把单题接口变化扩大成整页“网络请求失败”；全部摘要失败且可重试时合并发一次网络故障通知。旧客户端或局部响应缺标题时以 slug 兜底，避免 `problem_cache.title NOT NULL` 写入失败。已知会员新题继续跳过摘要和详情请求，ADR-12 边界不变。
 
 ### 6.2.2 接口 DTO 与联调工作包
 
@@ -394,7 +417,12 @@ status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer�
   - 本地已有题目：立刻展示缓存；后台 `GET /api/problems/all/` 更新 `status`，按 `titleSlug` 集合差分 upsert 新题（REST 摘要入库后按 slug 拉 `questionTitle` 补中文标题/标签）；
   - 全量 GraphQL `problemsetQuestionList` 分页仅在缓存为空，或新题超过 300 道，或手动刷新且状态快照失败、缓存已过期时执行；
   - 登录成功 / 启动 restore 走同一条快路径，不再为刷 ✅ 全量翻页；
-- 示例用例随题目详情写入 `examples_json`，供 `TestDriverGenerator` 使用。
+- 示例用例随免费题详情写入 `examples_json`，供 `TestDriverGenerator` 使用。
+- 会员内容边界（V1.16 / ADR-12）：
+  - `problem_cache` 增加 `paid_only INTEGER NOT NULL DEFAULT 0`，旧数据库启动时经 `ALTER TABLE` 补列；列表摘要保留该标记，供 VIP 标识和服务阻断使用；
+  - `ProblemCache::putDetail()` 拒绝 `paidOnly=true` 的详情；`detail()` 读取时也先检查 `paid_only`，即使旧版本曾写入题面也返回无效详情，不以旧缓存绕过边界；
+  - `ProblemService::openProblem()` 按「内存会员集合 / SQLite 标记检查 → 内存详情 → 持久详情 → Provider 请求」执行，阻断必须先于所有详情命中和网络请求；远端返回会员详情时只更新标记、清除内存详情并发出 `paidContentBlocked(titleSlug)`，不写详情缓存；
+  - 应用层统一打开官方题目页，不启用该题旧工作区；提交路径再次检查当前题目会员标记，避免旧工作区误提交。该策略对会员账号同样生效。
 
 ---
 
@@ -407,6 +435,7 @@ workspaces/<provider>/<title-slug>/
 ├── solution.cpp        # LeetCode 代码模板（用户代码）
 ├── main.cpp            # 自动生成的测试驱动
 ├── metadata.json       # 题目元数据、语言、生成时间
+├── custom_input.txt    # 自定义输入草稿（UTF-8 原样保存，不属于 tests/ 用例）
 ├── tests/
 │   ├── case_001.in     # 示例/自定义用例输入
 │   ├── case_001.out    # 期望输出
@@ -414,6 +443,8 @@ workspaces/<provider>/<title-slug>/
 └── build/
     └── main.exe
 ```
+
+自定义输入草稿（V1.23）：`WorkspaceManager::loadCustomInput/saveCustomInput` 在工作区根目录读写 `custom_input.txt`，UTF-8 原样保留文本，不 trim、不补换行；无效工作区拒绝保存。该文件不参与 `tests/*.in` 批量扫描，也无需 SQLite 迁移。`OutputPanel::customInputDraft()` 提供原始文本，`customInput()` 继续保留运行参数的既有 trim 语义。`detailReady` 创建工作区前先保存旧题代码与输入，再载入新题草稿；输入编辑与代码编辑共用去抖自动保存计时器，窗口关闭经 `layoutSaveRequested` 同步保存。
 
 ### 6.4.2 TestDriverGenerator
 
@@ -637,6 +668,8 @@ ProcessEngine（基础设施）：
 
 - 封装 QProcess：start / stop / kill、stdin/stdout/stderr、退出码、环境变量、工作目录；
 - 超时 kill：Windows 下使用 Job Object（推荐）或 `taskkill /T /F` 终止整个进程树，避免子进程逃逸。
+- 子进程 DLL 搜索路径（V1.24）：`Application` 在首次检测、重试和手选工具链的统一入口调用 `ProcessEngine::setRuntimePath(info.binDir)`。每次 `run()` 从系统环境创建独立的 `QProcessEnvironment`，仅在当前工具链非空时把其 `bin` 前置到该子进程 `PATH`；父进程与系统 PATH 均不修改。这样动态链接的用户程序在干净机器上也能找到 `libstdc++` 等运行库。
+- `GdbMiSession` 独立设置同样的子进程 PATH，并保留已检测完整 Python 运行库时的 `PYTHONHOME`，否则 GDB 自身虽能启动，被调试程序仍可能以 `0xc0000135` 退出。回归测试覆盖父环境不变、真实动态 C++ 程序运行及包内 GDB 的断点、Python 与 STL pretty printer；外部测试脚本直接运行样例时也必须模拟该契约，不能把绕过 IDE 的失败记作应用失败。
 
 RunnerEngine（Core）：
 
@@ -731,6 +764,7 @@ Waiting（提交后约 2s 首轮快轮询，未出结果则每 60s 轮询，最�
 | ideFontPointSize | 10 | 已落地（界面字体 pt，8~16） |
 | editorFontPointSize | 12 | 已落地（编辑器等宽 pt，10~24） |
 | editorFgColor | （空=跟随主题） | 已落地（编辑器正文 #RRGGBB；语法高亮仍走主题 token） |
+| `ui.layout_state` | （空=默认布局） | 已落地（`uiLayoutState()` / `setUiLayoutState()`；窗口几何、Splitter 与三面板可见性，版本化 JSON 后 Base64 编码；损坏或不兼容状态拒绝恢复） |
 | submitAutoTest | true | 提交面板勾选项（暂未持久化，P1） |
 | workspaceDir | `Documents/AlgoIDE/workspaces`（可改） | P1 |
 | compilerStd | `c++17` | 固定（ADR-04 跟随判题环境），P1 再议 |
@@ -738,6 +772,8 @@ Waiting（提交后约 2s 首轮快轮询，未出结果则每 60s 轮询，最�
 | siteBaseUrl | `https://leetcode.cn` | 固定（Site::Cn），国际版切换 P1 |
 | logLevel | info | 固定，P1 |
 | proxyMode | auto（P1 提供切换） | P1 |
+
+主窗口 `layoutChanged` 由移动、缩放、Splitter 拖动与面板显隐触发；Application 使用 400 ms 单次 QTimer 去抖写入布局。`closeEvent` 发出 `layoutSaveRequested`，停止计时器并同步保存；启动时在 `window.show()` 前恢复，恢复期间不触发保存。`activateBottomTab()` 先恢复底栏可见性，再切标签及处理焦点。
 
 ---
 
@@ -864,7 +900,7 @@ src/ui/
 | LeetCodeProvider | providers/leetcode | Provider | IProblemProvider 实现 | fetchProblems/fetchProblemDetail/submit/pollSubmission | NetworkClient、ApiSpec、Dto | Application 持有（工厂创建） |
 | LeetCodeDto | providers/leetcode | Provider | 响应解析（容错） | parseXxxJson() | 无（静态） | 无状态 |
 | LeetCodeApiSpec | providers/leetcode | Provider | 端点 / operation 常量 | 静态常量 | 无 | 无状态 |
-| WorkspaceManager | core/workspace_manager | 核心服务 | 工作区创建/打开/元数据 | createWorkspace()/openWorkspace() | SqliteStore、SettingsService | Application 持有 |
+| WorkspaceManager | core/workspace_manager | 核心服务 | 工作区创建/打开/元数据/按题输入草稿 | createWorkspace()/openWorkspace()/loadCustomInput()/saveCustomInput() | SqliteStore、SettingsService | Application 持有 |
 | ToolchainManager | core/toolchain_manager | 核心服务 | Health Check、状态机 | detect()；信号 statusChanged | ProcessEngine | Application 持有 |
 | CompilerService | core/compiler_service | 核心服务 | 后台编译、错误解析 | build()；信号 compileFinished | TaskExecutor、ProcessEngine、ToolchainManager | Application 持有 |
 | RunnerEngine | core/runner_engine | 核心服务 | Run/Test 执行编排 | run()/test()；信号 runFinished | ProcessEngine、TaskExecutor | Application 持有 |
@@ -875,12 +911,15 @@ src/ui/
 | ProcessEngine | infra/process_engine | 基础设施 | 进程启停、超时杀进程树 | start()/stop()/kill() | 无 | Application 持有 |
 | TaskExecutor | infra/task_executor | 基础设施 | 后台任务调度 | run(fn) → QFuture | 无 | Application 持有 |
 | Application | app/application | 组合根 | 装配对象图与信号连接 | run() | 全部服务 | main 持有 |
-| ProblemListModel | ui/problem_list_model | UI | 题目列表数据源（Model） | setProblems()/reset(); 角色 ProblemId/Difficulty/Title/Tags | ProblemService（数据） | ProblemsPanel 持有 |
-| ProblemFilterModel | ui/problem_filter_model | UI | 搜索/难度/标签过滤（Proxy） | setKeyword()/setDifficulty()/setTags() | ProblemListModel | ProblemsPanel 持有 |
+| MainWindow | ui/main_window | UI | 主窗口布局、动作与面板协调 | layoutState()/restoreLayoutState()/setPanelVisible()；信号 layoutChanged/layoutSaveRequested | 无核心服务，经 Application 接线 | main 持有 |
+| ProblemListModel | ui/problem_list_model | UI | 题目列表数据源（Model） | setProblems()/reset(); 角色 ProblemId/Difficulty/Title/Tags/PaidOnly | ProblemService（数据） | ProblemsPanel 持有 |
+| ProblemFilterModel | ui/problem_filter_model | UI | 题号/中英文标题/slug 搜索与难度/标签过滤（Proxy） | setKeyword()/setDifficulty()/setTags()；`TagKeysRole` 匹配标签多语言键 | ProblemListModel | ProblemsPanel 持有 |
+| ProblemListBridge | ui/problem_list_bridge | UI/QML 桥接 | 题库选择、筛选状态、标签列表与刷新 | select()/clearFilters()/setAvailableTags()；Q_PROPERTY 与编辑信号 | ProblemFilterModel（经 ProblemsPanel） | ProblemsPanel 持有 |
+| QmlTheme | ui/qml_theme | UI/QML 桥接 | 向 QML 暴露主题色及修订号 | refresh()/changed；含 `solid` / `solidInk` | theme 调色板 | Application 持有 |
 | ProblemItemDelegate | ui/problem_item_delegate | UI | 题号/难度色块/标题绘制（Delegate） | paint()/sizeHint() | 无 | ProblemsPanel 持有 |
 | ErrorListModel | ui/error_list_model | UI | 编译错误列表（M2）；P2a 起 `roleNames()` 供 QML | setErrors() | CompilerService | OutputPanel 持有 |
 | OutputTextModel | ui/output_text_model | UI | 运行/编译只读文本（P2a） | setText()/appendText() | OutputPanel | OutputPanel 持有 |
-| LogLineModel | ui/log_line_model | UI | 日志行列表（P2a） | appendLines()/clear() | LogPanel | LogPanel 持有 |
+| LogLineModel | ui/log_line_model | UI | 日志行列表（P2a）；等级整行着色：INFO 绿、WARNING 黄、ERROR/CRITICAL 红、DEBUG/TRACE 灰，主题切换经 `refreshTheme()` 刷新 | appendLines()/clear()/colorForLine() | LogPanel | LogPanel 持有 |
 | TestResultListModel | ui/test_result_list_model | UI | 测试结果列表（M2） | setResults() | TestEngine | TestPanel 持有 |
 | SubmissionService | core/submission_service | 核心服务 | 提交状态机 + 判题轮询 + submission 表读写（6.9） | submit()/resubmit()/loadHistory()；信号 stateChanged/resultReady/errorOccurred | IProblemProvider、SqliteStore | Application 持有 |
 | SubmitPanel | ui/submit_panel | UI | 提交面板：按钮/本地测试开关/状态详情/历史列表（6.9） | setState()/showResult()/setHistory()；信号 submitRequested(bool) | SubmissionService（经 Application 接线） | MainWindow 持有 |
@@ -909,9 +948,14 @@ UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / Outp
 |---|---|---|
 | ProblemsPanel::problemSelected(titleSlug) | Application | ProblemService::openProblem |
 | ProblemService::listReady(ProblemListPage) | ProblemsPanel 内部 | ProblemListModel::setProblems |
-| ProblemListModel::dataChanged / layoutChanged | QSortFilterProxyModel 自动 | ProblemFilterModel → QListView |
+| ProblemListModel::dataChanged / layoutChanged | QSortFilterProxyModel 自动 | ProblemFilterModel → QML ListView（经 QQuickWidget） |
 | ProblemsPanel::filterChanged(关键词/难度/标签) | ProblemsPanel 内部 | ProblemFilterModel::setKeyword/setDifficulty/setTags |
 | ProblemService::detailReady(ProblemDetail) | Application | ProblemDetailPanel::showDetail |
+| ProblemService::detailReady(ProblemDetail) | Application | OutputPanel::setProblemExample（V1.23 当前题完整示例列表） |
+| ProblemsPanel::problemSelected(titleSlug) | Application | OutputPanel::beginProblemLoading（撤下旧示例、显示加载态、保留当前输入） |
+| ProblemDetailPanel::exampleFillRequested(index) | Application | OutputPanel::fillExampleInput（按原始示例索引填入，非空保护） |
+| ProblemDetailPanel::exampleCaseRequested(ProblemExample) | Application | WorkspaceManager::nextCaseFile/saveCase → reloadCases → 测试页（source=custom、enabled=true） |
+| OutputPanel::customInputEdited | Application | 与编辑器共用去抖定时器 → WorkspaceManager::saveCustomInput |
 | ProblemService::workspaceReady(Workspace) | Application | CodeEditorView::loadWorkspace、TestPanel::reloadCases |
 | CodeEditorView::textEdited | Application | WorkspaceManager::scheduleAutosave |
 | CodeEditorView::errorClicked(CompileErrorItem) | CodeEditorView 内部 | locateError |
@@ -945,6 +989,9 @@ UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / Outp
 | FindBar::findRequested / replaceCurrentRequested / replaceAllRequested / closeRequested | CodeEditorView 内部 | findNext/findPrev/replaceCurrent/replaceAll/clearFindHighlight |
 | CompletionPopup::candidateAccepted | CodeEditorView 内部 | acceptCompletion（替换前缀插入候选文本） |
 | 视图菜单 深色/浅色主题 | MainWindow 内部 | theme::applyApplicationTheme + CodeEditorView::refreshTheme（高亮/行号/补全配色联动） |
+| MainWindow::layoutChanged | Application | 400 ms 单次 QTimer 去抖 → SettingsService::setUiLayoutState |
+| MainWindow::layoutSaveRequested（closeEvent） | Application | 停止布局去抖并同步保存布局；另同步保存编辑器与当前题输入草稿（V1.23） |
+| ProblemListBridge::keywordEdited / difficultyEdited / tagEdited | ProblemsPanel 内部 | ProblemFilterModel 搜索/难度/标签筛选；`clearFilters()` 统一清空 |
 
 ## 6.12.4 依赖注入约定
 
@@ -1050,8 +1097,8 @@ class ICompletionProvider {
 
 | 插件 | pluginId | 能力 | 核心逻辑 | 说明 |
 |---|---|---|---|---|
-| C++ 语法高亮 | builtin.cpp_highlight | SyntaxHighlight | CppHighlighter（QSyntaxHighlighter 子类） | 关键字/类型/函数/字符串/字符/数字/常量/注释（含跨行）/预处理器；颜色取自 theme 调色板（dark/light 双套），主题切换经 reloadColors + rehighlight 刷新 |
-| C++ 自动补全 | builtin.cpp_completion | Completion | CppCompletionEngine（纯函数） | 候选来源：代码片段（fori/forr/ifs/while/main/classs/lnode/tnode/sortv/dbg/twoptr/lambda，模板内 `$0` 标记接受后光标位置）、关键字/类型/常量、常用库函数（cmath/cstring/cstdio/cstdlib/algorithm/numeric，detail 标头文件）、`std::` 限定成员、`.`/`->` 成员访问（容器/string/map/unordered_map 成员 + 检测到 ListNode/TreeNode 时给 LC 结构成员）、文档标识符（频次加权、函数识别）；排序去重：精确前缀 > kind 权重（片段最前）> 长度 > 字典序；同 display 的片段覆盖关键字（neovim 习惯）；光标位于注释/字符串内不补全；精确前缀候选不足时按子序列模糊匹配兜底（前缀 ≥3 字符，detail 标注"模糊"） |
+| C++ 语法高亮（插件 1.1.0） | builtin.cpp_highlight | SyntaxHighlight | CppHighlighter（QSyntaxHighlighter 子类） | 关键字/内置类型/PascalCase 自定义类型/函数/字符串/字符/数字/常量/注释（含跨行）/预处理器；Raw String 默认定界符 `R"(...)"` 支持跨行，自定义 delimiter 支持单行；block state 1 为块注释、2 为默认 Raw String；颜色取自 theme 调色板，主题切换经 reloadColors + rehighlight 刷新 |
+| C++ 自动补全（插件 1.2.0） | builtin.cpp_completion | Completion | CppCompletionEngine（纯函数） | `Context` 含 `objectName` / `pointerAccess`，识别带空白的 `.` / `->`；从 `vector<int> nums`、`std::string s`、`ListNode* root` 等轻量声明推断类型，匹配常见 STL、string、ListNode/TreeNode/Node 成员，未知类型以通用成员候选兜底，避免明显错误类型噪声；保留代码片段（`$0` 光标占位）、关键字/类型/常量、常用库函数、`std::` 成员与文档标识符聚合；精确前缀 > kind 权重 > 长度 > 字典序；注释/字符串内不提示，前缀 ≥3 字符时支持子序列模糊匹配 |
 
 ### 6.13.5 编辑器接入（CodeEditorView，M4）
 
@@ -1066,7 +1113,8 @@ class ICompletionProvider {
 插件能力接入：
 
 - `setPluginManager(PluginManager*)`：装配后调用一次 → 缓存 completionProviders + 重建高亮器；
-- 补全交互（neovim 风格，键盘焦点始终在编辑器）：输入 ≥2 个标识符字符自动弹出；Ctrl+Space 手动（空前缀列全表）；Up/Down/Ctrl+N/Ctrl+P 导航、Enter/Tab 接受、Esc 关闭；继续输入实时过滤；候选去重排序复用 CppCompletionEngine::filterAndSort；弹窗为 Qt::Popup + NoFocus + 自定义 delegate（kind 徽标 + detail 灰字）；
+- 补全交互（neovim 风格，键盘焦点始终在编辑器）：普通标识符输入 ≥2 个字符自动弹出；成员访问与限定名作用域（如 `nums.`、`root->`、`std::`）允许空前缀自动弹出；Ctrl+Space 手动（空前缀列全表）；Up/Down/Ctrl+N/Ctrl+P 导航、Enter/Tab 接受、Esc 关闭；普通输入、Backspace/Delete（含删除选区/单词）在按键结束后统一刷新一次，弹窗已关闭也重估候选；输入法、鼠标粘贴等非键盘修改在弹窗可见时实时过滤；候选去重排序复用 CppCompletionEngine::filterAndSort；弹窗为 Qt::Popup + NoFocus + 自定义 delegate（kind 徽标 + detail 灰字）；
+- 析构保护（V1.20）：高亮器销毁前屏蔽文档编辑副作用并关闭补全弹窗，解绑 `QTextDocument` 时不再触发自动保存、脏标记或候选刷新；
 - 主题切换：MainWindow 触发 `editor.refreshTheme()` → 高亮器 reloadColors + rehighlight + 行号区/补全弹窗重绘。
 
 ### 6.13.6 构建与部署
@@ -1082,17 +1130,36 @@ class ICompletionProvider {
 
 采用 QSplitter + QTabWidget 组合，与 PRD 20.1 布局一致：
 
-- 左：ProblemsPanel（搜索框 + 难度筛选 + 刷新按钮 + 题目列表）；
+- 左：ProblemsPanel（独立搜索行 + 难度/标签筛选 + 清空筛选 + 刷新按钮 + 题目列表；空结果提示、键盘导航、Enter 选题与 VIP 标识）；
 - 中：CodeEditorView（行号区 + 语法高亮 + 自动补全 + 自动缩进 + 查找替换，见 6.13）；
-- 右：ProblemDetailPanel（题目描述、示例、代码模板预览）；
-- 底部：Output / Test / Submit / Log 四个标签页；OutputPanel 内再分「输出」（运行结果）与「编译」（原始 g++ 输出 + 可点击错误列表，现代 IDE 风格）两个子页（P2a：只读区为 QML，自定义输入仍为 QWidget）；Log 为滚动日志 tail 视图（C++ 增量读取 logs/algoide.log，QML ListView 着色/跟随滚动）；
-- 顶部：菜单（编辑：保存/查找/替换；运行：Run/Test/Submit；视图：深色/浅色主题）+ 工具栏（Run / Test / Submit）；
+- 右：ProblemDetailPanel（题目描述、示例、代码模板预览与本地化去重标签；会员题显示官方跳转说明，详情外链仅允许有效 host 的 HTTP/HTTPS）；
+- 底部：Output / Test / Submit / Log / Debug 五个标签页；OutputPanel 内再分「输出」（运行结果）与「编译」（原始 g++ 输出 + 可点击错误列表）两个子页；Log 为滚动日志 tail 视图；
+- 顶部：菜单（编辑：保存/查找/替换；运行：Run/Test/Submit；视图：深色/浅色主题与三面板显隐）+ 工具栏（Run / Test / Submit）；
 - 状态栏：光标行列 + 当前标准（左）、网络状态、Toolchain 状态、会话状态（右）。
+
+`MainWindow::Panel` 枚举 `Problems / Detail / Bottom`，对应可勾选动作 `toggleProblemsPanelAction` / `toggleDetailPanelAction` / `toggleBottomPanelAction`。`layoutState()` 保存窗口几何、顶部及纵向 Splitter 和三面板可见性，采用版本化 JSON 后 Base64 编码；`restoreLayoutState()` 对损坏输入返回 false 并保留现有布局。布局持久化与去抖保存见 6.11。
+
+原生菜单注册（V1.24）：自定义 `SmoothMenu` 必须先 `menu->setTitle(title)`，再 `menuBar()->addMenu(menu)`。`QMenuBar::addMenu(QMenu*)` 使用 `menuAction()` 的既有文本，不会自动采用 `addMenu(title)` 重载的标题；漏设会产生空菜单项，并使 Windows 菜单栏高度退化。真实窗口自动点击及截图已覆盖菜单可见性、主题切换和正常关闭。
+
+### 7.1.1 连续曲率圆角（V1.17）
+
+- `ui/smooth_corners` 提供共享 `smoothRectanglePath()` / `paintSmoothSurface()`：采用 Figma 风格、smoothing 0.6 的三次 Bézier squircle 近似，使直线到圆角的曲率从零渐入；这是连续曲率风格，不宣称路径全部节点具有严格 G2 连续性。几何实现参考 `figma/squircle`（MIT），许可随 `licenses/` 分发并记入 `THIRD_PARTY_NOTICES.md`；
+- QML 注册 `Squircle`（`SmoothRectItem` / `SmoothBorder`），路径仅在尺寸、半径或边框宽度变化时重建；接入共享按钮、输入、下拉/数字/勾选控件，以及列表选中、详情卡片、测试结果、日志、滚动条等已有面板。完整圆形控件继续使用普通圆形，无圆角表面不做无意义替换；
+- 原生 `SmoothFrame / SmoothLabel / SmoothLineEdit / SmoothButton / SmoothToolButton / SmoothMenu` 复用同一路径，覆盖工具栏、菜单、查找替换、错误气泡、补全、工具链提示、登录外框和手动模式横幅；文字、图标、选区、密码掩码、菜单动作及快捷键仍由原控件实现。登录只裁外容器，不干预 WebEngine 的输入、渲染或会话；
+- `tests/unit/test_smooth_ui.cpp` 覆盖路径边界、QML 加载与主题/键盘交互、原生按钮/输入/菜单状态、气泡、补全和外框遮罩。系统原生对话框及 LeetCode 登录网页内部样式不在本轮范围，真实视觉验收仍按 RC-4 执行。
+- 生命周期与绘制线程边界（V1.18）：`SmoothBorder` 作为 `SmoothRectItem` 的 C++ 子对象，显式设置 `QQmlEngine::CppOwnership`，避免 QML 垃圾回收接管；`QPainterPath`、填充色及边框颜色/宽度快照由 `QMutex` 同步，避免 GUI 线程更新与 Qt Quick 渲染线程 `paint()` 并发读写，`update()` 在锁外触发。
+- 关闭阶段根因（V1.19）：后续在同一 `QBindingStorage::registerDependency` 故障点取得完整调用栈，路径为 `QSyntaxHighlighter` 析构解绑 `QTextDocument` → `QPlainTextEdit::textChanged` → `CodeEditorView::textEdited` → 已析构 `autosaveTimer.start()`。组合根中 `window` 先于两个栈上定时器构造，因此定时器先析构；连接上下文却使用 `app`，不能随定时器销毁自动断开。V1.18 的圆角所有权/绘制同步加固保留，但不是该崩溃根因。
+- 关闭生命周期与验证（V1.19）：`textEdited` 以 `autosaveTimer` 为接收者，`layoutChanged` / `layoutSaveRequested` 以 `layoutSaveTimer` 为接收者，定时器析构即由 Qt 断开对应回调。`tests/unit/test_main_window.cpp` 使用真实插件高亮器覆盖定时器先销毁、迟到编辑/布局信号和窗口销毁；完整 CTest 1/1 通过（54.11 秒），真实应用连续两轮启动/关闭均返回 0。长期运行稳定性及 R1/R2 人工视觉检查继续保留。
 
 ## 7.2 关键交互
 
+- 低干扰动画（V1.24）：`QmlTheme` 统一暴露 `animationsEnabled / motionFast / motionNormal / pressScale`，正常值为 `true / 90ms / 160ms / 0.985`。共享按钮、输入、下拉、勾选与数字控件仅对颜色、边框、选中指示及按压反馈做过渡，题目列表使用短促新增／选中反馈，输出页只让当前页响应输入；不改变快捷键、焦点和模型契约。读取 Windows `SPI_GETCLIENTAREAANIMATION` 并在主题刷新时重算；`ALGOIDE_ANIMATIONS=0/1` 仅用于诊断覆盖。减少动画时为 `false / 0 / 0 / 1.0`，不延迟功能状态。
+- 自定义输入示例（V1.23）：`OutputPanel::setProblemExample` 保存完整结构化示例输入列表，仅在示例列表为空时回退 `sampleTestCase`；多示例下拉切换只改变当前待填入项，不改写输入。输入为空时，无修饰键 Tab、「使用示例」及题面「填入输入」均经同一 `acceptExampleInput()` 非空保护填入；非空（含空白字符）保持普通 Tab 编辑。「清空」恢复空输入和焦点但不自动填入。输入标签按 trim 后是否有有效内容提示单用例/批量运行。选题先调用 `beginProblemLoading()` 再 `openProblem()`，避免缓存同步 `detailReady` 后被加载态覆盖；详情到达后恢复该题 `custom_input.txt` 草稿，`networkFailed` / `paidContentBlocked` 调 `finishProblemLoading()` 退出加载态。切题、自动保存和关闭均保存原样文本。无示例时显示手动输入提示并禁用入口；
+- 题面示例动作（V1.23）：`ProblemDetailModel::exampleAt()` 与 QML 使用同一索引及兜底规则；「复制输入」只写剪贴板，「填入输入」发出原始示例索引，「添加为用例」携带本组输入与期望输出，经 `nextCaseFile()/saveCase()` 新增启用的 `custom` 用例，成功后刷新并切换测试页，不覆盖示例 tombstone；
 - 编译错误列表：点击条目 → 编辑器跳转并添加行标记（错误行 2.5s 临时高亮）；「编译」页同时保留 g++ 原始 stdout/stderr（警告可见）；
-- 编辑体验（6.13.5）：行号区当前行强调、括号匹配/未配对提示、回车续缩进、`}` 回退缩进、Tab 缩进块、补全弹窗（自动 ≥2 字符 / Ctrl+Space 手动 / Up/Down/Enter/Tab/Esc）、Ctrl+F/H 查找替换；
+- 编辑体验（6.13.5）：行号区当前行强调、括号匹配/未配对提示、回车续缩进、`}` 回退缩进、Tab 缩进块、补全弹窗（普通标识符 ≥2 字符；成员访问与限定名支持空前缀 / Ctrl+Space 手动 / Up/Down/Enter/Tab/Esc）、Ctrl+F/H 查找替换；
+- 题库体验：搜索匹配题号、中英文标题和 slug；标签来自全量列表去重排序，刷新时按标签键尽量保留选择；清空筛选恢复完整列表，空结果提供明确提示；
+- 布局与可访问性：三个区域独立显隐、启动恢复布局，底部功能自动恢复底栏；共享按钮支持 Space/Enter/Return，输入框和下拉框具备焦点/禁用状态，QML 控件补充 Accessible 名称与状态。
 - 编译/运行状态反馈：开始编译显示「编译中…」，运行前显示「运行中…」，避免后台执行期间界面无变化（M3）；
 - 测试面板：失败用例红色高亮，展示期望/实际输出；用例选中联动编辑/停用/删除按钮，双击直接编辑；
 - 提交按钮：提交中禁用并显示状态，轮询中显示倒计时；
@@ -1103,7 +1170,7 @@ class ICompletionProvider {
 
 ## 7.3 快捷键
 
-与 PRD 20.2 一致：F6 编译并运行、F7 本地测试、Ctrl+Enter 提交、Ctrl+S 保存、Ctrl+F 查找、Ctrl+H 替换、Ctrl+Tab 循环切换底部面板（Ctrl+Shift+Tab 反向）；编辑器内补充：Tab/Shift+Tab 缩进/反缩进、Ctrl+Space 手动补全、Up/Down/Enter/Tab/Esc 补全导航与接受。
+与 PRD 20.2 一致：F6 编译并运行、F7 本地测试、Ctrl+B 仅编译、Ctrl+Enter 提交、Ctrl+S 保存、Ctrl+F 查找、Ctrl+H 替换、Ctrl+Tab 循环切换底部面板（Ctrl+Shift+Tab 反向）；Ctrl+Alt+Left / Right / Down 分别切换左侧题库、右侧详情和底部面板。编辑器内补充：Tab/Shift+Tab 缩进/反缩进、Ctrl+Space 手动补全、Up/Down/Enter/Tab/Esc 补全导航与接受。
 
 ---
 

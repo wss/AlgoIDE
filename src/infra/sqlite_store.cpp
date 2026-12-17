@@ -62,6 +62,7 @@ const char* kSchemaStatements[] = {
     " code_snippets_json    TEXT,"
     " meta_json             TEXT,"
     " examples_json         TEXT,"
+    " paid_only             INTEGER NOT NULL DEFAULT 0,"
     " fetched_at            TEXT NOT NULL)",
 
     "CREATE TABLE IF NOT EXISTS workspace ("
@@ -189,6 +190,11 @@ bool SqliteStore::migrate() {
   // 旧行无该列 → NULL，读取时回退 frontendId 兼容历史缓存）。
   if (!addColumnIfMissing(query, "ALTER TABLE problem_cache ADD COLUMN question_id TEXT",
                           "problem_cache.question_id"))
+    return false;
+  // RC-2：problem_cache 增加会员标记；旧行默认免费，但服务发现付费后会补标。
+  if (!addColumnIfMissing(
+          query, "ALTER TABLE problem_cache ADD COLUMN paid_only INTEGER NOT NULL DEFAULT 0",
+          "problem_cache.paid_only"))
     return false;
   // 审计修复 C#9：session 增加 username 列（离线启动时回显上次用户名）。
   if (!addColumnIfMissing(query, "ALTER TABLE session ADD COLUMN username TEXT",

@@ -15,7 +15,9 @@ QColor LogLineModel::colorForLine(const QString& line) {
   if (line.contains(QStringLiteral("[error]")) || line.contains(QStringLiteral("[critical]")))
     return theme::hard();
   if (line.contains(QStringLiteral("[warning]"))) return theme::medium();
-  if (line.contains(QStringLiteral("[debug]"))) return theme::text2();
+  if (line.contains(QStringLiteral("[info]"))) return theme::easy();
+  if (line.contains(QStringLiteral("[debug]")) || line.contains(QStringLiteral("[trace]")))
+    return theme::text2();
   return theme::text0();
 }
 

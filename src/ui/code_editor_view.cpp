@@ -9,6 +9,7 @@
 #include <QLabel>
 #include <QScreen>
 #include <QScrollBar>
+#include <QScopedValueRollback>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
 #include <QTextCursor>
@@ -66,8 +67,9 @@ CodeEditorView::CodeEditorView(QWidget* parent) : QPlainTextEdit(parent) {
     if (loading_) return;
     emit textEdited();
     setWorkspaceDirty(true);
-    // 输入过程中维持/更新补全菜单（neovim 风格：边输入边过滤，含位置重定位）
-    if (popup_->isVisible()) refreshCompletion();
+    // 键盘编辑在 keyPressEvent 结束后统一刷新，避免 textChanged + 按键尾各算一次。
+    // 输入法、鼠标粘贴等非键盘修改仍在弹窗可见时实时过滤。
+    if (popup_->isVisible() && !completionKeyHandling_) refreshCompletion();
   });
 
   errorLineTimer_.setSingleShot(true);
@@ -94,6 +96,10 @@ CodeEditorView::CodeEditorView(QWidget* parent) : QPlainTextEdit(parent) {
 // 高亮器对象生命周期归编辑器；必须在插件 DLL 卸载前析构（插件管理器生命周期
 // 由 Application 保证长于窗口）。
 CodeEditorView::~CodeEditorView() {
+  // 高亮器析构会解绑 QTextDocument 并可能发出 textChanged；销毁阶段不再触发
+  // 自动保存、脏标记或补全刷新，避免访问已进入析构流程的控件和外部提供者。
+  loading_ = true;
+  if (popup_) popup_->hide();
   qDeleteAll(highlighters_);
   highlighters_.clear();
 }
@@ -564,13 +570,16 @@ void CodeEditorView::keyPressEvent(QKeyEvent* event) {
       break;
   }
 
+  // 文档更新期间暂停 textChanged 的补全刷新；按键处理结束后统一计算一次。
+  const QScopedValueRollback<bool> keyHandling(completionKeyHandling_, true);
   QPlainTextEdit::keyPressEvent(event);
 
-  // 普通字符输入后按需弹出补全（自动触发：前缀 ≥ 2 个标识符字符）
-  if (!event->text().isEmpty() && event->text().at(0).isPrint() &&
-      !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier))) {
-    triggerCompletion(false);
-  }
+  // 普通字符输入、Backspace/Delete（含删除选区/单词）都立即重估候选；弹窗已关闭
+  // 时也执行，避免删除到较短前缀后仍需再输入一个字符才能重新弹出。
+  const bool deletion = event->key() == Qt::Key_Backspace || event->key() == Qt::Key_Delete;
+  const bool printable = !event->text().isEmpty() && event->text().at(0).isPrint() &&
+                         !(event->modifiers() & (Qt::ControlModifier | Qt::AltModifier));
+  if (deletion || printable) triggerCompletion(false);
 }
 
 void CodeEditorView::focusOutEvent(QFocusEvent* event) {
@@ -724,7 +733,11 @@ void CodeEditorView::triggerCompletion(bool manual) {
 void CodeEditorView::refreshCompletion() {
   if (completionProviders_.isEmpty()) return;
   completionPrefix_ = completionPrefix();
-  if (!completionManual_ && completionPrefix_.size() < 2) {
+  const auto context = alg::editor::CppCompletionEngine::analyzeContext(
+      toPlainText(), textCursor().position());
+  const bool scopedAccess = context.memberAccess || !context.qualifier.isEmpty();
+  // 普通标识符从两个字符开始提示；成员访问和 std:: 是明确的补全意图，空前缀即可提示。
+  if (!completionManual_ && completionPrefix_.size() < 2 && !scopedAccess) {
     dismissCompletion();
     return;
   }

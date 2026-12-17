@@ -47,6 +47,10 @@ class SettingsService : public QObject {
   QString themeMode() const;
   void setThemeMode(const QString& mode);
 
+  // 主窗口布局（版本化 JSON + Base64；空串 = 使用默认布局）
+  QString uiLayoutState() const;
+  void setUiLayoutState(const QString& state);
+
   // IDE 默认字号（pt，8~16，默认 10）；不含编辑器等宽字体
   int ideFontPointSize() const;
   void setIdeFontPointSize(int pointSize);

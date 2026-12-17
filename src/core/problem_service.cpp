@@ -17,7 +17,8 @@ Problem problemFromStatusItem(const ProblemStatusItem& item) {
   Problem p;
   p.frontendId = item.frontendId;
   p.titleSlug = item.titleSlug;
-  p.title = item.title;
+  // 旧客户端/局部响应可能缺标题；用 slug 明确兜底，避免 NULL 写入导致整条新题丢失。
+  p.title = item.title.isEmpty() ? item.titleSlug : item.title;
   p.status = item.status;
   p.difficulty = item.difficulty;
   p.paidOnly = item.paidOnly;
@@ -41,7 +42,13 @@ void ProblemService::refreshList(bool force) {
 }
 
 void ProblemService::openProblem(const QString& titleSlug) {
-  if (titleSlug.isEmpty() || !provider_) return;
+  if (titleSlug.isEmpty()) return;
+  // RC-2：必须早于内存/持久详情命中，防止旧版本缓存绕过会员内容边界。
+  if (isPaidOnly(titleSlug)) {
+    blockPaidContent(titleSlug);
+    return;
+  }
+  if (!provider_) return;
   if (detailCache_.contains(titleSlug)) {
     LOG_DEBUG("detail cache hit: {}", titleSlug.toStdString());
     emit detailReady(detailCache_.value(titleSlug));
@@ -63,6 +70,26 @@ void ProblemService::openProblem(const QString& titleSlug) {
 const ProblemDetail* ProblemService::cachedDetail(const QString& titleSlug) const {
   const auto it = detailCache_.constFind(titleSlug);
   return it == detailCache_.cend() ? nullptr : &it.value();
+}
+
+bool ProblemService::isPaidOnly(const QString& titleSlug) const {
+  return paidSlugs_.contains(titleSlug) || (cache_ && cache_->isPaidOnly(titleSlug));
+}
+
+void ProblemService::blockPaidContent(const QString& titleSlug) {
+  paidSlugs_.insert(titleSlug);
+  detailCache_.remove(titleSlug);
+  LOG_INFO("paid content blocked; use official problem page: {}", titleSlug.toStdString());
+  emit paidContentBlocked(titleSlug);
+}
+
+void ProblemService::rememberPaidProblems(const QVector<Problem>& problems) {
+  for (const Problem& problem : problems) {
+    if (problem.paidOnly)
+      paidSlugs_.insert(problem.titleSlug);
+    else
+      paidSlugs_.remove(problem.titleSlug);
+  }
 }
 
 // 状态快照 + 增量判定（V1.9）：
@@ -136,28 +163,54 @@ void ProblemService::refreshStatusAndMaybeIncrement() {
 }
 
 void ProblemService::fetchNewcomerSummaries(const QVector<QString>& slugs) {
+  // REST 已给出会员标记时，不请求会员题摘要或详情；其列表元数据已在前一步落库。
+  QVector<QString> freeSlugs;
+  freeSlugs.reserve(slugs.size());
+  for (const QString& slug : slugs) {
+    if (isPaidOnly(slug)) {
+      LOG_INFO("paid newcomer summary skipped: {}", slug.toStdString());
+      pendingNewcomerStatus_.remove(slug);
+    } else {
+      freeSlugs.push_back(slug);
+    }
+  }
+  if (freeSlugs.isEmpty()) {
+    pendingNewcomerStatus_.clear();
+    listRequestInFlight_ = false;
+    emitCachedList();
+    return;
+  }
   if (!summaryWatcher_) {
-    summaryWatcher_ = new QFutureWatcher<QVector<Problem>>(this);
-    connect(summaryWatcher_, &QFutureWatcher<QVector<Problem>>::finished, this, [this]() {
+    summaryWatcher_ = new QFutureWatcher<ProblemSummaryResult>(this);
+    connect(summaryWatcher_, &QFutureWatcher<ProblemSummaryResult>::finished, this, [this]() {
       listRequestInFlight_ = false;
-      QVector<Problem> summaries = summaryWatcher_->result();
-      if (!summaries.isEmpty() && cache_) {
+      const ProblemSummaryResult result = summaryWatcher_->result();
+      if (!result.problems.isEmpty() && cache_) {
+        QVector<Problem> summaries = result.problems;
         for (Problem& p : summaries) {
           if (p.status.isEmpty()) p.status = pendingNewcomerStatus_.value(p.titleSlug);
         }
         cache_->putList(summaries);
       }
+      if (!result.failedSlugs.isEmpty()) {
+        LOG_WARN("newcomer summaries incomplete: {}/{} failed; keep REST metadata",
+                 result.failedSlugs.size(), result.failedSlugs.size() + result.problems.size());
+      }
       pendingNewcomerStatus_.clear();
       emitCachedList();
+      // 局部失败只保留 REST 摘要；真正的传输/临时服务端失败合并提示一次，而非逐条弹错。
+      if (result.attempted && result.problems.isEmpty() && result.retryableFailure)
+        emit networkFailed(static_cast<int>(err::Code::Network));
     });
   }
-  summaryWatcher_->setFuture(provider_->fetchProblemSummaries(slugs));
+  summaryWatcher_->setFuture(provider_->fetchProblemSummaries(freeSlugs));
 }
 
 void ProblemService::emitCachedList() {
   if (!cache_) return;
   const auto problems = cache_->list();
   if (!problems.isEmpty()) {
+    rememberPaidProblems(problems);
     emit listReady(ProblemListPage{static_cast<int>(problems.size()), problems});
     return;
   }
@@ -171,6 +224,7 @@ void ProblemService::fetchListInternal() {
     connect(listWatcher_, &QFutureWatcher<ProblemListFetchResult>::finished, this, [this]() {
       listRequestInFlight_ = false;
       ProblemListFetchResult result = listWatcher_->result();
+      rememberPaidProblems(result.problems);
       // complete=true 才覆盖写缓存（H2：不完整结果不覆盖既有全量缓存）。
       if (result.complete) {
         // 避免在 UI 线程重复读库一次：完整拉满时直接用 result 发 UI，
@@ -187,6 +241,7 @@ void ProblemService::fetchListInternal() {
           if (cache_->list().isEmpty()) cache_->putList(result.problems);
           emitCachedList();
         } else {
+          rememberPaidProblems(result.problems);
           emit listReady(
               ProblemListPage{static_cast<int>(result.problems.size()), result.problems});
         }
@@ -219,6 +274,11 @@ void ProblemService::fetchDetailInternal(const QString& titleSlug) {
     detailWatchers_.remove(titleSlug);
     const auto detail = watcher->result();
     watcher->deleteLater();
+    if (detail.paidOnly) {
+      if (cache_) cache_->setPaidOnly(titleSlug);
+      blockPaidContent(titleSlug);
+      return;
+    }
     if (detail.isValid()) {
       detailCache_.insert(titleSlug, detail);
       if (cache_) cache_->putDetail(detail);

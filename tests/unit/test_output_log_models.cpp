@@ -41,22 +41,37 @@ TEST(OutputPanelBridgeTest, TabAndErrorClick) {
 
 TEST(LogLineModelTest, RolesAndLevelColors) {
   alg::LogLineModel m;
-  m.appendLine(QStringLiteral("[info] hello"));
-  m.appendLine(QStringLiteral("[error] boom"));
-  m.appendLine(QStringLiteral("[warning] careful"));
-  m.appendLine(QStringLiteral("[debug] detail"));
-  ASSERT_EQ(m.rowCount(), 4);
+  m.appendLines({QStringLiteral("[info] hello"), QStringLiteral("[warning] careful"),
+                 QStringLiteral("[error] boom"), QStringLiteral("[critical] fatal"),
+                 QStringLiteral("[debug] detail"), QStringLiteral("[trace] verbose"),
+                 QStringLiteral("plain")});
+  ASSERT_EQ(m.rowCount(), 7);
 
   const QModelIndex info = m.index(0, 0);
   EXPECT_EQ(m.data(info, alg::LogLineModel::TextRole).toString(),
             QStringLiteral("[info] hello"));
-  EXPECT_EQ(m.data(info, alg::LogLineModel::ColorRole).value<QColor>(), alg::theme::text0());
+  EXPECT_EQ(m.data(info, alg::LogLineModel::ColorRole).value<QColor>(),
+            alg::theme::easy());
   EXPECT_EQ(m.data(m.index(1, 0), alg::LogLineModel::ColorRole).value<QColor>(),
-            alg::theme::hard());
-  EXPECT_EQ(m.data(m.index(2, 0), alg::LogLineModel::ColorRole).value<QColor>(),
             alg::theme::medium());
+  EXPECT_EQ(m.data(m.index(2, 0), alg::LogLineModel::ColorRole).value<QColor>(),
+            alg::theme::hard());
   EXPECT_EQ(m.data(m.index(3, 0), alg::LogLineModel::ColorRole).value<QColor>(),
+            alg::theme::hard());
+  EXPECT_EQ(m.data(m.index(4, 0), alg::LogLineModel::ColorRole).value<QColor>(),
             alg::theme::text2());
+  EXPECT_EQ(m.data(m.index(5, 0), alg::LogLineModel::ColorRole).value<QColor>(),
+            alg::theme::text2());
+  EXPECT_EQ(m.data(m.index(6, 0), alg::LogLineModel::ColorRole).value<QColor>(),
+            alg::theme::text0());
+
+  const auto originalMode = alg::theme::mode();
+  alg::theme::setMode(alg::theme::Mode::Light);
+  EXPECT_EQ(m.data(info, alg::LogLineModel::ColorRole).value<QColor>(),
+            alg::theme::easy());
+  EXPECT_EQ(m.data(m.index(4, 0), alg::LogLineModel::ColorRole).value<QColor>(),
+            alg::theme::text2());
+  alg::theme::setMode(originalMode);
 
   EXPECT_EQ(m.roleNames().value(alg::LogLineModel::TextRole), QByteArray("lineText"));
   EXPECT_EQ(m.roleNames().value(alg::LogLineModel::ColorRole), QByteArray("lineColor"));

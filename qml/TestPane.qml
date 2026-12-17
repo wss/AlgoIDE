@@ -1,4 +1,5 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -90,7 +91,7 @@ Rectangle {
                 currentIndex: root.ctxOk ? testBridge.selectedRow : -1
                 ScrollBar.vertical: ScrollBar {
                     policy: ScrollBar.AsNeeded
-                    contentItem: Rectangle {
+                    contentItem: Squircle {
                         implicitWidth: 8
                         radius: 4
                         color: root.ctxOk
@@ -134,10 +135,14 @@ Rectangle {
                                 return "transparent"
                             return row.selected ? theme.bg2 : "transparent"
                         }
+                        Behavior on color {
+                            ColorAnimation { duration: root.ctxOk ? theme.motionFast : 90; easing.type: Easing.OutCubic }
+                        }
                     }
 
                     Rectangle {
                         id: dot
+                        objectName: "testStatusDot"
                         width: 10
                         height: 10
                         radius: 5
@@ -145,6 +150,9 @@ Rectangle {
                         anchors.leftMargin: 8
                         anchors.verticalCenter: parent.verticalCenter
                         color: root.statusColor(row.runStatus)
+                        Behavior on color {
+                            ColorAnimation { duration: root.ctxOk ? theme.motionFast : 90; easing.type: Easing.OutCubic }
+                        }
                     }
 
                     Text {
@@ -177,7 +185,7 @@ Rectangle {
                 }
             }
 
-            Rectangle {
+            Squircle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 color: root.ctxOk ? theme.bg0 : "transparent"

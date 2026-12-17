@@ -1,4 +1,5 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -59,7 +60,7 @@ Rectangle {
                         required property int level
                         width: stackList.width
                         height: 28
-                        Rectangle {
+                        Squircle {
                             anchors.fill: parent
                             radius: 3
                             color: stackList.currentIndex === index && root.ctxOk ? theme.bg2 : "transparent"

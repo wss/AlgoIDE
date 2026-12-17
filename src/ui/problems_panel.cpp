@@ -4,7 +4,10 @@
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickWidget>
+#include <QSet>
 #include <QVBoxLayout>
+
+#include <algorithm>
 
 #include "ui/problem_filter_model.h"
 #include "ui/problem_list_bridge.h"
@@ -35,6 +38,9 @@ ProblemsPanel::ProblemsPanel(QWidget* parent) : QWidget(parent) {
           &ProblemFilterModel::setKeyword);
   connect(listBridge_, &ProblemListBridge::difficultyEdited, this,
           &ProblemsPanel::onDifficultyIndex);
+  connect(listBridge_, &ProblemListBridge::tagEdited, this, [this](const QString& key) {
+    filterModel_->setTags(key.isEmpty() ? QStringList() : QStringList{key});
+  });
 }
 
 void ProblemsPanel::setupQuickList() {
@@ -74,7 +80,41 @@ ProblemsPanel::~ProblemsPanel() {
 
 void ProblemsPanel::setProblems(QVector<Problem> problems) {
   listModel_->setProblems(std::move(problems));
+  rebuildAvailableTags();
   listBridge_->setProgress({}, false);
+}
+
+void ProblemsPanel::rebuildAvailableTags() {
+  struct TagEntry {
+    QString key;
+    QString label;
+  };
+  QVector<TagEntry> entries;
+  QSet<QString> seen;
+  for (int row = 0; row < listModel_->rowCount(); ++row) {
+    const Problem* problem = listModel_->problemAt(row);
+    if (!problem) continue;
+    for (const ProblemTag& tag : problem->tags) {
+      const QString key = !tag.slug.isEmpty() ? tag.slug : tag.name;
+      if (key.isEmpty() || seen.contains(key.toLower())) continue;
+      seen.insert(key.toLower());
+      const QString label = !tag.translatedName.isEmpty()
+                                ? tag.translatedName
+                                : (!tag.name.isEmpty() ? tag.name : tag.slug);
+      entries.push_back({key, label});
+    }
+  }
+  std::sort(entries.begin(), entries.end(), [](const TagEntry& a, const TagEntry& b) {
+    const int labelOrder = QString::compare(a.label, b.label, Qt::CaseInsensitive);
+    return labelOrder != 0 ? labelOrder < 0 : a.key < b.key;
+  });
+  QStringList labels{tr("全部标签")};
+  availableTagKeys_ = {QString()};
+  for (const TagEntry& entry : entries) {
+    labels << entry.label;
+    availableTagKeys_ << entry.key;
+  }
+  listBridge_->setAvailableTags(labels, availableTagKeys_);
 }
 
 void ProblemsPanel::setKeyword(const QString& keyword) {
@@ -90,6 +130,16 @@ void ProblemsPanel::setDifficultyFilter(const QString& difficulty) {
   else if (d == QLatin1String("hard")) idx = 3;
   listBridge_->setDifficultyIndex(idx);
   onDifficultyIndex(idx);
+}
+
+void ProblemsPanel::setTagFilter(const QString& tagKey) {
+  for (int i = 0; i < availableTagKeys_.size(); ++i) {
+    if (availableTagKeys_.at(i).compare(tagKey, Qt::CaseInsensitive) == 0) {
+      listBridge_->setTagIndex(i);
+      return;
+    }
+  }
+  listBridge_->setTagIndex(0);
 }
 
 int ProblemsPanel::visibleCount() const {

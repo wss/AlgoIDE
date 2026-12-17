@@ -1,4 +1,5 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -45,7 +46,7 @@ Rectangle {
             wrapMode: Text.WordWrap
         }
 
-        Rectangle {
+        Squircle {
             Layout.fillWidth: true
             visible: root.ctxOk && submitBridge.errorVisible
             color: root.ctxOk ? theme.bg2 : "transparent"
@@ -82,7 +83,7 @@ Rectangle {
                 font.pixelSize: 11
                 placeholderText: "尚未提交。提交后在此显示判题状态、通过用例、耗时与失败输出。"
                 placeholderTextColor: root.ctxOk ? theme.text2 : "transparent"
-                background: Rectangle {
+                background: Squircle {
                     color: root.ctxOk ? theme.bg0 : "transparent"
                     border.color: root.ctxOk ? theme.bg3 : "transparent"
                     border.width: 1
@@ -106,7 +107,7 @@ Rectangle {
             model: root.ctxOk ? historyModel : null
             ScrollBar.vertical: ScrollBar {
                 policy: ScrollBar.AsNeeded
-                contentItem: Rectangle {
+                contentItem: Squircle {
                     implicitWidth: 8
                     radius: 4
                     color: root.ctxOk

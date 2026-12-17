@@ -1,15 +1,19 @@
 #pragma once
 
+#include <QStringList>
 #include <QWidget>
 
 #include "core/compile_error.h"
 
+class QComboBox;
 class QLabel;
 class QPlainTextEdit;
+class QPushButton;
 class QQuickWidget;
 
 namespace alg {
 
+struct ProblemDetail;
 class ErrorListModel;
 class OutputPanelBridge;
 class OutputTextModel;
@@ -37,18 +41,38 @@ class OutputPanel : public QWidget {
   void beginDebugOutput();
   void appendOutput(const QString& text);
   QString customInput() const;
+  // 草稿读取原始文本；运行仍沿用 customInput() 的既有 trim 语义。
+  QString customInputDraft() const;
   void setCustomInput(const QString& text);
+  // 当前题示例只作为可接受的提示；输入为空时才能经 Tab 或按钮填入。
+  void setProblemExample(const ProblemDetail& detail);
+  void setExampleInput(const QString& text);
+  void beginProblemLoading();
+  void finishProblemLoading();
+  void fillExampleInput(int index);
   // 主题切换：重设内联固化过的颜色（M16）
   void refreshTheme();
 
  signals:
   void errorClicked(alg::CompileErrorItem item);
+  void customInputEdited();
 
  private:
   void setupQuickView();
+  void updateExampleUi();
+  void acceptExampleInput();
+  QString currentExampleInput() const;
+  bool eventFilter(QObject* watched, QEvent* event) override;
 
   QLabel* inputLabel_ = nullptr;
+  QLabel* exampleHint_ = nullptr;
+  QComboBox* exampleCombo_ = nullptr;
+  QPushButton* exampleButton_ = nullptr;
+  QPushButton* clearButton_ = nullptr;
   QPlainTextEdit* inputEdit_ = nullptr;
+  QStringList exampleInputs_;
+  int exampleIndex_ = 0;
+  bool examplesLoading_ = false;
   QQuickWidget* quickView_ = nullptr;
   OutputTextModel* runModel_ = nullptr;
   OutputTextModel* buildModel_ = nullptr;

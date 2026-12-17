@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QWidget>
+#include <QStringList>
 
 #include "common/problem.h"
 
@@ -23,6 +24,7 @@ class ProblemsPanel : public QWidget {
   void setProblems(QVector<Problem> problems);
   void setKeyword(const QString& keyword);
   void setDifficultyFilter(const QString& difficulty);
+  void setTagFilter(const QString& tagKey);
   int visibleCount() const;
   void refreshTheme();
 
@@ -36,12 +38,14 @@ class ProblemsPanel : public QWidget {
  private:
   void onDifficultyIndex(int index);
   void setupQuickList();
+  void rebuildAvailableTags();
 
   QQuickWidget* quickList_ = nullptr;
   ProblemListModel* listModel_ = nullptr;
   ProblemFilterModel* filterModel_ = nullptr;
   ProblemListBridge* listBridge_ = nullptr;
   QmlTheme* qmlTheme_ = nullptr;
+  QStringList availableTagKeys_;
 };
 
 }  // namespace alg

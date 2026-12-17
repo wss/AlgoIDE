@@ -48,6 +48,10 @@ class WorkspaceManager {
   QString buildDir(const Workspace& ws) const;
   bool writeMetadata(const Workspace& ws) const;
 
+  // 自定义输入草稿按题保存在工作区根目录，原样保留 UTF-8 文本与尾随空白。
+  QString loadCustomInput(const Workspace& ws) const;
+  bool saveCustomInput(const Workspace& ws, const QString& text) const;
+
   // workspace 表主键（submission.workspace_id 字段用）；参数为 frontendId；无记录返回 -1。
   int workspaceDbId(const QString& problemId) const;
 

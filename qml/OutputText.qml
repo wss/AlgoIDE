@@ -1,4 +1,5 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Controls.Basic
 
 // 只读等宽文本（运行结果 / 编译输出）。父级传入 textModel；theme 为 context。
@@ -28,7 +29,7 @@ Item {
                 implicitWidth: 10
                 color: root.ctxOk ? theme.scrollTrack : "transparent"
             }
-            contentItem: Rectangle {
+            contentItem: Squircle {
                 implicitWidth: 6
                 radius: 3
                 color: {
@@ -48,7 +49,7 @@ Item {
                 implicitHeight: 10
                 color: root.ctxOk ? theme.scrollTrack : "transparent"
             }
-            contentItem: Rectangle {
+            contentItem: Squircle {
                 implicitHeight: 6
                 radius: 3
                 color: {

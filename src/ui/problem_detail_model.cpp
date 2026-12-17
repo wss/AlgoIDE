@@ -46,6 +46,7 @@ void ProblemDetailModel::clear() {
   descriptionHtml_.clear();
   cppTemplate_.clear();
   examples_.clear();
+  tags_.clear();
   emit changed();
 }
 
@@ -58,6 +59,17 @@ void ProblemDetailModel::refreshTheme() {
   }
 }
 
+ProblemExample ProblemDetailModel::exampleAt(int index) const {
+  if (!hasDetail_ || index < 0) return {};
+  if (!lastDetail_.examples.isEmpty()) {
+    return index < lastDetail_.examples.size() ? lastDetail_.examples.at(index)
+                                               : ProblemExample{};
+  }
+  return index == 0 && !lastDetail_.sampleTestCase.isEmpty()
+             ? ProblemExample{lastDetail_.sampleTestCase, QString()}
+             : ProblemExample{};
+}
+
 void ProblemDetailModel::rebuildFromDetail() {
   const ProblemDetail& detail = lastDetail_;
   const QString title =
@@ -67,6 +79,14 @@ void ProblemDetailModel::rebuildFromDetail() {
   const QString d = detail.difficulty.toLower();
   difficultyLabel_ = d.isEmpty() ? QString() : localizedDifficulty(d);
   difficultyColor_ = theme::difficultyColor(d);
+
+  tags_.clear();
+  for (const ProblemTag& tag : detail.tags) {
+    const QString label = !tag.translatedName.isEmpty()
+                              ? tag.translatedName
+                              : (!tag.name.isEmpty() ? tag.name : tag.slug);
+    if (!label.isEmpty() && !tags_.contains(label)) tags_.append(label);
+  }
 
   const QString description =
       !detail.translatedContent.isEmpty() ? detail.translatedContent : detail.content;

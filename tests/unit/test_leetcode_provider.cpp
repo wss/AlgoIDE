@@ -9,9 +9,14 @@
 
 #include <QPromise>
 
+#include <algorithm>
 #include <functional>
+#include <sstream>
 
+#include <spdlog/sinks/ostream_sink.h>
 #include <gtest/gtest.h>
+
+#include "infra/log_service.h"
 
 #include "providers/leetcode/leetcode_api_spec.h"
 #include "providers/leetcode/leetcode_provider.h"
@@ -27,16 +32,37 @@ using alg::ProblemListPage;
 using alg::ProblemQuery;
 using alg::SubmitResponse;
 
-// 读取 fixture 真实内容作为响应体
+// 即使断言提前返回，也必须解绑捕获器，避免 logger 持有已销毁的 stream。
+class ScopedOstreamLog final {
+ public:
+  explicit ScopedOstreamLog(std::ostream& output)
+      : capture_(std::make_shared<spdlog::sinks::ostream_sink_mt>(output)) {
+    LogService::logger()->sinks().push_back(capture_);
+  }
+  ~ScopedOstreamLog() {
+    const auto logger = LogService::logger();
+    logger->flush();
+    auto& sinks = logger->sinks();
+    sinks.erase(std::remove(sinks.begin(), sinks.end(), capture_), sinks.end());
+  }
+  ScopedOstreamLog(const ScopedOstreamLog&) = delete;
+  ScopedOstreamLog& operator=(const ScopedOstreamLog&) = delete;
+
+ private:
+  std::shared_ptr<spdlog::sinks::ostream_sink_mt> capture_;
+};
+
+// 读取 fixture 真实内容作为响应体；路径不依赖 CTest 的工作目录。
 QByteArray fixtureBody(const QString& name) {
   const QStringList candidates = {
-      QStringLiteral("tests/unit/fixtures/") + name,
-      QStringLiteral("../tests/unit/fixtures/") + name,
+      QString::fromUtf8(ALGOIDE_SOURCE_DIR) + QStringLiteral("/tests/unit/fixtures/") + name,
   };
   for (const QString& path : candidates) {
     QFile f(path);
     if (f.open(QIODevice::ReadOnly)) return f.readAll();
   }
+  ADD_FAILURE() << "无法读取 fixture: "
+                << candidates.constFirst().toStdString();
   return {};
 }
 
@@ -47,6 +73,7 @@ struct FakeNetworkClient : alg::INetworkClient {
   QByteArray listResponsesBody;  // 为空时按 lc_{name} 规则匹配 fixture
   QByteArray detailResponsesBody;
   int forcedStatus = 0;  // 非 0 时强制返回该状态码（模拟 401/403）
+  QString rejectedSummarySlug;
   // 自定义列表分页响应：入参 (skip, limit)，返回 problemsetQuestionList JSON
   std::function<QByteArray(int, int)> listPage;
 
@@ -83,6 +110,13 @@ struct FakeNetworkClient : alg::INetworkClient {
       } else if (op == "questionData") {
         fixture = "question_detail.json";
       } else if (op == "questionTitle") {
+        if (body.object().value("variables").toObject().value("titleSlug").toString() ==
+            rejectedSummarySlug) {
+          const QByteArray error = QJsonDocument(QJsonObject{
+              {"errors", QJsonArray{QJsonObject{{"message", "Cannot query field \"premiumContent\""}}}}})
+              .toJson(QJsonDocument::Compact);
+          return completed({400, error, QStringLiteral("Bad Request"), alg::err::Code::ServerError});
+        }
         fixture = "question_detail.json";
       } else if (op == "userStatus") {
         fixture = "user_status.json";
@@ -118,12 +152,12 @@ TEST(LeetCodeProviderTest, FetchProblemsSendsGraphqlAndParses) {
   loop.exec();
 
   const auto page = watcher.result();
-  EXPECT_EQ(page.totalNum, 4406);
+  EXPECT_EQ(page.totalNum, 3);
   ASSERT_EQ(page.problems.size(), 3);
-  EXPECT_EQ(page.problems.at(0).titleSlug, "two-sum");
+  EXPECT_EQ(page.problems.at(0).titleSlug, "pair-sum");
   // 中文标题（PRD 8.1 V1.4：cn 列表 titleCn 字段）
-  EXPECT_EQ(page.problems.at(0).titleCn, QStringLiteral("两数之和"));
-  EXPECT_EQ(page.problems.at(1).titleCn, QStringLiteral("两数相加"));
+  EXPECT_EQ(page.problems.at(0).titleCn, QStringLiteral("数对求和"));
+  EXPECT_EQ(page.problems.at(1).titleCn, QStringLiteral("拼接数值"));
   // 中文标签（nameTranslated）
   ASSERT_FALSE(page.problems.at(0).tags.isEmpty());
   EXPECT_EQ(page.problems.at(0).tags.at(0).translatedName, QStringLiteral("数组"));
@@ -299,20 +333,22 @@ TEST(LeetCodeProviderTest, FetchDetailSendsGraphqlAndParses) {
   alg::lc::LeetCodeProvider provider(&net, alg::lc::Site::Cn);
 
   QFutureWatcher<alg::ProblemDetail> watcher;
-  watcher.setFuture(provider.fetchProblemDetail("two-sum"));
+  watcher.setFuture(provider.fetchProblemDetail("pair-sum"));
   QEventLoop loop;
   QObject::connect(&watcher, &QFutureWatcher<alg::ProblemDetail>::finished, &loop,
                    &QEventLoop::quit);
   loop.exec();
 
   const auto detail = watcher.result();
-  EXPECT_EQ(detail.questionId, "1");
-  EXPECT_EQ(detail.titleSlug, "two-sum");
-  EXPECT_TRUE(detail.metaData.contains("twoSum"));
+  EXPECT_EQ(detail.questionId, "101");
+  EXPECT_EQ(detail.titleSlug, "pair-sum");
+  EXPECT_FALSE(detail.paidOnly);
+  EXPECT_TRUE(detail.metaData.contains("pairSum"));
 
   const QJsonObject sent = net.bodies.at(0).object();
   EXPECT_EQ(sent.value("operationName").toString(), "questionData");
-  EXPECT_EQ(sent.value("variables").toObject().value("titleSlug").toString(), "two-sum");
+  EXPECT_EQ(sent.value("variables").toObject().value("titleSlug").toString(), "pair-sum");
+  EXPECT_TRUE(sent.value("query").toString().contains(QStringLiteral("isPaidOnly")));
 }
 
 TEST(LeetCodeProviderTest, SubmitAndPollUseContractEndpoints) {
@@ -397,33 +433,59 @@ TEST(LeetCodeProviderTest, FetchAllProblemStatusParsesRestEndpoint) {
   EXPECT_TRUE(page.ok);
   EXPECT_EQ(page.totalNum, 4);
   ASSERT_EQ(page.items.size(), 4);
-  EXPECT_EQ(page.items.at(0).frontendId, QStringLiteral("1"));
-  EXPECT_EQ(page.items.at(0).titleSlug, QStringLiteral("two-sum"));
+  EXPECT_EQ(page.items.at(0).frontendId, QStringLiteral("101"));
+  EXPECT_EQ(page.items.at(0).titleSlug, QStringLiteral("pair-sum"));
   EXPECT_EQ(page.items.at(0).difficulty, QStringLiteral("easy"));
   EXPECT_EQ(page.items.at(0).status, QStringLiteral("AC"));    // "ac" → AC
   EXPECT_EQ(page.items.at(1).status, QStringLiteral("TRIED")); // "notac" → TRIED
   EXPECT_TRUE(page.items.at(2).status.isEmpty());              // null → 空
-  EXPECT_EQ(page.items.at(3).frontendId, QStringLiteral("LCP 82"));
+  EXPECT_EQ(page.items.at(3).frontendId, QStringLiteral("INTERVIEW 82"));
 }
 
 TEST(LeetCodeProviderTest, FetchProblemSummariesUsesQuestionTitle) {
   FakeNetworkClient net;
   alg::lc::LeetCodeProvider provider(&net, alg::lc::Site::Cn);
 
-  QFutureWatcher<QVector<alg::Problem>> watcher;
+  QFutureWatcher<alg::ProblemSummaryResult> watcher;
   QEventLoop loop;
-  QObject::connect(&watcher, &QFutureWatcher<QVector<alg::Problem>>::finished, &loop,
+  QObject::connect(&watcher, &QFutureWatcher<alg::ProblemSummaryResult>::finished, &loop,
                    &QEventLoop::quit);
-  watcher.setFuture(provider.fetchProblemSummaries({QStringLiteral("two-sum")}));
+  watcher.setFuture(provider.fetchProblemSummaries({QStringLiteral("pair-sum")}));
   loop.exec();
 
-  const auto problems = watcher.result();
-  ASSERT_EQ(problems.size(), 1);
-  EXPECT_EQ(problems.at(0).titleSlug, QStringLiteral("two-sum"));
-  EXPECT_EQ(problems.at(0).titleCn, QStringLiteral("两数之和"));
+  const auto result = watcher.result();
+  ASSERT_EQ(result.problems.size(), 1);
+  EXPECT_EQ(result.problems.at(0).titleSlug, QStringLiteral("pair-sum"));
+  EXPECT_EQ(result.problems.at(0).titleCn, QStringLiteral("数对求和"));
+  EXPECT_TRUE(result.attempted);
+  EXPECT_TRUE(result.failedSlugs.isEmpty());
   ASSERT_FALSE(net.bodies.isEmpty());
   EXPECT_EQ(net.bodies.at(0).object().value("operationName").toString(),
             QStringLiteral("questionTitle"));
+}
+
+TEST(LeetCodeProviderTest, SummaryRejectionIsLocalAndDoesNotRetry) {
+  FakeNetworkClient net;
+  net.rejectedSummarySlug = QStringLiteral("member-demo");
+  std::ostringstream logOutput;
+  ScopedOstreamLog capture(logOutput);
+  alg::lc::LeetCodeProvider provider(&net, alg::lc::Site::Cn);
+  QFutureWatcher<alg::ProblemSummaryResult> watcher;
+  QEventLoop loop;
+  QObject::connect(&watcher, &QFutureWatcher<alg::ProblemSummaryResult>::finished, &loop,
+                   &QEventLoop::quit);
+  watcher.setFuture(provider.fetchProblemSummaries(
+      {QStringLiteral("pair-sum"), QStringLiteral("member-demo")}));
+  loop.exec();
+  const auto result = watcher.result();
+  ASSERT_EQ(result.problems.size(), 1);
+  EXPECT_EQ(result.failedSlugs, QVector<QString>({QStringLiteral("member-demo")}));
+  EXPECT_FALSE(result.retryableFailure);
+  EXPECT_EQ(net.urls.size(), 2);  // HTTP 400 不是可重试的传输故障
+  LogService::logger()->flush();
+  EXPECT_TRUE(logOutput.str().find("op=questionTitle") != std::string::npos);
+  EXPECT_TRUE(logOutput.str().find("context=member-demo") != std::string::npos);
+  EXPECT_TRUE(logOutput.str().find("Cannot query field") != std::string::npos);
 }
 
 TEST(LeetCodeProviderTest, FetchProblemsFromStartsAtGivenSkip) {

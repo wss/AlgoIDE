@@ -65,6 +65,126 @@ bool isSubsequence(const QString& prefix, const QString& display) {
   return p == prefix.size();
 }
 
+QString normalizedTypeName(QString type) {
+  type.remove(QStringLiteral("std::"));
+  type.remove(QLatin1Char(' '));
+  const int templateStart = type.indexOf(QLatin1Char('<'));
+  if (templateStart >= 0) type.truncate(templateStart);
+  return type;
+}
+
+// 轻量声明推断，不试图成为完整 C++ 语义分析器。支持局部变量和函数参数中的
+// vector<int> nums、const std::string& s、ListNode* root 等刷题常见形式。
+QString inferVariableType(const QString& text, const QString& objectName) {
+  if (objectName.isEmpty()) return {};
+  const QRegularExpression declaration(
+      QStringLiteral(R"(\b((?:std::)?[A-Za-z_]\w*(?:\s*<[^;{}()=]+>)?)\s*[*&\s]*)") +
+      QRegularExpression::escape(objectName) + QStringLiteral(R"(\b\s*(?=[=;,)\]\{]))"));
+  QString inferred;
+  QRegularExpressionMatchIterator it = declaration.globalMatch(text);
+  while (it.hasNext()) inferred = normalizedTypeName(it.next().captured(1));
+  return inferred;
+}
+
+QStringList sequenceMembers() {
+  return {QStringLiteral("assign"), QStringLiteral("at"), QStringLiteral("back"),
+          QStringLiteral("begin"), QStringLiteral("cbegin"), QStringLiteral("cend"),
+          QStringLiteral("clear"), QStringLiteral("crbegin"), QStringLiteral("crend"),
+          QStringLiteral("emplace"), QStringLiteral("empty"), QStringLiteral("end"),
+          QStringLiteral("erase"), QStringLiteral("front"), QStringLiteral("insert"),
+          QStringLiteral("rbegin"), QStringLiteral("rend"), QStringLiteral("resize"),
+          QStringLiteral("size"), QStringLiteral("swap")};
+}
+
+QStringList associativeMembers() {
+  return {QStringLiteral("begin"), QStringLiteral("cbegin"), QStringLiteral("cend"),
+          QStringLiteral("clear"), QStringLiteral("contains"), QStringLiteral("count"),
+          QStringLiteral("emplace"), QStringLiteral("empty"), QStringLiteral("end"),
+          QStringLiteral("equal_range"), QStringLiteral("erase"), QStringLiteral("extract"),
+          QStringLiteral("find"), QStringLiteral("insert"), QStringLiteral("lower_bound"),
+          QStringLiteral("merge"), QStringLiteral("size"), QStringLiteral("swap"),
+          QStringLiteral("upper_bound")};
+}
+
+// 返回空列表表示未知类型，由调用方退回原有通用候选；已知类型不混入其他结构的成员。
+QStringList membersForType(const QString& type) {
+  if (type == QLatin1String("ListNode"))
+    return {QStringLiteral("next"), QStringLiteral("val")};
+  if (type == QLatin1String("TreeNode"))
+    return {QStringLiteral("left"), QStringLiteral("right"), QStringLiteral("val")};
+  if (type == QLatin1String("Node"))
+    return {QStringLiteral("neighbors"), QStringLiteral("val")};
+  if (type == QLatin1String("vector")) {
+    return sequenceMembers() + QStringList{QStringLiteral("capacity"), QStringLiteral("data"),
+                                           QStringLiteral("emplace_back"), QStringLiteral("pop_back"),
+                                           QStringLiteral("push_back"), QStringLiteral("reserve"),
+                                           QStringLiteral("shrink_to_fit")};
+  }
+  if (type == QLatin1String("deque")) {
+    return sequenceMembers() + QStringList{QStringLiteral("pop_back"), QStringLiteral("pop_front"),
+                                           QStringLiteral("push_back"), QStringLiteral("push_front")};
+  }
+  if (type == QLatin1String("list")) {
+    return sequenceMembers() + QStringList{QStringLiteral("pop_back"), QStringLiteral("pop_front"),
+                                           QStringLiteral("push_back"), QStringLiteral("push_front"),
+                                           QStringLiteral("remove"), QStringLiteral("reverse"),
+                                           QStringLiteral("sort"), QStringLiteral("unique")};
+  }
+  if (type == QLatin1String("forward_list")) {
+    return {QStringLiteral("assign"), QStringLiteral("before_begin"), QStringLiteral("begin"),
+            QStringLiteral("cbefore_begin"), QStringLiteral("cbegin"), QStringLiteral("cend"),
+            QStringLiteral("clear"), QStringLiteral("emplace_after"), QStringLiteral("emplace_front"),
+            QStringLiteral("empty"), QStringLiteral("end"), QStringLiteral("erase_after"),
+            QStringLiteral("front"), QStringLiteral("insert_after"), QStringLiteral("merge"),
+            QStringLiteral("pop_front"), QStringLiteral("push_front"), QStringLiteral("remove"),
+            QStringLiteral("remove_if"), QStringLiteral("reverse"), QStringLiteral("sort"),
+            QStringLiteral("splice_after"), QStringLiteral("swap"), QStringLiteral("unique")};
+  }
+  if (type == QLatin1String("string") || type == QLatin1String("wstring")) {
+    return sequenceMembers() +
+           QStringList{QStringLiteral("append"), QStringLiteral("c_str"), QStringLiteral("compare"),
+                       QStringLiteral("data"), QStringLiteral("ends_with"), QStringLiteral("find"),
+                       QStringLiteral("find_first_not_of"), QStringLiteral("find_first_of"),
+                       QStringLiteral("find_last_not_of"), QStringLiteral("find_last_of"),
+                       QStringLiteral("length"), QStringLiteral("pop_back"), QStringLiteral("push_back"),
+                       QStringLiteral("replace"), QStringLiteral("rfind"), QStringLiteral("starts_with"),
+                       QStringLiteral("substr")};
+  }
+  if (type == QLatin1String("array"))
+    return {QStringLiteral("at"), QStringLiteral("back"), QStringLiteral("begin"),
+            QStringLiteral("cbegin"), QStringLiteral("cend"), QStringLiteral("data"),
+            QStringLiteral("empty"), QStringLiteral("end"), QStringLiteral("fill"),
+            QStringLiteral("front"), QStringLiteral("rbegin"), QStringLiteral("rend"),
+            QStringLiteral("size"), QStringLiteral("swap")};
+  if (type == QLatin1String("map") || type == QLatin1String("multimap") ||
+      type == QLatin1String("unordered_map")) {
+    return associativeMembers() + QStringList{QStringLiteral("insert_or_assign"),
+                                              QStringLiteral("try_emplace")};
+  }
+  if (type == QLatin1String("set") || type == QLatin1String("multiset") ||
+      type == QLatin1String("unordered_set"))
+    return associativeMembers();
+  if (type == QLatin1String("stack") || type == QLatin1String("priority_queue"))
+    return {QStringLiteral("emplace"), QStringLiteral("empty"), QStringLiteral("pop"),
+            QStringLiteral("push"), QStringLiteral("size"), QStringLiteral("swap"),
+            QStringLiteral("top")};
+  if (type == QLatin1String("queue"))
+    return {QStringLiteral("back"), QStringLiteral("emplace"), QStringLiteral("empty"),
+            QStringLiteral("front"), QStringLiteral("pop"), QStringLiteral("push"),
+            QStringLiteral("size"), QStringLiteral("swap")};
+  if (type == QLatin1String("pair"))
+    return {QStringLiteral("first"), QStringLiteral("second"), QStringLiteral("swap")};
+  if (type == QLatin1String("optional"))
+    return {QStringLiteral("emplace"), QStringLiteral("has_value"), QStringLiteral("reset"),
+            QStringLiteral("swap"), QStringLiteral("value"), QStringLiteral("value_or")};
+  if (type == QLatin1String("shared_ptr") || type == QLatin1String("unique_ptr"))
+    return {QStringLiteral("get"), QStringLiteral("reset"), QStringLiteral("swap")};
+  if (type == QLatin1String("stringstream") || type == QLatin1String("ostringstream") ||
+      type == QLatin1String("istringstream"))
+    return {QStringLiteral("str")};
+  return {};
+}
+
 // 光标是否处于注释/字符串内（此时不应给出补全，neovim 行为一致）。
 // 线性扫描到光标位置，跟踪 // 注释、/* */ 块注释、双引号/单引号字符串状态。
 bool isInsideStringOrComment(const QString& text, int cursorPos) {
@@ -139,8 +259,17 @@ CppCompletionEngine::Context CppCompletionEngine::analyzeContext(const QString& 
   // 4) 成员访问 ".", "->"
   if (i >= 1 && text.at(i - 1) == QLatin1Char('.')) {
     ctx.memberAccess = true;
+    --i;
   } else if (i >= 2 && text.at(i - 1) == QLatin1Char('>') && text.at(i - 2) == QLatin1Char('-')) {
     ctx.memberAccess = true;
+    ctx.pointerAccess = true;
+    i -= 2;
+  }
+  if (ctx.memberAccess) {
+    while (i > 0 && text.at(i - 1).isSpace()) --i;
+    const int objectEnd = i;
+    while (i > 0 && isIdentifierChar(text.at(i - 1))) --i;
+    ctx.objectName = text.mid(i, objectEnd - i);
   }
   return ctx;
 }
@@ -157,12 +286,14 @@ QVector<CompletionCandidate> CppCompletionEngine::complete(const QString& fullTe
 
   // 注意：这里不按前缀预过滤——全部候选进池，由 filterAndSort 统一做
   // 严格前缀匹配 + 模糊（子序列）兜底（M4 补全增强）。
-  const auto addTable = [&](const QStringList& table, const QString& kind) {
+  const auto addTable = [&](const QStringList& table, const QString& kind,
+                            const QString& detail = QString()) {
     for (const QString& word : table) {
       CompletionCandidate c;
       c.text = word;
       c.display = word;
       c.kind = kind;
+      c.detail = detail;
       pushUnique(candidates, c);
     }
   };
@@ -215,17 +346,23 @@ QVector<CompletionCandidate> CppCompletionEngine::complete(const QString& fullTe
       }
     }
   } else if (ctx.memberAccess) {
-    // 成员访问：容器成员；检测到 LeetCode 结构时补充其成员
-    addTable(cpp::containerMembers(), QStringLiteral("member"));
-    for (const QString& needle : {QStringLiteral("ListNode"), QStringLiteral("TreeNode"),
-                                  QStringLiteral("Node")}) {
-      if (fullText.contains(needle)) {
-        addTable(cpp::lcMembers(), QStringLiteral("member"));
-        break;
+    const QString type = inferVariableType(fullText.left(qBound(0, cursorPos, fullText.size())),
+                                           ctx.objectName);
+    const QStringList typedMembers = membersForType(type);
+    if (!type.isEmpty() && !typedMembers.isEmpty()) {
+      addTable(typedMembers, QStringLiteral("member"), type + QStringLiteral(" 成员"));
+    } else {
+      // 类型未知（表达式、auto、第三方类型等）时保留通用容器/LeetCode/文档兜底。
+      addTable(cpp::containerMembers(), QStringLiteral("member"));
+      for (const QString& needle : {QStringLiteral("ListNode"), QStringLiteral("TreeNode"),
+                                    QStringLiteral("Node")}) {
+        if (fullText.contains(needle)) {
+          addTable(cpp::lcMembers(), QStringLiteral("member"));
+          break;
+        }
       }
+      for (const CompletionCandidate& c : collectFromDocument(fullText)) pushUnique(candidates, c);
     }
-    // 文档标识符也可作为成员兜底（结构体成员 / 全局函数名）
-    for (const CompletionCandidate& c : collectFromDocument(fullText)) pushUnique(candidates, c);
   } else {
     // 普通前缀：代码片段 / 关键字 / 类型 / 常量 / 库函数 / 文档标识符
     addSnippets();

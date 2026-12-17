@@ -1,4 +1,5 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -48,12 +49,12 @@ Item {
             root.valueModified(value)
         }
 
-        background: Rectangle {
+        background: Squircle {
             radius: 5
             color: root.fill
             border.width: 1
             border.color: spin.activeFocus ? root.accent : root.stroke
-            Behavior on border.color { ColorAnimation { duration: 90 } }
+            Behavior on border.color { ColorAnimation { duration: root.ctxOk ? uiTheme.motionFast : 90 } }
         }
         contentItem: TextInput {
             text: spin.textFromValue(spin.value, spin.locale)
@@ -67,7 +68,7 @@ Item {
             validator: spin.validator
             inputMethodHints: Qt.ImhFormattedNumbersOnly
         }
-        up.indicator: Rectangle {
+        up.indicator: Squircle {
             x: parent.width - width - 1
             y: 1
             height: parent.height / 2 - 1
@@ -81,7 +82,7 @@ Item {
                 font.pixelSize: 9
             }
         }
-        down.indicator: Rectangle {
+        down.indicator: Squircle {
             x: parent.width - width - 1
             y: parent.height / 2
             height: parent.height / 2 - 1

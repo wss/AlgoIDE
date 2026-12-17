@@ -3,6 +3,8 @@
 #include <QFuture>
 #include <QFutureWatcher>
 #include <QTimer>
+#include <QDir>
+#include <QTemporaryDir>
 
 #include <gtest/gtest.h>
 
@@ -42,6 +44,24 @@ TEST(ProcessEngineTest, RunsAndCapturesStdout) {
   EXPECT_EQ(result.exitCode, 0);
   EXPECT_EQ(result.stdoutData, "hello stdin\n");
   EXPECT_FALSE(result.timedOut);
+}
+
+TEST(ProcessEngineTest, PrependsRuntimePathWithoutChangingParentEnvironment) {
+  QTemporaryDir runtime;
+  ASSERT_TRUE(runtime.isValid());
+  const QByteArray parentPath = qgetenv("PATH");
+  alg::ProcessEngine engine;
+  engine.setRuntimePath(runtime.path());
+  alg::ProcessRequest req;
+  req.programPath = QString::fromUtf8(ALGOIDE_PROC_CHILD_PATH);
+  req.args = {"--print-path"};
+
+  const auto result = waitFor(engine.run(req));
+  ASSERT_TRUE(result.started);
+  ASSERT_EQ(result.exitCode, 0);
+  const QString prefix = runtime.path() + QDir::listSeparator();
+  EXPECT_TRUE(result.stdoutData.startsWith(prefix.toUtf8())) << result.stdoutData.toStdString();
+  EXPECT_EQ(qgetenv("PATH"), parentPath);
 }
 
 TEST(ProcessEngineTest, CapturesExitCode) {

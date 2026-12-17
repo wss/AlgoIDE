@@ -42,13 +42,17 @@ TEST(CppCompletionEngine, AnalyzesStdQualifier) {
 TEST(CppCompletionEngine, AnalyzesArrowMemberAccess) {
   const auto ctx = CppCompletionEngine::analyzeContext(QStringLiteral("node->ne"), 8);
   EXPECT_EQ(ctx.prefix, QStringLiteral("ne"));
+  EXPECT_EQ(ctx.objectName, QStringLiteral("node"));
   EXPECT_TRUE(ctx.memberAccess);
+  EXPECT_TRUE(ctx.pointerAccess);
 }
 
 TEST(CppCompletionEngine, AnalyzesDotMemberAccess) {
   const auto ctx = CppCompletionEngine::analyzeContext(QStringLiteral("v.si"), 4);
   EXPECT_EQ(ctx.prefix, QStringLiteral("si"));
+  EXPECT_EQ(ctx.objectName, QStringLiteral("v"));
   EXPECT_TRUE(ctx.memberAccess);
+  EXPECT_FALSE(ctx.pointerAccess);
 }
 
 TEST(CppCompletionEngine, CompletesKeywordsByPrefix) {
@@ -75,19 +79,20 @@ TEST(CppCompletionEngine, CompletesStdMembers) {
   EXPECT_TRUE(contains(candidates, QStringLiteral("max")));
 }
 
-TEST(CppCompletionEngine, CompletesArrowMembersForListNode) {
-  // 前缀 "ne" → ListNode 成员 next
-  const QString code = QStringLiteral("ListNode* node = head; node->ne");
+TEST(CppCompletionEngine, CompletesOnlyListNodeMembersForKnownVariable) {
+  const QString code = QStringLiteral("ListNode* node = head; TreeNode* tree; node->ne");
   const QVector<CompletionCandidate> candidates =
       CppCompletionEngine::complete(code, code.size());
   EXPECT_TRUE(contains(candidates, QStringLiteral("next")));
-  EXPECT_TRUE(contains(candidates, QStringLiteral("neighbors")));
+  EXPECT_FALSE(contains(candidates, QStringLiteral("neighbors")));
+  EXPECT_FALSE(contains(candidates, QStringLiteral("left")));
 
-  // 前缀 "si" → 容器成员 size（成员访问上下文）
-  const QString code2 = QStringLiteral("ListNode* node = head; node->si");
-  const QVector<CompletionCandidate> candidates2 =
+  const QString code2 = QStringLiteral("ListNode* node = head; node->");
+  const QVector<CompletionCandidate> allMembers =
       CppCompletionEngine::complete(code2, code2.size());
-  EXPECT_TRUE(contains(candidates2, QStringLiteral("size")));
+  ASSERT_EQ(allMembers.size(), 2);
+  EXPECT_FALSE(contains(allMembers, QStringLiteral("size")));
+  EXPECT_EQ(allMembers.first().detail, QStringLiteral("ListNode 成员"));
 }
 
 TEST(CppCompletionEngine, CompletesDotContainerMembers) {
@@ -262,10 +267,55 @@ TEST(CppCompletionEngine, ExpandedContainerMembers) {
   EXPECT_TRUE(contains(candidates, QStringLiteral("starts_with")));
   EXPECT_TRUE(contains(candidates, QStringLiteral("starts_with")));
 
-  const QString code2 = QStringLiteral("vector<int> v; v.con");
+  const QString code2 = QStringLiteral("map<int, int> counts; counts.con");
   const QVector<CompletionCandidate> candidates2 =
       CppCompletionEngine::complete(code2, code2.size());
   EXPECT_TRUE(contains(candidates2, QStringLiteral("contains")));
+}
+
+TEST(CppCompletionEngine, InfersTreeNodeAndStlDeclarations) {
+  const QString treeCode = QStringLiteral("TreeNode* root = nullptr; root->");
+  const QVector<CompletionCandidate> tree =
+      CppCompletionEngine::complete(treeCode, treeCode.size());
+  ASSERT_EQ(tree.size(), 3);
+  EXPECT_TRUE(contains(tree, QStringLiteral("left")));
+  EXPECT_TRUE(contains(tree, QStringLiteral("right")));
+  EXPECT_TRUE(contains(tree, QStringLiteral("val")));
+  EXPECT_FALSE(contains(tree, QStringLiteral("next")));
+
+  const QString vectorCode = QStringLiteral("std::vector<int> nums; nums.");
+  const QVector<CompletionCandidate> vector =
+      CppCompletionEngine::complete(vectorCode, vectorCode.size());
+  EXPECT_TRUE(contains(vector, QStringLiteral("push_back")));
+  EXPECT_TRUE(contains(vector, QStringLiteral("emplace_back")));
+  EXPECT_FALSE(contains(vector, QStringLiteral("c_str")));
+  EXPECT_FALSE(contains(vector, QStringLiteral("left")));
+
+  const QString stringCode = QStringLiteral("const std::string& text = input; text.");
+  const QVector<CompletionCandidate> string =
+      CppCompletionEngine::complete(stringCode, stringCode.size());
+  EXPECT_TRUE(contains(string, QStringLiteral("substr")));
+  EXPECT_TRUE(contains(string, QStringLiteral("c_str")));
+  EXPECT_FALSE(contains(string, QStringLiteral("push_front")));
+}
+
+TEST(CppCompletionEngine, FallsBackToGenericMembersForUnknownType) {
+  const QString code = QStringLiteral("ListNode* root; auto current = root; current->");
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(code, code.size());
+  EXPECT_TRUE(contains(candidates, QStringLiteral("next")));
+  EXPECT_TRUE(contains(candidates, QStringLiteral("size")));
+}
+
+TEST(CppCompletionEngine, HandlesWhitespaceAroundMemberAccess) {
+  const QString code = QStringLiteral("TreeNode *root = nullptr; root -> ri");
+  const auto context = CppCompletionEngine::analyzeContext(code, code.size());
+  EXPECT_EQ(context.objectName, QStringLiteral("root"));
+  EXPECT_TRUE(context.pointerAccess);
+  const QVector<CompletionCandidate> candidates =
+      CppCompletionEngine::complete(code, code.size());
+  EXPECT_TRUE(contains(candidates, QStringLiteral("right")));
+  EXPECT_FALSE(contains(candidates, QStringLiteral("left")));
 }
 
 // ============================ 上下文抑制 / 模糊匹配 ============================

@@ -22,6 +22,15 @@ class ProblemDetailPanel : public QWidget {
   void showDetail(const ProblemDetail& detail);
   void showEmpty();
   void refreshTheme();
+  static bool isSafeExternalLink(const QString& link);
+  Q_INVOKABLE void openExternalLink(const QString& link);
+  Q_INVOKABLE void copyExampleInput(int index);
+  Q_INVOKABLE void fillExampleInput(int index);
+  Q_INVOKABLE void addExampleCase(int index);
+
+ signals:
+  void exampleFillRequested(int index);
+  void exampleCaseRequested(const alg::ProblemExample& example);
 
  private:
   void setupQuickView();

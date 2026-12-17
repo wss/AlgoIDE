@@ -34,6 +34,7 @@ TEST_F(SettingsServiceTest, Defaults) {
   EXPECT_EQ(settings_->judgeMaxRetries(), 5);
   EXPECT_EQ(settings_->listFreshnessHours(), 24);
   EXPECT_EQ(settings_->themeMode(), QStringLiteral("dark"));
+  EXPECT_TRUE(settings_->uiLayoutState().isEmpty());
   EXPECT_EQ(settings_->ideFontPointSize(), 10);
   EXPECT_EQ(settings_->editorFontPointSize(), 12);
   EXPECT_TRUE(settings_->editorFgColor().isEmpty());
@@ -46,6 +47,7 @@ TEST_F(SettingsServiceTest, RoundTripAndPersist) {
   settings_->setJudgePoll(3000, 45000, 7);
   settings_->setListFreshnessHours(48);
   settings_->setThemeMode(QStringLiteral("light"));
+  settings_->setUiLayoutState(QStringLiteral("eyJ2ZXJzaW9uIjoxfQ=="));
   settings_->setIdeFontPointSize(12);
   settings_->setEditorFontPointSize(16);
   settings_->setEditorFgColor(QStringLiteral("#AABBCC"));
@@ -59,6 +61,7 @@ TEST_F(SettingsServiceTest, RoundTripAndPersist) {
   EXPECT_EQ(settings_->judgeMaxRetries(), 7);
   EXPECT_EQ(settings_->listFreshnessHours(), 48);
   EXPECT_EQ(settings_->themeMode(), QStringLiteral("light"));
+  EXPECT_EQ(settings_->uiLayoutState(), QStringLiteral("eyJ2ZXJzaW9uIjoxfQ=="));
   EXPECT_EQ(settings_->ideFontPointSize(), 12);
   EXPECT_EQ(settings_->editorFontPointSize(), 16);
   EXPECT_EQ(settings_->editorFgColor(), QStringLiteral("#aabbcc"));
@@ -67,6 +70,10 @@ TEST_F(SettingsServiceTest, RoundTripAndPersist) {
   SettingsService reloaded(store_.get());
   EXPECT_EQ(reloaded.autosaveIntervalSec(), 120);
   EXPECT_EQ(reloaded.themeMode(), QStringLiteral("light"));
+  EXPECT_EQ(reloaded.uiLayoutState(), QStringLiteral("eyJ2ZXJzaW9uIjoxfQ=="));
+
+  settings_->setUiLayoutState(QString());
+  EXPECT_TRUE(settings_->uiLayoutState().isEmpty());
 }
 
 TEST_F(SettingsServiceTest, OverwriteExistingValue) {

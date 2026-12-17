@@ -20,6 +20,15 @@ struct ProblemListFetchResult {
   bool complete = false;
 };
 
+// 列表级摘要批量结果：局部失败不能抹掉 REST 已提供的标题、难度和会员标记。
+// retryableFailure 仅在传输错误或服务端临时错误时置位，供服务层合并提示一次。
+struct ProblemSummaryResult {
+  QVector<Problem> problems;
+  QVector<QString> failedSlugs;
+  bool attempted = false;
+  bool retryableFailure = false;
+};
+
 class IProblemProvider {
  public:
   virtual ~IProblemProvider() = default;
@@ -57,9 +66,9 @@ class IProblemProvider {
   }
   // V1.9：按 slug 拉列表级摘要（中文标题 + 标签），不含题面 HTML。
   // 默认空实现；新题补全时调用，失败则保留 REST 英文标题。
-  virtual QFuture<QVector<Problem>> fetchProblemSummaries(const QVector<QString>& slugs) {
+  virtual QFuture<ProblemSummaryResult> fetchProblemSummaries(const QVector<QString>& slugs) {
     Q_UNUSED(slugs);
-    QPromise<QVector<Problem>> promise;
+    QPromise<ProblemSummaryResult> promise;
     promise.addResult({});
     promise.finish();
     return promise.future();

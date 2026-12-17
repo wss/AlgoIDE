@@ -53,8 +53,16 @@ TEST_F(EditorPluginManagerTest, LoadsBuiltinPluginsFromDirectory) {
     EXPECT_FALSE(plugin->pluginId().isEmpty());
     EXPECT_FALSE(plugin->pluginName().isEmpty());
     EXPECT_FALSE(plugin->pluginVersion().isEmpty());
-    if (plugin->pluginId() == QLatin1String("builtin.cpp_highlight")) sawHighlight = true;
-    if (plugin->pluginId() == QLatin1String("builtin.cpp_completion")) sawCompletion = true;
+    if (plugin->pluginId() == QLatin1String("builtin.cpp_highlight")) {
+      sawHighlight = true;
+      EXPECT_EQ(plugin->pluginVersion(), QStringLiteral("1.1.0"));
+      EXPECT_TRUE(plugin->pluginDescription().contains(QStringLiteral("Raw")));
+    }
+    if (plugin->pluginId() == QLatin1String("builtin.cpp_completion")) {
+      sawCompletion = true;
+      EXPECT_EQ(plugin->pluginVersion(), QStringLiteral("1.2.0"));
+      EXPECT_TRUE(plugin->pluginDescription().contains(QStringLiteral("类型感知")));
+    }
   }
   EXPECT_TRUE(sawHighlight);
   EXPECT_TRUE(sawCompletion);

@@ -37,6 +37,17 @@ QVariant ProblemListModel::data(const QModelIndex& index, int role) const {
     }
     case StatusRole:
       return p.status;
+    case PaidOnlyRole:
+      return p.paidOnly;
+    case TagKeysRole: {
+      QStringList keys;
+      for (const auto& t : p.tags) {
+        for (const QString& value : {t.slug, t.name, t.translatedName})
+          if (!value.isEmpty()) keys << value;
+      }
+      keys.removeDuplicates();
+      return keys;
+    }
     default:
       return {};
   }
@@ -47,7 +58,8 @@ QHash<int, QByteArray> ProblemListModel::roleNames() const {
       {TitleSlugRole, "titleSlug"},     {FrontendIdRole, "frontendId"},
       {TitleRole, "title"},             {DifficultyRole, "difficulty"},
       {TagsRole, "tags"},               {TranslatedTitleRole, "translatedTitle"},
-      {StatusRole, "status"},
+      {StatusRole, "status"},           {PaidOnlyRole, "paidOnly"},
+      {TagKeysRole, "tagKeys"},
   };
 }
 

@@ -203,6 +203,7 @@ int Application::run(int argc, char* argv[]) {
   // （TDD 6.1.2 优化）：启动 restore 校验走 QNAM，恢复成功则整个运行期零
   // WebEngine 占用；仅当用户实际打开登录页（connectRequested/retryRequested
   // 的接线中）才创建并嵌入容器，登录成功/登出/失效即整体销毁。
+  window.restoreLayoutState(settings.uiLayoutState());
   window.show();
   window.setSessionStatus(webSessionManager.username());
   window.editor()->setEditable(false);  // 未选题：编辑器只读（审计 D4）
@@ -237,16 +238,52 @@ int Application::run(int argc, char* argv[]) {
   }
   window.editor()->setPluginManager(&pluginManager);
 
+  auto currentWorkspace = std::make_shared<alg::Workspace>();
+  const auto saveInputDraft = [&]() {
+    if (!currentWorkspace->isValid()) return;
+    if (!workspaceManager.saveCustomInput(*currentWorkspace,
+                                          window.outputPanel()->customInputDraft()))
+      LOG_WARN("custom input draft save failed: {}", currentWorkspace->path.toStdString());
+  };
   // 自动保存（PRD 8.2：默认每 1 分钟一次，去抖重计时；间隔设置页可调，判脏不空写）
   QTimer autosaveTimer;
   autosaveTimer.setSingleShot(true);
   autosaveTimer.setInterval(settings.autosaveIntervalSec() * 1000);
   QObject::connect(&autosaveTimer, &QTimer::timeout, &app,
-                   [&window]() { window.editor()->saveIfModified(); });
-  QObject::connect(window.editor(), &alg::CodeEditorView::textEdited, &app,
+                   [&window, saveInputDraft]() {
+                     window.editor()->saveIfModified();
+                     saveInputDraft();
+                   });
+  QObject::connect(&window, &MainWindow::layoutSaveRequested, &window,
+                   [&window, saveInputDraft]() {
+                     window.editor()->saveIfModified();
+                     saveInputDraft();
+                   });
+  // 上下文对象是被捕获的定时器而非 app：定时器先于窗口析构时自动断开连接，
+  // 避免高亮器销毁引发迟到的 textEdited 后访问已析构的 QTimer。
+  QObject::connect(window.editor(), &alg::CodeEditorView::textEdited, &autosaveTimer,
+                   [&autosaveTimer]() { autosaveTimer.start(); });
+  QObject::connect(window.outputPanel(), &alg::OutputPanel::customInputEdited, &autosaveTimer,
                    [&autosaveTimer]() { autosaveTimer.start(); });
 
+  // 主窗口布局：拖动/显隐/移动/缩放去抖保存；关闭时立即落库，避免最后状态丢失。
+  QTimer layoutSaveTimer;
+  layoutSaveTimer.setSingleShot(true);
+  layoutSaveTimer.setInterval(400);
+  const auto saveLayout = [&window, &settings]() {
+    settings.setUiLayoutState(window.layoutState());
+  };
+  QObject::connect(&layoutSaveTimer, &QTimer::timeout, &app, saveLayout);
+  QObject::connect(&window, &MainWindow::layoutChanged, &layoutSaveTimer,
+                   [&layoutSaveTimer]() { layoutSaveTimer.start(); });
+  QObject::connect(&window, &MainWindow::layoutSaveRequested, &layoutSaveTimer,
+                   [&layoutSaveTimer, saveLayout]() {
+                     layoutSaveTimer.stop();
+                     saveLayout();
+                   });
+
   // 信号连接（TDD 6.12.3）
+  auto selectedProblemSlug = std::make_shared<QString>();
   QObject::connect(&problemService, &alg::ProblemService::listReady, window.problemsPanel(),
                    [&window](alg::ProblemListPage page) {
                      // 列表面板只消费题目数组（totalNum 已隐式含于行数）
@@ -254,10 +291,29 @@ int Application::run(int argc, char* argv[]) {
                    });
   QObject::connect(&problemService, &alg::ProblemService::detailReady, window.detailPanel(),
                    &alg::ProblemDetailPanel::showDetail);
+  QObject::connect(&problemService, &alg::ProblemService::detailReady, window.outputPanel(),
+                   &alg::OutputPanel::setProblemExample);
   QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::problemSelected, &problemService,
-                   &alg::ProblemService::openProblem);
-  QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::problemSelected, &window,
-                   [&window](const QString&) { window.setProblemSelected(true); });
+                   [&window, selectedProblemSlug, &problemService](const QString& slug) {
+                     *selectedProblemSlug = slug;
+                     // 先进入加载态再 openProblem：缓存命中可能同步发出 detailReady。
+                     window.outputPanel()->beginProblemLoading();
+                     // 详情验证通过前始终禁用旧工作区操作；会员题不会收到 detailReady。
+                     window.setProblemSelected(false);
+                     window.editor()->setEditable(false);
+                     problemService.openProblem(slug);
+                   });
+  QObject::connect(&problemService, &alg::ProblemService::paidContentBlocked, &app,
+                   [&window](const QString& slug) {
+                     window.setProblemSelected(false);
+                     window.editor()->setEditable(false);
+                     window.outputPanel()->finishProblemLoading();
+                     window.errorBanner()->showToast(
+                         MainWindow::tr("会员题详情仅在官方页面提供，正在打开浏览器"));
+                     QDesktopServices::openUrl(
+                         QUrl(alg::lc::siteBaseUrl(alg::lc::Site::Cn) +
+                              QStringLiteral("/problems/") + slug + QStringLiteral("/")));
+                   });
   // 题目面板手动刷新（PRD 8.1；审计 H3：手动刷新强制重拉，不走 24h 新鲜缓存短路）
   QObject::connect(window.problemsPanel(), &alg::ProblemsPanel::refreshRequested, &app,
                    [&problemService]() { problemService.refreshList(true); });
@@ -266,7 +322,6 @@ int Application::run(int argc, char* argv[]) {
                    &alg::ProblemsPanel::showListProgress);
 
   // 选题 → 创建/复用工作区 → 载入编辑器与用例
-  auto currentWorkspace = std::make_shared<alg::Workspace>();
   QVector<QString> expectedOutputs;
   QVector<QString> expectedCaseIds;
   // 重读用例（tests/ 文件为权威）：回灌面板 + 构建 TestEngine 期望输出（仅启用用例）
@@ -287,13 +342,16 @@ int Application::run(int argc, char* argv[]) {
   QObject::connect(
       &problemService, &alg::ProblemService::detailReady, &app,
       [&](const alg::ProblemDetail& detail) {
-        // 选题前：保存旧草稿（审计 M2，≤60s 未保存编辑不丢失）+ 取消在途判题轮询（审计 M6）
+        // 选题前：保存旧题代码与输入草稿 + 取消在途判题轮询（审计 M2 / M6）
         window.editor()->saveIfModified();
+        saveInputDraft();
         submissionService.cancel();
         debuggerService.stop();
         window.editor()->setDebugLine(0);
         *currentWorkspace = workspaceManager.createWorkspace(detail);
         window.editor()->loadWorkspace(workspaceManager.solutionPath(*currentWorkspace));
+        window.outputPanel()->setCustomInput(
+            workspaceManager.loadCustomInput(*currentWorkspace));
         window.editor()->setEditable(true);
         window.editor()->setWorkspaceDirty(false);
         // Manual Mode 横幅（TDD 6.4.5：通用驱动，结果可能不精确）
@@ -302,6 +360,8 @@ int Application::run(int argc, char* argv[]) {
         // 提交历史跟随工作区刷新（TDD 6.9：历史可在提交面板查看）
         window.submitPanel()->setHistory(
             submissionService.loadHistory(workspaceManager.workspaceDbId(detail.frontendId)));
+        *selectedProblemSlug = detail.titleSlug;
+        window.setProblemSelected(true);
       });
 
   // M3：自定义用例管理（PRD 8.5）：面板信号 → WorkspaceManager 落盘 → 回灌用例
@@ -319,6 +379,25 @@ int Application::run(int argc, char* argv[]) {
                        return;
                      }
                      reloadCases();
+                   });
+  QObject::connect(window.detailPanel(), &alg::ProblemDetailPanel::exampleFillRequested,
+                   window.outputPanel(), &alg::OutputPanel::fillExampleInput);
+  QObject::connect(window.detailPanel(), &alg::ProblemDetailPanel::exampleCaseRequested, &app,
+                   [&](const alg::ProblemExample& example) {
+                     if (!currentWorkspace->isValid() || example.input.trimmed().isEmpty()) return;
+                     alg::TestCase toSave;
+                     toSave.file = workspaceManager.nextCaseFile(*currentWorkspace);
+                     toSave.input = example.input;
+                     toSave.expectedOutput = example.output;
+                     toSave.enabled = true;
+                     toSave.source = QStringLiteral("custom");
+                     if (!workspaceManager.saveCase(*currentWorkspace, toSave)) {
+                       window.errorBanner()->showToast(MainWindow::tr("用例保存失败"));
+                       return;
+                     }
+                     reloadCases();
+                     window.activateBottomTab(MainWindow::BottomTab::Test,
+                                              MainWindow::FocusPolicy::FocusPanel);
                    });
   QObject::connect(window.testPanel(), &alg::TestPanel::caseDeleteRequested, &app,
                    [&](const QString& file) {
@@ -338,6 +417,7 @@ int Application::run(int argc, char* argv[]) {
   // 网络失败：短 toast（无重试）+ 账号下拉「立即重试」；Session 过期不走网络重试
   QObject::connect(&problemService, &alg::ProblemService::networkFailed, &app,
                    [&window](int errorCode) {
+                     window.outputPanel()->finishProblemLoading();
                      if (errorCode == static_cast<int>(alg::err::Code::SessionExpired)) {
                        window.errorBanner()->showToast(MainWindow::tr("登录已过期，请重新登录"));
                        return;
@@ -353,7 +433,9 @@ int Application::run(int argc, char* argv[]) {
                    [&window](const alg::ProblemListPage&) { window.setNetworkErrorActive(false); });
 
   // 工具链状态 → 状态栏 + 遮罩（TDD 6.10）
-  const auto applyToolchain = [&window](const alg::ToolchainInfo& info) {
+  const auto applyToolchain = [&window, &processEngine](const alg::ToolchainInfo& info) {
+    // 当前工具链同时决定编译器、运行程序及调试目标的 DLL 搜索目录。
+    processEngine.setRuntimePath(info.binDir);
     window.setDebugAvailable(!info.debuggerPath.isEmpty());
     if (info.status == alg::ToolchainStatus::Ready) {
       window.setToolchainStatus(MainWindow::tr("工具链：g++ %1").arg(info.version));
@@ -427,7 +509,11 @@ int Application::run(int argc, char* argv[]) {
   // M3：提交前自动本地测试的挂起标记 + 执行提交（TDD 6.9 / 9.4）
   auto pendingSubmitAfterTest = std::make_shared<bool>(false);
   const auto performSubmit = [&]() {
-    if (!currentWorkspace->isValid()) return;
+    if (!currentWorkspace->isValid() || *selectedProblemSlug != currentWorkspace->titleSlug ||
+        problemService.isPaidOnly(currentWorkspace->titleSlug)) {
+      window.errorBanner()->showToast(MainWindow::tr("当前题目不可提交，请选择一道非会员题"));
+      return;
+    }
     QString diskMsg;
     if (!hasEnoughDiskSpace(currentWorkspace->path, &diskMsg)) {
       window.errorBanner()->showToast(diskMsg);

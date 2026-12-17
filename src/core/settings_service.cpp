@@ -18,6 +18,7 @@ constexpr char kJudgeIntervalMs[] = "judge_poll_interval_ms";
 constexpr char kJudgeRetries[] = "judge_max_retries";
 constexpr char kListFreshnessHours[] = "list_freshness_hours";
 constexpr char kThemeMode[] = "theme_mode";
+constexpr char kUiLayoutState[] = "ui.layout_state";
 constexpr char kIdeFontPt[] = "ui.ide_font_point_size";
 constexpr char kEditorFontPt[] = "editor.font_point_size";
 constexpr char kEditorFg[] = "editor.fg_color";
@@ -119,6 +120,13 @@ QString SettingsService::themeMode() const {
 }
 void SettingsService::setThemeMode(const QString& mode) {
   put(QLatin1String(kThemeMode), mode);
+}
+
+QString SettingsService::uiLayoutState() const {
+  return get(QLatin1String(kUiLayoutState), QString());
+}
+void SettingsService::setUiLayoutState(const QString& state) {
+  put(QLatin1String(kUiLayoutState), state);
 }
 
 int SettingsService::ideFontPointSize() const {

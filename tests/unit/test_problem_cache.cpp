@@ -294,6 +294,37 @@ TEST(ProblemCacheTest, UpdateStatusesBatchUpdatesOnlyStatusColumn) {
   EXPECT_EQ(problems.at(0).titleCn, QStringLiteral("中文题1"));  // 其余字段不受影响
 }
 
+TEST(ProblemCacheTest, PaidOnlyRoundtripBlocksLegacyDetail) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("cache_test.db")));
+
+  Problem p = makeProblem("9001", "member-demo");
+  p.paidOnly = true;
+  ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({p, makeProblem("1", "pair-sum")}));
+  EXPECT_TRUE(cache.isPaidOnly("member-demo"));
+  EXPECT_FALSE(cache.isPaidOnly("pair-sum"));
+  EXPECT_FALSE(cache.isPaidOnly("missing"));
+  ASSERT_EQ(cache.list().size(), 2);
+  EXPECT_TRUE(cache.list().at(1).paidOnly);
+
+  // 模拟旧版本遗留：即使付费题面还在库中，也不得再作为详情读出。
+  ASSERT_TRUE(store.exec("UPDATE problem_cache SET description='<p>legacy paid text</p>',"
+                         " examples_json='[]' WHERE title_slug='member-demo'"));
+  EXPECT_FALSE(cache.detail("member-demo").isValid());
+  EXPECT_FALSE(cache.hasDetail("member-demo"));
+
+  ProblemDetail paid = makeDetail("member-demo");
+  paid.paidOnly = true;
+  EXPECT_FALSE(cache.putDetail(paid));
+  ASSERT_TRUE(cache.setPaidOnly("pair-sum"));
+  EXPECT_TRUE(cache.isPaidOnly("pair-sum"));
+  ASSERT_TRUE(cache.setPaidOnly("pair-sum", false));
+  EXPECT_FALSE(cache.isPaidOnly("pair-sum"));
+}
+
 TEST(ProblemCacheTest, ProblemCountAndHasAnyStatus) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());

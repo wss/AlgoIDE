@@ -1,4 +1,5 @@
 #include <QFileInfo>
+#include <QScopeGuard>
 #include <QString>
 #include <QTemporaryDir>
 
@@ -13,6 +14,11 @@ TEST(LogServiceTest, WritesRotatingLogFile) {
   ASSERT_TRUE(dir.isValid());
 
   LogService::init(dir.path());
+  const auto clearSinks = qScopeGuard([] {
+    const auto logger = LogService::logger();
+    logger->flush();
+    logger->sinks().clear();
+  });
   LOG_INFO("test message {}", 42);
 
   const QString log_path = dir.filePath("algoide.log");

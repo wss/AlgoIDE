@@ -1,4 +1,5 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Controls.Basic
 
 // 上下文：runModel / buildModel / errorModel / outputBridge / theme
@@ -21,6 +22,7 @@ Rectangle {
             model: ["输出", "编译"]
 
             delegate: Item {
+                objectName: "outputTab"
                 required property int index
                 required property string modelData
                 width: Math.max(64, label.implicitWidth + 24)
@@ -70,7 +72,16 @@ Rectangle {
 
     OutputText {
         id: runPage
+        objectName: "runPage"
         visible: root.tab === 0
+        opacity: visible ? 1.0 : 0.0
+        Behavior on opacity {
+            NumberAnimation {
+                id: runPageFade
+                duration: root.ctxOk ? theme.motionNormal : 160
+                easing.type: Easing.OutCubic
+            }
+        }
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: tabRow.bottom
@@ -81,7 +92,16 @@ Rectangle {
 
     Item {
         id: buildPage
+        objectName: "buildPage"
         visible: root.tab === 1
+        opacity: visible ? 1.0 : 0.0
+        Behavior on opacity {
+            NumberAnimation {
+                id: buildPageFade
+                duration: root.ctxOk ? theme.motionNormal : 160
+                easing.type: Easing.OutCubic
+            }
+        }
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: tabRow.bottom
@@ -117,7 +137,7 @@ Rectangle {
                     implicitWidth: 10
                     color: root.ctxOk ? theme.scrollTrack : "transparent"
                 }
-                contentItem: Rectangle {
+                contentItem: Squircle {
                     implicitWidth: 6
                     radius: 3
                     color: {

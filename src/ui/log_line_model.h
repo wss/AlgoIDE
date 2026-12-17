@@ -6,7 +6,8 @@
 #include <QStringList>
 #include <QVector>
 
-// 日志行 Model（P2a）：供 QML ListView 绑定；ERROR/WARN/DEBUG 着色；显示上限防膨胀。
+// 日志行 Model（P2a）：供 QML ListView 绑定；INFO/WARN/ERROR/DEBUG/TRACE 整行分级着色；
+// 显示上限防膨胀。
 
 namespace alg {
 

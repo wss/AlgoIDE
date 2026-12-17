@@ -9,6 +9,7 @@
 #include <QVBoxLayout>
 
 #include "core/toolchain_manager.h"
+#include "ui/smooth_widgets.h"
 #include "ui/theme_palette.h"
 
 namespace alg {
@@ -44,7 +45,8 @@ ToolchainOverlay::ToolchainOverlay(QWidget* parent) : QWidget(parent) {
   auto* dimLayout = new QVBoxLayout(dim_);
   dimLayout->addStretch(1);
 
-  card_ = new QFrame(dim_);
+  card_ = new SmoothFrame(dim_);
+  card_->setObjectName(QStringLiteral("toolchainCard"));
   auto* cardLayout = new QVBoxLayout(card_);
   cardLayout->setContentsMargins(24, 24, 24, 24);
   cardLayout->setSpacing(12);
@@ -66,9 +68,9 @@ ToolchainOverlay::ToolchainOverlay(QWidget* parent) : QWidget(parent) {
 
   auto* buttonRow = new QHBoxLayout;
   buttonRow->addStretch(1);
-  chooseButton_ = new QPushButton(tr("手动选择 g++.exe…"), card_);
-  diagnosticsButton_ = new QPushButton(tr("打开诊断日志"), card_);
-  retryButton_ = new QPushButton(tr("重新检测"), card_);
+  chooseButton_ = new SmoothButton(tr("手动选择 g++.exe…"), card_);
+  diagnosticsButton_ = new SmoothButton(tr("打开诊断日志"), card_);
+  retryButton_ = new SmoothButton(tr("重新检测"), card_);
   retryButton_->setObjectName(QStringLiteral("primaryButton"));
   buttonRow->addWidget(chooseButton_);
   buttonRow->addWidget(diagnosticsButton_);
@@ -98,9 +100,9 @@ void ToolchainOverlay::applyStyles() {
                           .arg(dimColor.green())
                           .arg(dimColor.blue())
                           .arg(dimColor.alpha()));
+  static_cast<SmoothFrame*>(card_)->setSurface(theme::bg1(), theme::bg3(), 12);
   card_->setStyleSheet(
-      QStringLiteral("QFrame { background: %1; border: 1px solid %2; border-radius: 0px; }")
-          .arg(theme::bg1().name(), theme::bg3().name()));
+      QStringLiteral("QFrame#toolchainCard { background: transparent; border: none; }"));
   titleLabel_->setStyleSheet(
       QStringLiteral("font-size: 18px; font-weight: 600; color: %1;").arg(theme::text0().name()));
   messageLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text1().name()));

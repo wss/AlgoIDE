@@ -27,7 +27,7 @@ class LeetCodeProvider : public IProblemProvider {
   QFuture<ProblemListFetchResult> fetchProblemsFrom(int skip) override;
   // V1.9 状态快照：/api/problems/all/ 单请求返回全量做题状态 + slug/标题
   QFuture<ProblemStatusPage> fetchAllProblemStatus() override;
-  QFuture<QVector<Problem>> fetchProblemSummaries(const QVector<QString>& slugs) override;
+  QFuture<ProblemSummaryResult> fetchProblemSummaries(const QVector<QString>& slugs) override;
   QFuture<ProblemDetail> fetchProblemDetail(const QString& titleSlug) override;
   QFuture<SubmitResponse> submit(const Submission& s) override;
   QFuture<JudgeResult> pollSubmission(const QString& submissionId) override;

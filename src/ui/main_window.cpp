@@ -9,8 +9,12 @@
 #include <QFrame>
 #include <QHBoxLayout>
 #include <QColor>
+#include <QCloseEvent>
 #include <QFont>
 #include <QIcon>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonParseError>
 #include <QKeySequence>
 #include <QLabel>
 #include <QMenu>
@@ -24,6 +28,7 @@
 #include <QPlainTextEdit>
 #include <QPixmap>
 #include <QShortcut>
+#include <QSignalBlocker>
 #include <QSizePolicy>
 #include <QSplitter>
 #include <QStyle>
@@ -52,6 +57,7 @@
 #include "ui/test_panel.h"
 #include "ui/theme_palette.h"
 #include "ui/theme_style.h"
+#include "ui/smooth_widgets.h"
 #include "ui/toolbar_icons.h"
 #include "ui/toolchain_overlay.h"
 
@@ -76,6 +82,7 @@ void MainWindow::buildUi() {
   problemsPanel_ = new alg::ProblemsPanel(this);
   problemsPanel_->setMinimumWidth(240);  // 侧栏不可压扁
   editor_ = new alg::CodeEditorView(this);
+  editor_->setEditable(false);  // 主窗口默认未选题，组合根不必再补一次状态初始化。
   detailPanel_ = new alg::ProblemDetailPanel(this);
   detailPanel_->setMinimumWidth(280);  // 详情不可压扁
   outputPanel_ = new alg::OutputPanel(this);
@@ -91,10 +98,11 @@ void MainWindow::buildUi() {
   editorLayout->setSpacing(0);
   // Manual Mode 横幅（TDD 6.4.5）：未匹配到可自动生成的测试驱动时提示，
   // 运行/测试走通用驱动，结果可能不精确。默认隐藏，选题时由组合根控制。
-  manualModeBanner_ = new QLabel(tr("手动模式：未匹配到测试驱动，运行/测试走通用驱动，"
-                                    "结果可能不精确"), editorPanel);
+  manualModeBanner_ = new alg::SmoothLabel(tr("手动模式：未匹配到测试驱动，运行/测试走通用驱动，"
+                                              "结果可能不精确"), editorPanel);
   manualModeBanner_->setObjectName(QStringLiteral("manualModeBanner"));
   manualModeBanner_->setWordWrap(true);
+  refreshManualModeBanner();
   manualModeBanner_->hide();
   editorLayout->addWidget(manualModeBanner_);
   auto* editorTitle = new QLabel(tr("编辑器"), editorPanel);
@@ -117,6 +125,7 @@ void MainWindow::buildUi() {
           [this]() { emit submitRequested(submitPanel_->autoTestEnabled()); });
 
   topSplitter_ = new QSplitter(Qt::Horizontal, this);
+  topSplitter_->setObjectName(QStringLiteral("topSplitter"));
   topSplitter_->addWidget(problemsPanel_);
   topSplitter_->addWidget(editorPanel);
   topSplitter_->addWidget(detailPanel_);
@@ -131,6 +140,7 @@ void MainWindow::buildUi() {
   }
 
   bottomTabs_ = new QTabWidget(this);
+  bottomTabs_->setObjectName(QStringLiteral("bottomTabs"));
   bottomTabs_->addTab(outputPanel_, tr("输出"));
   bottomTabs_->addTab(testPanel_, tr("测试"));
   bottomTabs_->addTab(submitPanel_, tr("提交"));
@@ -143,6 +153,7 @@ void MainWindow::buildUi() {
   });
 
   verticalSplitter_ = new QSplitter(Qt::Vertical, this);
+  verticalSplitter_->setObjectName(QStringLiteral("verticalSplitter"));
   verticalSplitter_->addWidget(topSplitter_);
   verticalSplitter_->addWidget(bottomTabs_);
   verticalSplitter_->setStretchFactor(0, 3);
@@ -173,17 +184,23 @@ void MainWindow::buildUi() {
   toolbar->setObjectName(QStringLiteral("mainToolBar"));
   toolbar->setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
   toolbar->setIconSize(QSize(18, 18));
-  runAction_ = toolbar->addAction(tr("运行"));
-  testAction_ = toolbar->addAction(tr("测试"));
-  submitAction_ = toolbar->addAction(tr("提交"));
-  debugAction_ = toolbar->addAction(tr("调试"));
+  const auto addToolbarAction = [toolbar](const QString& text, const QString& objectName) {
+    auto* action = new QAction(text, toolbar);
+    auto* button = new alg::SmoothToolButton(toolbar);
+    button->setObjectName(objectName);
+    button->setDefaultAction(action);
+    toolbar->addWidget(button);
+    return action;
+  };
+  runAction_ = addToolbarAction(tr("运行"), QStringLiteral("primaryToolButton"));
+  testAction_ = addToolbarAction(tr("测试"), QStringLiteral("testToolButton"));
+  submitAction_ = addToolbarAction(tr("提交"), QStringLiteral("submitToolButton"));
+  debugAction_ = addToolbarAction(tr("调试"), QStringLiteral("debugToolButton"));
   refreshToolbarIcons();
   runAction_->setToolTip(tr("运行（F6）\n编译并用当前模式运行代码"));
   testAction_->setToolTip(tr("测试（F7）\n运行全部本地测试用例"));
   submitAction_->setToolTip(tr("提交（Ctrl+Enter）\n提交到 OJ 判题"));
   debugAction_->setToolTip(tr("调试（F5）\n开始调试 / 继续执行"));
-  if (auto* runBtn = qobject_cast<QToolButton*>(toolbar->widgetForAction(runAction_)))
-    runBtn->setObjectName(QStringLiteral("primaryToolButton"));
   connect(runAction_, &QAction::triggered, this,
           [this]() { emit runRequested(outputPanel_->customInput()); });
   connect(testAction_, &QAction::triggered, this, [this]() { emit testRequested(); });
@@ -221,7 +238,7 @@ void MainWindow::buildUi() {
   accountChip_->installEventFilter(this);
   avatarNam_ = new QNetworkAccessManager(this);
 
-  accountMenu_ = new QMenu(accountChip_);
+  accountMenu_ = new alg::SmoothMenu(accountChip_);
   accountMenu_->setObjectName(QStringLiteral("accountMenu"));
   auto* header = new QWidget(accountMenu_);
   header->setObjectName(QStringLiteral("accountMenuHeader"));
@@ -278,7 +295,15 @@ void MainWindow::buildMenuAndShortcuts() {
   debugAction_->setShortcut(QKeySequence(Qt::Key_F5));         // 开始调试 / 继续
   submitAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Enter")));  // 提交
 
-  auto* editMenu = menuBar()->addMenu(tr("编辑(&E)"));
+  const auto addMenu = [this](const QString& title) {
+    auto* menu = new alg::SmoothMenu(menuBar());
+    // addMenu(QMenu*) 使用 menuAction 的现有文本，不会自动采用 addMenu(title)。
+    // 漏设标题会产生空菜单项，Windows 下整个菜单栏高度因此退化为 0。
+    menu->setTitle(title);
+    menuBar()->addMenu(menu);
+    return menu;
+  };
+  auto* editMenu = addMenu(tr("编辑(&E)"));
   undoAction_ = editMenu->addAction(tr("撤销"));
   undoAction_->setShortcut(QKeySequence::Undo);
   undoAction_->setEnabled(false);
@@ -306,7 +331,7 @@ void MainWindow::buildMenuAndShortcuts() {
   connect(replaceAction_, &QAction::triggered, this,
           [this]() { findBar_->open(true); });
 
-  auto* runMenu = menuBar()->addMenu(tr("运行(&R)"));
+  auto* runMenu = addMenu(tr("运行(&R)"));
   runMenu->addAction(runAction_);
   runMenu->addAction(testAction_);
   runMenu->addAction(debugAction_);
@@ -350,7 +375,7 @@ void MainWindow::buildMenuAndShortcuts() {
   });
 
   // 视图：主题切换（纯 UI）
-  auto* viewMenu = menuBar()->addMenu(tr("视图(&V)"));
+  auto* viewMenu = addMenu(tr("视图(&V)"));
   auto* themeGroup = new QActionGroup(this);
   themeGroup->setExclusive(true);
   auto* darkAction = viewMenu->addAction(tr("深色主题"));
@@ -377,12 +402,56 @@ void MainWindow::buildMenuAndShortcuts() {
     emit themeChanged(static_cast<int>(alg::theme::Mode::Light));
   });
 
+  // 面板显隐：可折叠工作区，底部面板被程序激活时会自动恢复。
+  viewMenu->addSeparator();
+  toggleProblemsPanelAction_ = viewMenu->addAction(tr("题目侧栏"));
+  toggleProblemsPanelAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+Left")));
+  toggleDetailPanelAction_ = viewMenu->addAction(tr("题目详情"));
+  toggleDetailPanelAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+Right")));
+  toggleBottomPanelAction_ = viewMenu->addAction(tr("底部面板"));
+  toggleBottomPanelAction_->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+Down")));
+  const auto bindPanelAction = [this](QAction* action, Panel panel) {
+    action->setCheckable(true);
+    action->setChecked(isPanelVisible(panel));
+    connect(action, &QAction::toggled, this,
+            [this, panel](bool visible) { setPanelVisible(panel, visible); });
+  };
+  bindPanelAction(toggleProblemsPanelAction_, Panel::Problems);
+  bindPanelAction(toggleDetailPanelAction_, Panel::Detail);
+  bindPanelAction(toggleBottomPanelAction_, Panel::Bottom);
+
+  // 稳定的对象名用于 UI 自动化和回归测试，不依赖中文标题。
+  const QList<QPair<QAction*, QString>> actionNames = {
+      {runAction_, QStringLiteral("runAction")},
+      {testAction_, QStringLiteral("testAction")},
+      {compileAction_, QStringLiteral("compileAction")},
+      {submitAction_, QStringLiteral("submitAction")},
+      {debugAction_, QStringLiteral("debugAction")},
+      {debugStopAction_, QStringLiteral("debugStopAction")},
+      {stepOverAction_, QStringLiteral("stepOverAction")},
+      {stepIntoAction_, QStringLiteral("stepIntoAction")},
+      {stepOutAction_, QStringLiteral("stepOutAction")},
+      {undoAction_, QStringLiteral("undoAction")},
+      {redoAction_, QStringLiteral("redoAction")},
+      {saveAction_, QStringLiteral("saveAction")},
+      {findAction_, QStringLiteral("findAction")},
+      {replaceAction_, QStringLiteral("replaceAction")},
+      {darkThemeAction_, QStringLiteral("darkThemeAction")},
+      {lightThemeAction_, QStringLiteral("lightThemeAction")},
+      {toggleProblemsPanelAction_, QStringLiteral("toggleProblemsPanelAction")},
+      {toggleDetailPanelAction_, QStringLiteral("toggleDetailPanelAction")},
+      {toggleBottomPanelAction_, QStringLiteral("toggleBottomPanelAction")}};
+  for (const auto& named : actionNames) named.first->setObjectName(named.second);
+
+  connect(topSplitter_, &QSplitter::splitterMoved, this, &MainWindow::layoutChanged);
+  connect(verticalSplitter_, &QSplitter::splitterMoved, this, &MainWindow::layoutChanged);
+
   // 视图：主题 / 打开日志目录
   viewMenu->addSeparator();
   auto* openLogsAction = viewMenu->addAction(tr("打开日志目录"));
   connect(openLogsAction, &QAction::triggered, this, [this]() { emit openLogsRequested(); });
 
-  auto* toolsMenu = menuBar()->addMenu(tr("工具(&T)"));
+  auto* toolsMenu = addMenu(tr("工具(&T)"));
   openWorkspaceAction_ = toolsMenu->addAction(tr("打开工作区目录"));
   connect(openWorkspaceAction_, &QAction::triggered, this, &MainWindow::openWorkspaceRequested);
   toolsMenu->addSeparator();
@@ -390,7 +459,7 @@ void MainWindow::buildMenuAndShortcuts() {
   settingsAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+,")));
   connect(settingsAction, &QAction::triggered, this, [this]() { emit settingsRequested(); });
 
-  auto* helpMenu = menuBar()->addMenu(tr("帮助(&H)"));
+  auto* helpMenu = addMenu(tr("帮助(&H)"));
   auto* aboutAction = helpMenu->addAction(tr("关于 AlgoIDE"));
   connect(aboutAction, &QAction::triggered, this, &MainWindow::aboutRequested);
 
@@ -416,6 +485,7 @@ void MainWindow::syncThemeMenu() {
 
 void MainWindow::refreshThemedWidgets() {
   refreshToolbarIcons();
+  refreshManualModeBanner();
   if (problemsPanel_) problemsPanel_->refreshTheme();
   if (detailPanel_) detailPanel_->refreshTheme();
   if (errorBanner_) errorBanner_->refreshTheme();
@@ -432,6 +502,17 @@ void MainWindow::refreshThemedWidgets() {
   });
 }
 
+void MainWindow::refreshManualModeBanner() {
+  if (!manualModeBanner_) return;
+  static_cast<alg::SmoothLabel*>(manualModeBanner_)
+      ->setSurface(alg::theme::isDark() ? QColor(0x2A, 0x25, 0x14) : QColor(0xFF, 0xF8, 0xE6),
+                   alg::theme::bg3(), 5);
+  manualModeBanner_->setStyleSheet(QStringLiteral(
+      "QLabel#manualModeBanner { color: %1; background: transparent; border: none;"
+      "padding: 6px 10px; }")
+          .arg(alg::theme::medium().name()));
+}
+
 void MainWindow::refreshToolbarIcons() {
   const QColor ink = alg::theme::text0();
   if (runAction_) runAction_->setIcon(alg::toolbar_icons::play(ink));
@@ -440,10 +521,123 @@ void MainWindow::refreshToolbarIcons() {
   if (debugAction_) debugAction_->setIcon(alg::toolbar_icons::bug(ink));
 }
 
+QString MainWindow::layoutState() const {
+  QJsonObject root;
+  root.insert(QStringLiteral("version"), 1);
+  root.insert(QStringLiteral("geometry"), QString::fromLatin1(saveGeometry().toBase64()));
+  root.insert(QStringLiteral("topSplitter"),
+              QString::fromLatin1(topSplitter_->saveState().toBase64()));
+  root.insert(QStringLiteral("verticalSplitter"),
+              QString::fromLatin1(verticalSplitter_->saveState().toBase64()));
+  root.insert(QStringLiteral("showProblems"), isPanelVisible(Panel::Problems));
+  root.insert(QStringLiteral("showDetail"), isPanelVisible(Panel::Detail));
+  root.insert(QStringLiteral("showBottom"), isPanelVisible(Panel::Bottom));
+  return QString::fromLatin1(QJsonDocument(root).toJson(QJsonDocument::Compact).toBase64());
+}
+
+bool MainWindow::restoreLayoutState(const QString& state) {
+  if (state.isEmpty() || !topSplitter_ || !verticalSplitter_) return false;
+  QJsonParseError error{};
+  const QJsonDocument document =
+      QJsonDocument::fromJson(QByteArray::fromBase64(state.toLatin1()), &error);
+  if (error.error != QJsonParseError::NoError || !document.isObject()) return false;
+  const QJsonObject root = document.object();
+  if (root.value(QStringLiteral("version")).toInt(-1) != 1) return false;
+  const QStringList binaryKeys = {QStringLiteral("geometry"), QStringLiteral("topSplitter"),
+                                  QStringLiteral("verticalSplitter")};
+  for (const QString& key : binaryKeys)
+    if (!root.value(key).isString() || root.value(key).toString().isEmpty()) return false;
+  const QStringList visibilityKeys = {QStringLiteral("showProblems"),
+                                      QStringLiteral("showDetail"),
+                                      QStringLiteral("showBottom")};
+  for (const QString& key : visibilityKeys)
+    if (!root.value(key).isBool()) return false;
+
+  // Qt 6 的严格 Base64 解码会拒绝截断或含非法字符的持久化内容。
+  const QByteArray geometry = QByteArray::fromBase64(
+      root.value(QStringLiteral("geometry")).toString().toLatin1(),
+      QByteArray::AbortOnBase64DecodingErrors);
+  const QByteArray top = QByteArray::fromBase64(
+      root.value(QStringLiteral("topSplitter")).toString().toLatin1(),
+      QByteArray::AbortOnBase64DecodingErrors);
+  const QByteArray vertical = QByteArray::fromBase64(
+      root.value(QStringLiteral("verticalSplitter")).toString().toLatin1(),
+      QByteArray::AbortOnBase64DecodingErrors);
+  if (geometry.isEmpty() || top.isEmpty() || vertical.isEmpty()) return false;
+
+  restoringLayout_ = true;
+  setPanelVisible(Panel::Problems, root.value(QStringLiteral("showProblems")).toBool());
+  setPanelVisible(Panel::Detail, root.value(QStringLiteral("showDetail")).toBool());
+  setPanelVisible(Panel::Bottom, root.value(QStringLiteral("showBottom")).toBool());
+  const bool restored = restoreGeometry(geometry) && topSplitter_->restoreState(top) &&
+                        verticalSplitter_->restoreState(vertical);
+  restoringLayout_ = false;
+  return restored;
+}
+
+void MainWindow::setPanelVisible(Panel panel, bool visible) {
+  QWidget* widget = nullptr;
+  QAction* action = nullptr;
+  switch (panel) {
+    case Panel::Problems:
+      widget = problemsPanel_;
+      action = toggleProblemsPanelAction_;
+      break;
+    case Panel::Detail:
+      widget = detailPanel_;
+      action = toggleDetailPanelAction_;
+      break;
+    case Panel::Bottom:
+      widget = bottomTabs_;
+      action = toggleBottomPanelAction_;
+      break;
+  }
+  if (!widget || widget->isHidden() == !visible) {
+    if (action) {
+      const QSignalBlocker blocker(action);
+      action->setChecked(visible);
+    }
+    return;
+  }
+  widget->setVisible(visible);
+  if (action) {
+    const QSignalBlocker blocker(action);
+    action->setChecked(visible);
+  }
+  if (!restoringLayout_) emit layoutChanged();
+}
+
+bool MainWindow::isPanelVisible(Panel panel) const {
+  const QWidget* widget = nullptr;
+  switch (panel) {
+    case Panel::Problems: widget = problemsPanel_; break;
+    case Panel::Detail: widget = detailPanel_; break;
+    case Panel::Bottom: widget = bottomTabs_; break;
+  }
+  // isVisible() 在顶层窗口尚未 show 时恒为 false，不能用于恢复布局。
+  return widget && !widget->isHidden();
+}
+
+void MainWindow::closeEvent(QCloseEvent* event) {
+  emit layoutSaveRequested();
+  QMainWindow::closeEvent(event);
+}
+
+void MainWindow::resizeEvent(QResizeEvent* event) {
+  QMainWindow::resizeEvent(event);
+  if (!restoringLayout_) emit layoutChanged();
+}
+
+void MainWindow::moveEvent(QMoveEvent* event) {
+  QMainWindow::moveEvent(event);
+  if (!restoringLayout_) emit layoutChanged();
+}
+
 void MainWindow::activateBottomTab(BottomTab tab, FocusPolicy policy) {
   if (!bottomTabs_) return;
   const int index = static_cast<int>(tab);
   if (index < 0 || index >= bottomTabs_->count()) return;
+  setPanelVisible(Panel::Bottom, true);
   suppressBottomFocusOnTabChange_ = true;
   bottomTabs_->setCurrentIndex(index);
   suppressBottomFocusOnTabChange_ = false;
@@ -555,6 +749,7 @@ void MainWindow::setDebugState(alg::DebugState state) {
 
 void MainWindow::setProblemSelected(bool selected) {
   hasProblem_ = selected;
+  if (editor_) editor_->setEditable(selected);
   updateActionEnablement();
 }
 

@@ -1,31 +1,32 @@
 {
   "data": {
     "question": {
-      "questionId": "1",
-      "questionFrontendId": "1",
-      "title": "Two Sum",
-      "titleSlug": "two-sum",
-      "translatedTitle": "两数之和",
+      "questionId": "101",
+      "questionFrontendId": "101",
+      "title": "Pair Sum",
+      "titleSlug": "pair-sum",
+      "translatedTitle": "数对求和",
       "difficulty": "Easy",
-      "content": "<p>Given an array of integers <code>nums</code>&nbsp;and an integer <code>target</code>, return <em>indices of the two numbers such that they add up to <code>target</code>.</em></p><p><strong class=\"example\">Example 1:</strong></p><pre>\n<strong>Input:</strong> nums = [2,7,11,15], target = 9\n<strong>Output:</strong> [0,1]\n<strong>Explanation:</strong> Because nums[0] + nums[1] == 9, we return [0, 1].\n</pre><p><strong class=\"example\">Example 2:</strong></p><pre>\n<strong>Input:</strong> nums = [3,2,4], target = 6\n<strong>Output:</strong> [1,2]\n</pre><p><strong class=\"example\">Example 3:</strong></p><pre>\n<strong>Input:</strong> nums = [3,3], target = 6\n<strong>Output:</strong> [0,1]\n</pre>",
-      "translatedContent": "<p>给定一个整数数组 <code>nums</code>...</p>",
-      "sampleTestCase": "[2,7,11,15]\n9",
+      "paidOnly": false,
+      "content": "<p>Given a list of integers <code>values</code> and an integer <code>goal</code>, return the positions of two different elements whose sum is <code>goal</code>. This fixture is original AlgoIDE test content.</p><p><strong class=\"example\">Example 1:</strong></p><pre>\n<strong>Input:</strong> values = [4,9,13,20], goal = 22\n<strong>Output:</strong> [1,2]\n<strong>Explanation:</strong> values[1] + values[2] = 22.\n</pre><p><strong class=\"example\">Example 2:</strong></p><pre>\n<strong>Input:</strong> values = [5,8,11], goal = 16\n<strong>Output:</strong> [0,2]\n</pre><p><strong class=\"example\">Example 3:</strong></p><pre>\n<strong>Input:</strong> values = [1,4,6], goal = 10\n<strong>Output:</strong> [1,2]\n</pre>",
+      "translatedContent": "<p>给定整数数组 <code>values</code> 与整数 <code>goal</code>，请返回和为 <code>goal</code> 的两个不同元素的下标。本题为 AlgoIDE 自编测试内容。</p>",
+      "sampleTestCase": "[4,9,13,20]\n22",
       "exampleTestcaseList": [
-        "[2,7,11,15]\n9",
-        "[3,2,4]\n6",
-        "[3,3]\n6"
+        "[4,9,13,20]\n22",
+        "[5,8,11]\n16",
+        "[1,4,6]\n10"
       ],
-      "metaData": "{\"name\":\"twoSum\",\"params\":[{\"name\":\"nums\",\"type\":\"integer[]\"},{\"name\":\"target\",\"type\":\"integer\"}],\"return\":{\"type\":\"integer[]\"}}",
+      "metaData": "{\"name\":\"pairSum\",\"params\":[{\"name\":\"values\",\"type\":\"integer[]\"},{\"name\":\"goal\",\"type\":\"integer\"}],\"return\":{\"type\":\"integer[]\"}}",
       "codeSnippets": [
         {
           "lang": "C++",
           "langSlug": "cpp",
-          "code": "class Solution {\npublic:\n    vector<int> twoSum(vector<int>& nums, int target) {\n        \n    }\n};"
+          "code": "class Solution {\npublic:\n    vector<int> pairSum(vector<int>& values, int goal) {\n        return {};\n    }\n};"
         },
         {
           "lang": "Python3",
           "langSlug": "python3",
-          "code": "class Solution:\n    def twoSum(self, nums: List[int], target: int) -> List[int]:\n        pass"
+          "code": "class Solution:\n    def pairSum(self, values: List[int], goal: int) -> List[int]:\n        return []"
         }
       ],
       "topicTags": [

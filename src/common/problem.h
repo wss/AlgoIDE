@@ -22,7 +22,7 @@ struct Problem {
   QString difficulty;  // easy / medium / hard（空 = 未知）
   QVector<ProblemTag> tags;
   QString status;         // 做题状态："AC"/"NOT_STARTED"/"TRIED"；空 = 未知（列表接口 status 字段，null 记空串）
-  bool paidOnly = false;  // 会员专属题（leetcode.cn 全为 false；列表接口 paidOnly 字段）
+  bool paidOnly = false;  // 列表接口会员标记；社区版仅保留摘要并阻断详情与提交
 
   bool isValid() const { return !titleSlug.isEmpty(); }
   // 展示标题：cn 有中文用中文，否则英文（PRD 8.1 V1.4）。
@@ -90,7 +90,8 @@ struct ProblemDetail {
   QVector<CodeSnippet> codeSnippets;
   QVector<ProblemTag> tags;
   QVector<ProblemExample> examples;  // 示例用例（输入 + 期望输出）
-  QString status;  // 做题状态（详情行由缓存 status 列回填，可空）
+  QString status;       // 做题状态（详情行由缓存 status 列回填，可空）
+  bool paidOnly = false;  // 会员题标记；社区版只用于阻断，不缓存其题面
 
   bool isValid() const { return !questionId.isEmpty() && !titleSlug.isEmpty(); }
 };

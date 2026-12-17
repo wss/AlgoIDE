@@ -152,28 +152,34 @@ const char* kListQuery =
 
 const char* kDetailQuery =
     "query questionData($titleSlug: String!) { question(titleSlug: $titleSlug) { "
-    "questionId questionFrontendId title titleSlug translatedTitle difficulty "
+    "questionId questionFrontendId title titleSlug translatedTitle difficulty isPaidOnly "
     "content translatedContent sampleTestCase exampleTestcaseList metaData "
     "codeSnippets { lang langSlug code } topicTags { slug name translatedName } } }";
 
 const char* kTitleQuery =
     "query questionTitle($titleSlug: String!) { question(titleSlug: $titleSlug) { "
-    "questionFrontendId title titleSlug translatedTitle difficulty paidOnly "
+    "questionFrontendId title titleSlug translatedTitle difficulty isPaidOnly "
     "topicTags { slug name translatedName } } }";
 
-// 从 GraphQL 响应取 data 并解析（失败返回空对象）
-QJsonObject parseData(const HttpResponse& r) {
-  if (r.errorCode != err::Code::Ok) {
-    LOG_WARN("lc request failed: {} (http {})", r.error.toStdString(), r.httpStatus);
-    return {};
-  }
+// 从 GraphQL 响应取 data 并解析（失败返回空对象）。
+// HTTP 失败也先读 errors.message；只记录 operation、slug/offset 和脱敏摘要，不记录正文或会话。
+QJsonObject parseData(const HttpResponse& r, const char* operation, const QString& context = {}) {
   QJsonParseError pe;
   const QJsonDocument doc = QJsonDocument::fromJson(r.body, &pe);
-  if (pe.error != QJsonParseError::NoError) {
-    LOG_WARN("lc response invalid json: {}", pe.errorString().toStdString());
+  const QJsonObject root = pe.error == QJsonParseError::NoError ? doc.object() : QJsonObject{};
+  const QString graphqlErrors = graphqlErrorSummary(root);
+  if (r.errorCode != err::Code::Ok || !graphqlErrors.isEmpty()) {
+    LOG_WARN("lc graphql failed: op={} context={} http={} error={} graphql_errors={}",
+             operation, context.toStdString(), r.httpStatus, r.error.toStdString(),
+             graphqlErrors.toStdString());
     return {};
   }
-  return doc.object().value("data").toObject();
+  if (pe.error != QJsonParseError::NoError) {
+    LOG_WARN("lc response invalid json: op={} context={} bytes={} error={}", operation,
+             context.toStdString(), r.body.size(), pe.errorString().toStdString());
+    return {};
+  }
+  return root.value(QStringLiteral("data")).toObject();
 }
 
 }  // namespace
@@ -192,7 +198,10 @@ QFuture<ProblemListPage> LeetCodeProvider::fetchProblems(const ProblemQuery& q) 
   auto body = graphqlBody(kOpProblemList, kListQuery, variables);
   // 审计 H5：列表拉取走指数退避重试（2s/4s/8s，仅传输类失败重试）
   auto future = client_->postJsonRetry(graphqlEndpoint(site_), body, /*maxRetries=*/3);
-  return future.then([](const HttpResponse& r) { return parseProblemList(parseData(r)); });
+  return future.then([q](const HttpResponse& r) {
+    return parseProblemList(
+        parseData(r, kOpProblemList, QStringLiteral("skip=%1").arg(q.offset)));
+  });
 }
 
 QFuture<ProblemListFetchResult> LeetCodeProvider::fetchAllProblems() {
@@ -246,14 +255,14 @@ struct SummaryFetchState {
   Site site = Site::Cn;
   QVector<QString> slugs;
   int next = 0;
-  QVector<Problem> out;
+  ProblemSummaryResult out;
 };
 
 void fetchSummaryWave(const std::shared_ptr<SummaryFetchState>& s,
-                      const std::shared_ptr<QPromise<QVector<Problem>>>& promise);
+                      const std::shared_ptr<QPromise<ProblemSummaryResult>>& promise);
 
 void fetchSummaryWave(const std::shared_ptr<SummaryFetchState>& s,
-                      const std::shared_ptr<QPromise<QVector<Problem>>>& promise) {
+                      const std::shared_ptr<QPromise<ProblemSummaryResult>>& promise) {
   QVector<QString> batch;
   batch.reserve(kSummaryConcurrency);
   while (s->next < s->slugs.size() && batch.size() < kSummaryConcurrency) {
@@ -270,13 +279,22 @@ void fetchSummaryWave(const std::shared_ptr<SummaryFetchState>& s,
   for (const QString& slug : batch) {
     auto body = graphqlBody(kOpQuestionTitle, kTitleQuery, QJsonObject{{"titleSlug", slug}});
     futures << s->client->postJsonRetry(graphqlEndpoint(s->site), body, /*maxRetries=*/2)
-                 .then([](const HttpResponse& r) { return parseQuestionSummary(parseData(r)); });
+                 .then([s, slug](const HttpResponse& r) {
+                   const Problem p = parseQuestionSummary(parseData(r, kOpQuestionTitle, slug));
+                   if (!p.isValid()) {
+                     s->out.failedSlugs.push_back(slug);
+                     s->out.retryableFailure =
+                         s->out.retryableFailure || r.errorCode == err::Code::Network ||
+                         r.httpStatus >= 500;
+                   }
+                   return p;
+                 });
   }
   QtFuture::whenAll(futures.begin(), futures.end())
       .then([s, promise](const QList<QFuture<Problem>>& done) {
         for (const QFuture<Problem>& f : done) {
           const Problem p = f.result();
-          if (p.isValid()) s->out.push_back(p);
+          if (p.isValid()) s->out.problems.push_back(p);
         }
         fetchSummaryWave(s, promise);
       });
@@ -284,9 +302,10 @@ void fetchSummaryWave(const std::shared_ptr<SummaryFetchState>& s,
 
 }  // namespace
 
-QFuture<QVector<Problem>> LeetCodeProvider::fetchProblemSummaries(const QVector<QString>& slugs) {
-  auto promise = std::make_shared<QPromise<QVector<Problem>>>();
-  QFuture<QVector<Problem>> result = promise->future();
+QFuture<ProblemSummaryResult> LeetCodeProvider::fetchProblemSummaries(
+    const QVector<QString>& slugs) {
+  auto promise = std::make_shared<QPromise<ProblemSummaryResult>>();
+  QFuture<ProblemSummaryResult> result = promise->future();
   if (slugs.isEmpty()) {
     promise->addResult({});
     promise->finish();
@@ -296,7 +315,8 @@ QFuture<QVector<Problem>> LeetCodeProvider::fetchProblemSummaries(const QVector<
   state->client = client_;
   state->site = site_;
   state->slugs = slugs;
-  state->out.reserve(slugs.size());
+  state->out.attempted = true;
+  state->out.problems.reserve(slugs.size());
   fetchSummaryWave(state, promise);
   return result;
 }
@@ -309,7 +329,9 @@ QFuture<ProblemDetail> LeetCodeProvider::fetchProblemDetail(const QString& title
   auto body = graphqlBody(kOpQuestionData, kDetailQuery, QJsonObject{{"titleSlug", titleSlug}});
   // 审计 H5：详情拉取同样走退避重试
   auto future = client_->postJsonRetry(graphqlEndpoint(site_), body, /*maxRetries=*/3);
-  return future.then([](const HttpResponse& r) { return parseQuestionDetail(parseData(r)); });
+  return future.then([titleSlug](const HttpResponse& r) {
+    return parseQuestionDetail(parseData(r, kOpQuestionData, titleSlug));
+  });
 }
 
 QFuture<SubmitResponse> LeetCodeProvider::submit(const Submission& s) {
@@ -360,7 +382,7 @@ QFuture<Session> LeetCodeProvider::validateSession() {
   auto body = graphqlBody(kOpUserStatus, kUserStatusQuery, {});
   auto future = client_->postJson(graphqlEndpoint(site_), body);
   return future.then([](const HttpResponse& r) {
-    const UserStatusDto dto = parseUserStatus(parseData(r));
+    const UserStatusDto dto = parseUserStatus(parseData(r, kOpUserStatus));
     Session s;
     s.username = dto.displayName();
     s.valid = dto.isSignedIn;

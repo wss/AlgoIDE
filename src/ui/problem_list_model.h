@@ -21,6 +21,8 @@ class ProblemListModel : public QAbstractListModel {
     TagsRole,                          // QStringList（标签英文名）
     TranslatedTitleRole,               // cn 站点中文标题，可空
     StatusRole,                        // 做题状态 "AC"/"NOT_STARTED"/"TRIED"（列表右侧 ✅ 标记）
+    PaidOnlyRole,                      // 会员题：社区版只展示标识并跳转官方页面
+    TagKeysRole,                       // 标签 slug / 英文名 / 中文名（筛选用）
   };
 
   explicit ProblemListModel(QObject* parent = nullptr);

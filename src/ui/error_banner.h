@@ -1,6 +1,6 @@
 #pragma once
 
-#include <QFrame>
+#include "ui/smooth_widgets.h"
 
 class QEvent;
 class QGraphicsOpacityEffect;
@@ -11,7 +11,7 @@ class QTimer;
 namespace alg {
 
 // 顶部居中气泡提示：短暂展示后渐隐（纯文案，无重试按钮）。
-class ErrorBanner : public QFrame {
+class ErrorBanner : public SmoothFrame {
   Q_OBJECT
 
  public:

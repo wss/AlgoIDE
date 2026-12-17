@@ -35,8 +35,8 @@ int main(int argc, char* argv[]) {
 #ifdef QT_DEBUG
   attachDevConsole();
 #endif
-  // WebEngine 需要在 QApplication 创建前共享 GL 上下文，显著改善嵌入页流畅度
-  QCoreApplication::setAttribute(Qt::AA_ShareOpenGLContexts);
+  // Qt 6 WebEngine Widgets 不强制要求 AA_ShareOpenGLContexts。
+  // 部分 Windows 显卡驱动会在 QApplication 创建共享上下文时崩溃，因此不主动开启。
   // Chromium 侧：关平滑滚动 / 翻译条，开 GPU 光栅
   qputenv("QTWEBENGINE_CHROMIUM_FLAGS",
           "--disable-smooth-scrolling --enable-gpu-rasterization "

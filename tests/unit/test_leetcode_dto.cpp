@@ -10,11 +10,10 @@
 
 namespace {
 
-// fixture 读取：tests/unit/fixtures/<name>（工作目录为 build 时用源码相对路径回退）
+// fixture 使用 CMake 注入的绝对源码路径，支持任意独立构建目录。
 QJsonObject loadFixture(const QString& name) {
   const QStringList candidates = {
-      QStringLiteral("tests/unit/fixtures/") + name,
-      QStringLiteral("../tests/unit/fixtures/") + name,
+      QString::fromUtf8(ALGOIDE_SOURCE_DIR) + QStringLiteral("/tests/unit/fixtures/") + name,
   };
   for (const QString& path : candidates) {
     QFile f(path);
@@ -36,19 +35,40 @@ QJsonObject loadFixture(const QString& name) {
   return {};
 }
 
+TEST(LeetCodeDtoTest, GraphqlErrorsExposeOnlyBoundedMessages) {
+  const QJsonObject root{
+      {"errors", QJsonArray{QJsonObject{{"message", "Cannot query field \"unknownField\""},
+                                         {"extensions", QJsonObject{{"secret", "not-logged"}}}},
+                            QJsonObject{{"message", "second"}}}},
+      {"data", QJsonObject{{"privateContent", "not-logged"}}}};
+  const QString message = alg::lc::graphqlErrorSummary(root);
+  EXPECT_TRUE(message.contains("unknownField"));
+  EXPECT_TRUE(message.contains("second"));
+  EXPECT_FALSE(message.contains("not-logged"));
+  EXPECT_TRUE(alg::lc::graphqlErrorSummary(QJsonObject{{"data", QJsonObject{}}}).isEmpty());
+}
+
+TEST(LeetCodeDtoTest, QuestionNodeUsesIsPaidOnly) {
+  const QJsonObject question{
+      {"questionId", "1"}, {"questionFrontendId", "1"}, {"title", "Two Sum"},
+      {"titleSlug", "two-sum"}, {"isPaidOnly", true}};
+  EXPECT_TRUE(alg::lc::parseQuestionDetail(QJsonObject{{"question", question}}).paidOnly);
+  EXPECT_TRUE(alg::lc::parseQuestionSummary(QJsonObject{{"question", question}}).paidOnly);
+}
+
 TEST(LeetCodeDtoTest, ParsesProblemListFromFixture) {
   const QJsonObject root = loadFixture("problemset_list.json");
   const auto page = alg::lc::parseProblemList(alg::lc::graphqlData(root));
 
-  EXPECT_EQ(page.totalNum, 4406);
+  EXPECT_EQ(page.totalNum, 3);
   EXPECT_TRUE(page.hasMore);  // 分页标志（F12）
   ASSERT_EQ(page.problems.size(), 3);
 
   const auto& first = page.problems.at(0);
-  EXPECT_EQ(first.frontendId, "1");
-  EXPECT_EQ(first.title, "Two Sum");
-  EXPECT_EQ(first.titleCn, QStringLiteral("两数之和"));
-  EXPECT_EQ(first.titleSlug, "two-sum");
+  EXPECT_EQ(first.frontendId, "101");
+  EXPECT_EQ(first.title, "Pair Sum");
+  EXPECT_EQ(first.titleCn, QStringLiteral("数对求和"));
+  EXPECT_EQ(first.titleSlug, "pair-sum");
   EXPECT_EQ(first.difficulty, "easy");
   ASSERT_EQ(first.tags.size(), 2);
   EXPECT_EQ(first.tags.at(0).slug, "array");
@@ -85,26 +105,27 @@ TEST(LeetCodeDtoTest, ParsesQuestionDetailFromFixture) {
   const QJsonObject root = loadFixture("question_detail.json");
   const auto d = alg::lc::parseQuestionDetail(alg::lc::graphqlData(root));
 
-  EXPECT_EQ(d.questionId, "1");
-  EXPECT_EQ(d.frontendId, "1");
-  EXPECT_EQ(d.title, "Two Sum");
-  EXPECT_EQ(d.titleSlug, "two-sum");
-  EXPECT_EQ(d.translatedTitle, "两数之和");
+  EXPECT_EQ(d.questionId, "101");
+  EXPECT_EQ(d.frontendId, "101");
+  EXPECT_EQ(d.title, "Pair Sum");
+  EXPECT_EQ(d.titleSlug, "pair-sum");
+  EXPECT_EQ(d.translatedTitle, "数对求和");
   EXPECT_EQ(d.difficulty, "easy");
-  EXPECT_TRUE(d.content.contains("array of integers"));
+  EXPECT_FALSE(d.paidOnly);
+  EXPECT_TRUE(d.content.contains("list of integers"));
   EXPECT_TRUE(d.translatedContent.contains("整数数组"));
-  EXPECT_EQ(d.sampleTestCase, "[2,7,11,15]\n9");
-  EXPECT_TRUE(d.metaData.contains("\"twoSum\""));
+  EXPECT_EQ(d.sampleTestCase, "[4,9,13,20]\n22");
+  EXPECT_TRUE(d.metaData.contains("\"pairSum\""));
   EXPECT_TRUE(d.isValid());
 
   // M3（AC-05）：示例输入来自 exampleTestcaseList，期望输出从 content <pre> 块解析
   ASSERT_EQ(d.examples.size(), 3);
-  EXPECT_EQ(d.examples.at(0).input, "[2,7,11,15]\n9");
-  EXPECT_EQ(d.examples.at(0).output, "[0,1]");
-  EXPECT_EQ(d.examples.at(1).input, "[3,2,4]\n6");
-  EXPECT_EQ(d.examples.at(1).output, "[1,2]");
-  EXPECT_EQ(d.examples.at(2).input, "[3,3]\n6");
-  EXPECT_EQ(d.examples.at(2).output, "[0,1]");
+  EXPECT_EQ(d.examples.at(0).input, "[4,9,13,20]\n22");
+  EXPECT_EQ(d.examples.at(0).output, "[1,2]");
+  EXPECT_EQ(d.examples.at(1).input, "[5,8,11]\n16");
+  EXPECT_EQ(d.examples.at(1).output, "[0,2]");
+  EXPECT_EQ(d.examples.at(2).input, "[1,4,6]\n10");
+  EXPECT_EQ(d.examples.at(2).output, "[1,2]");
 
   ASSERT_EQ(d.codeSnippets.size(), 2);
   EXPECT_EQ(d.codeSnippets.at(0).lang, "C++");
@@ -113,6 +134,17 @@ TEST(LeetCodeDtoTest, ParsesQuestionDetailFromFixture) {
 
   ASSERT_EQ(d.tags.size(), 2);
   EXPECT_EQ(d.tags.at(0).translatedName, "数组");
+}
+
+TEST(LeetCodeDtoTest, ParsesPaidOnlyDetailMarker) {
+  const QJsonObject question{
+      {"questionId", "9001"}, {"questionFrontendId", "9001"},
+      {"title", "Member Demo"}, {"titleSlug", "member-demo"}, {"paidOnly", true},
+      {"content", "<p>not distributed</p>"}};
+  const auto detail = alg::lc::parseQuestionDetail(
+      alg::lc::graphqlData(QJsonObject{{"data", QJsonObject{{"question", question}}}}));
+  EXPECT_TRUE(detail.paidOnly);
+  EXPECT_TRUE(detail.isValid());
 }
 
 TEST(LeetCodeDtoTest, ParsesMultilineExampleOutput) {
@@ -266,11 +298,12 @@ TEST(LeetCodeDtoTest, ParsesStatusPageSlugTitleAndDifficultyFromFixture) {
   const auto page = alg::lc::parseStatusPage(QJsonDocument(root));
   EXPECT_TRUE(page.ok);
   ASSERT_EQ(page.items.size(), 4);
-  EXPECT_EQ(page.items.at(0).titleSlug, QStringLiteral("two-sum"));
+  EXPECT_EQ(page.items.at(0).titleSlug, QStringLiteral("pair-sum"));
   EXPECT_EQ(page.items.at(0).difficulty, QStringLiteral("easy"));
   EXPECT_EQ(page.items.at(1).difficulty, QStringLiteral("medium"));
-  EXPECT_EQ(page.items.at(3).frontendId, QStringLiteral("LCP 82"));
-  EXPECT_EQ(page.items.at(3).titleSlug, QStringLiteral("cnHoX6"));
+  EXPECT_EQ(page.items.at(3).frontendId, QStringLiteral("INTERVIEW 82"));
+  EXPECT_EQ(page.items.at(3).titleSlug, QStringLiteral("interview-demo-82"));
+  EXPECT_TRUE(page.items.at(3).paidOnly);
 }
 
 TEST(LeetCodeDtoTest, StatusPageSkipsHiddenQuestions) {

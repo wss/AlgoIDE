@@ -18,6 +18,8 @@ class GdbMiSession : public QObject {
   ~GdbMiSession() override;
 
   bool isRunning() const;
+  // WinLibs 内置 Python 的根目录；仅用于 GDB 子进程环境，不改全局 Python 配置。
+  static QString bundledPythonHome(const QString& gdbPath);
   void start(const QString& gdbPath, const QString& exePath, const QString& workingDir);
   void stop();
   void send(const QString& command, std::function<void(bool ok, QString payload)> done = {});

@@ -20,6 +20,7 @@ class ProblemDetailModel : public QObject {
   Q_PROPERTY(QString descriptionHtml READ descriptionHtml NOTIFY changed)
   Q_PROPERTY(QString cppTemplate READ cppTemplate NOTIFY changed)
   Q_PROPERTY(QVariantList examples READ examples NOTIFY changed)
+  Q_PROPERTY(QStringList tags READ tags NOTIFY changed)
   Q_PROPERTY(QString emptyHint READ emptyHint CONSTANT)
 
  public:
@@ -32,10 +33,12 @@ class ProblemDetailModel : public QObject {
   QString descriptionHtml() const { return descriptionHtml_; }
   QString cppTemplate() const { return cppTemplate_; }
   QVariantList examples() const { return examples_; }
+  QStringList tags() const { return tags_; }
   QString emptyHint() const;
 
   void setDetail(const ProblemDetail& detail);
   void clear();
+  ProblemExample exampleAt(int index) const;
   // 主题色变了：按 lastDetail_ 重算 descriptionHtml / 难度色
   void refreshTheme();
 
@@ -53,6 +56,7 @@ class ProblemDetailModel : public QObject {
   QString descriptionHtml_;
   QString cppTemplate_;
   QVariantList examples_;
+  QStringList tags_;
 };
 
 }  // namespace alg

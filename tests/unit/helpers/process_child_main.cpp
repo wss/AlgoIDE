@@ -21,6 +21,7 @@ int main(int argc, char* argv[]) {
   QCommandLineParser parser;
   parser.addOption({"echo", "echo stdin to stdout"});
   parser.addOption({"fail", "exit with code 3"});
+  parser.addOption({"print-path", "print child process PATH"});
   parser.addOption({"sleep", "sleep N ms", "ms"});
   parser.process(app);
 
@@ -32,6 +33,11 @@ int main(int argc, char* argv[]) {
     return 0;
   }
   if (parser.isSet("fail")) return 3;
+  if (parser.isSet("print-path")) {
+    out << qgetenv("PATH");
+    out.flush();
+    return 0;
+  }
   if (parser.isSet("sleep")) {
     QTimer timer;
     timer.setSingleShot(true);

@@ -39,15 +39,19 @@ Item {
         color: root.fill
         border.width: 1
         border.color: root.stroke
-        Behavior on border.color { ColorAnimation { duration: 90 } }
+        Behavior on border.color { ColorAnimation { duration: root.ctxOk ? uiTheme.motionFast : 90 } }
 
         Rectangle {
             width: 8
             height: 8
             radius: 4
             anchors.centerIn: parent
-            visible: root.checked
+            visible: opacity > 0
+            opacity: root.checked ? 1 : 0
             color: root.mark
+            Behavior on opacity {
+                NumberAnimation { duration: root.ctxOk ? uiTheme.motionFast : 90; easing.type: Easing.OutCubic }
+            }
         }
     }
 

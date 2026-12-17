@@ -7,6 +7,8 @@
 #include <QLineEdit>
 #include <QPushButton>
 
+#include "ui/smooth_widgets.h"
+
 namespace alg {
 
 FindBar::FindBar(QWidget* parent) : QWidget(parent) {
@@ -17,12 +19,12 @@ FindBar::FindBar(QWidget* parent) : QWidget(parent) {
   layout->setContentsMargins(6, 4, 6, 4);
   layout->setSpacing(6);
 
-  findEdit_ = new QLineEdit(this);
+  findEdit_ = new SmoothLineEdit(this);
   findEdit_->setPlaceholderText(tr("查找…"));
   findEdit_->setMinimumWidth(180);
   layout->addWidget(findEdit_);
 
-  replaceEdit_ = new QLineEdit(this);
+  replaceEdit_ = new SmoothLineEdit(this);
   replaceEdit_->setPlaceholderText(tr("替换为…"));
   replaceEdit_->setMinimumWidth(160);
   layout->addWidget(replaceEdit_);
@@ -35,11 +37,11 @@ FindBar::FindBar(QWidget* parent) : QWidget(parent) {
   wholeWordCheck_->setToolTip(tr("全词匹配（仅命中完整单词）"));
   layout->addWidget(wholeWordCheck_);
 
-  prevButton_ = new QPushButton(tr("上一个"), this);
-  nextButton_ = new QPushButton(tr("下一个"), this);
-  replaceButton_ = new QPushButton(tr("替换"), this);
-  replaceAllButton_ = new QPushButton(tr("全部替换"), this);
-  closeButton_ = new QPushButton(tr("✕"), this);
+  prevButton_ = new SmoothButton(tr("上一个"), this);
+  nextButton_ = new SmoothButton(tr("下一个"), this);
+  replaceButton_ = new SmoothButton(tr("替换"), this);
+  replaceAllButton_ = new SmoothButton(tr("全部替换"), this);
+  closeButton_ = new SmoothButton(tr("✕"), this);
   closeButton_->setFlat(true);
   closeButton_->setFixedWidth(26);
   layout->addWidget(prevButton_);

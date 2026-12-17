@@ -28,6 +28,18 @@ QTextCharFormat fmt(const QColor& color) {
   return f;
 }
 
+bool isPascalCaseType(const QString& word) {
+  if (word.isEmpty() || !word.front().isUpper()) return false;
+  for (const QChar ch : word)
+    if (ch.isLower()) return true;  // 全大写标识符通常是宏，不按类型着色
+  return false;
+}
+
+bool validRawDelimiterChar(QChar ch) {
+  return !ch.isSpace() && ch != QLatin1Char('(') && ch != QLatin1Char(')') &&
+         ch != QLatin1Char('\\') && ch != QLatin1Char('"') && ch.unicode() < 128;
+}
+
 }  // namespace
 
 CppHighlighter::CppHighlighter(QTextDocument* document) : QSyntaxHighlighter(document) {
@@ -52,7 +64,9 @@ CppHighlighter::Colors CppHighlighter::loadColors() const {
 }
 
 void CppHighlighter::highlightBlock(const QString& text) {
-  // 跨行块注释状态：1 = 本行起始于未闭合的 /* ... 之内。
+  int start = 0;
+  setCurrentBlockState(0);
+  // 状态 1 = 未闭合块注释；状态 2 = 默认 R"(...)"，不共用定界符状态。
   if (previousBlockState() == 1) {
     const int end = text.indexOf(QStringLiteral("*/"));
     if (end < 0) {
@@ -61,17 +75,26 @@ void CppHighlighter::highlightBlock(const QString& text) {
       return;
     }
     setFormat(0, end + 2, fmt(colors_.comment));
-    setCurrentBlockState(0);
+    start = end + 2;
+  } else if (previousBlockState() == 2) {
+    const int end = text.indexOf(QStringLiteral(")\""));
+    if (end < 0) {
+      setFormat(0, text.size(), fmt(colors_.string));
+      setCurrentBlockState(2);
+      return;
+    }
+    setFormat(0, end + 2, fmt(colors_.string));
+    start = end + 2;
   }
 
   // 预处理器行整体着色（<...> 与 "..." 内部按字符串色）。
   static const QRegularExpression preprocessorRe(QStringLiteral(R"(^\s*#)"));
-  if (preprocessorRe.match(text).hasMatch()) {
+  if (start == 0 && preprocessorRe.match(text).hasMatch()) {
     highlightPreprocessorLine(text);
     return;
   }
 
-  highlightNormalLine(text);
+  highlightNormalLine(text, start);
 }
 
 void CppHighlighter::highlightPreprocessorLine(const QString& text) {
@@ -86,9 +109,9 @@ void CppHighlighter::highlightPreprocessorLine(const QString& text) {
   }
 }
 
-void CppHighlighter::highlightNormalLine(const QString& text) {
+void CppHighlighter::highlightNormalLine(const QString& text, int start) {
   const int len = text.size();
-  int i = 0;
+  int i = start;
   while (i < len) {
     const QChar ch = text.at(i);
 
@@ -108,6 +131,29 @@ void CppHighlighter::highlightNormalLine(const QString& text) {
       setFormat(i, end + 2 - i, fmt(colors_.comment));
       i = end + 2;
       continue;
+    }
+    // Raw String：R"(...)" 可跨行；自定义 delimiter 在本行内闭合时完整着色。
+    if (ch == QLatin1Char('R') && i + 1 < len && text.at(i + 1) == QLatin1Char('"')) {
+      int openParen = i + 2;
+      while (openParen < len && openParen - (i + 2) <= 16 &&
+             text.at(openParen) != QLatin1Char('(') &&
+             validRawDelimiterChar(text.at(openParen)))
+        ++openParen;
+      if (openParen < len && text.at(openParen) == QLatin1Char('(') &&
+          openParen - (i + 2) <= 16) {
+        const QString delimiter = text.mid(i + 2, openParen - (i + 2));
+        const QString terminator = QLatin1Char(')') + delimiter + QLatin1Char('"');
+        const int end = text.indexOf(terminator, openParen + 1);
+        if (end < 0) {
+          setFormat(i, len - i, fmt(colors_.string));
+          if (delimiter.isEmpty()) setCurrentBlockState(2);
+          return;
+        }
+        const int literalEnd = end + terminator.size();
+        setFormat(i, literalEnd - i, fmt(colors_.string));
+        i = literalEnd;
+        continue;
+      }
     }
     // 字符串 / 字符字面量（含转义）
     if (ch == QLatin1Char('"') || ch == QLatin1Char('\'')) {
@@ -148,6 +194,8 @@ void CppHighlighter::highlightNormalLine(const QString& text) {
           color = colors_.type;
         else if (cpp::constants().contains(word))
           color = colors_.constant;
+        else if (isPascalCaseType(word))
+          color = colors_.type;
         if (color.isValid()) {
           setFormat(i, word.size(), fmt(color));
           i += word.size();

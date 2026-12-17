@@ -50,4 +50,4 @@ git clone --depth 1 --branch v1.16.0 https://github.com/google/googletest.git th
 | GoogleTest | BSD-3-Clause |
 | Qt | LGPL / 商业（按安装授权） |
 
-AlgoIDE 本体为 GPL-3.0；分发时请一并满足各依赖许可要求。
+AlgoIDE 本体为 GPL-3.0；分发时请一并满足各依赖许可要求。Qt WebEngine 的 Chromium 依赖、可选 MinGW-w64 工具链、对应源码获取方式和平台内容边界，详见根目录 `THIRD_PARTY_NOTICES.md`；随包许可原文位于 `licenses/`。

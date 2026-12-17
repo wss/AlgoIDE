@@ -8,6 +8,8 @@
 //                 [--submit two-sum --code-file workspace/solution.cpp]
 //   algoide-probe --use-app-session --site cn --check <submission_id>
 //                 （仅轮询已有提交的判题结果，不重新提交）
+//   algoide-probe --use-app-session --site cn --contract
+//                 （只读验证列表 1 条 + 免费 two-sum 摘要/详情；不读取会员题、不提交）
 //   algoide-probe --site cn --probe-login [--login-user <user> --login-pass <pass>]
 //                 （登录可行性探测：GET 登录页 → 提取 csrfmiddlewaretoken → 检测验证码/风控组件；
 //                  带账号时继续 POST 表单登录并用独立 Cookie Jar 校验 userStatus。
@@ -23,6 +25,7 @@
 //   --detail slug    拉取题目详情，输出 question_detail.json（默认 two-sum）。
 //   --submit slug    真实提交一次（会真实判题！慎用，默认不提交），输出 submit_result.json
 //                    与 check_result.json；--code-file 指定提交代码（默认内置 Two Sum AC 解）。
+//   --contract       只读契约检查：列表 1 条 + 免费 two-sum 摘要/详情；不提交。
 //   --out-dir dir    JSON 输出目录（默认 probe-out）。
 //   所有 JSON 输出到 --out-dir 目录，文件名与 TDD 6.2.1 契约条目对应。
 
@@ -169,6 +172,20 @@ bool saveRaw(const QString& outDir, const QString& name, const QByteArray& data)
   return true;
 }
 
+// 只输出 GraphQL 错误消息；原始正文另存本地诊断目录，不打印 Cookie 或请求头。
+void reportFailure(const QString& operation, const HttpResult& result) {
+  QStringList messages;
+  const QJsonObject root = QJsonDocument::fromJson(result.body).object();
+  const QJsonArray errors = root.value(QStringLiteral("errors")).toArray();
+  for (const QJsonValue& value : errors) {
+    const QString message = value.toObject().value(QStringLiteral("message")).toString();
+    if (!message.isEmpty()) messages << message.left(240);
+    if (messages.size() == 3) break;
+  }
+  qWarning().noquote() << "[" + operation + "] http" << result.httpStatus << result.error
+                       << "graphql_errors=" << messages.join(QStringLiteral(" | "));
+}
+
 // 解析 QJsonValue 为 QJsonDocument（含查错信息）
 QJsonDocument parseBody(const QByteArray& body, QString* error) {
   QJsonParseError pe;
@@ -259,11 +276,11 @@ int probeList(QNetworkAccessManager* nam, const QString& site, const QByteArray&
        "$skip: Int, $filters: QuestionListFilterInput) { "
        "problemsetQuestionList(categorySlug: $categorySlug, limit: $limit, "
        "skip: $skip, filters: $filters) { total questions { "
-       "frontendQuestionId title titleSlug difficulty topicTags { slug name } "
-       "} } }"}};
+       "frontendQuestionId title titleCn titleSlug difficulty paidOnly status "
+       "topicTags { slug name nameTranslated } } } }"}};
   auto res = postJson(nam, baseUrl(site) + "/graphql/", QJsonDocument(query), cookie, {});
   if (!res.error.isEmpty() || res.httpStatus != 200) {
-    qWarning().noquote() << "[list] 失败" << res.httpStatus << res.error;
+    reportFailure(QStringLiteral("problemsetQuestionList"), res);
     saveRaw(outDir, "list_raw.json", res.body);
     return 1;
   }
@@ -298,13 +315,13 @@ QString probeDetail(QNetworkAccessManager* nam, const QString& site, const QByte
       {"variables", QJsonObject{{"titleSlug", slug}}},
       {"query",
        "query questionData($titleSlug: String!) { question(titleSlug: $titleSlug) { "
-       "questionId questionFrontendId title titleSlug translatedTitle difficulty "
-       "content translatedContent sampleTestCase exampleTestcaseList metaData "
+       "questionId questionFrontendId title titleSlug translatedTitle "
+       "difficulty isPaidOnly content translatedContent sampleTestCase exampleTestcaseList metaData "
        "codeSnippets { lang langSlug code } "
        "topicTags { slug name translatedName } } }"}};
   auto res = postJson(nam, baseUrl(site) + "/graphql/", QJsonDocument(query), cookie, {});
   if (!res.error.isEmpty() || res.httpStatus != 200) {
-    qWarning().noquote() << "[detail] 失败" << res.httpStatus << res.error;
+    reportFailure(QStringLiteral("questionData"), res);
     saveRaw(outDir, "detail_raw.json", res.body);
     return {};
   }
@@ -316,6 +333,11 @@ QString probeDetail(QNetworkAccessManager* nam, const QString& site, const QByte
     return {};
   }
   auto q = doc.object().value("data").toObject().value("question").toObject();
+  if (q.value("isPaidOnly").toBool(q.value("paidOnly").toBool())) {
+    // 社区版边界：即使探测工具被误传会员 slug，也不打印或保存题面。
+    qWarning().noquote() << "[detail] 会员题已阻断，不读取或保存详情：" << slug;
+    return {};
+  }
   const QString questionId = q.value("questionId").toString();
   const QString frontendId = q.value("questionFrontendId").toString();
   const QString title = q.value("title").toString();
@@ -346,6 +368,38 @@ QString probeDetail(QNetworkAccessManager* nam, const QString& site, const QByte
   }
   saveJson(outDir, "question_detail.json", doc);
   return questionId;
+}
+
+// questionTitle：仅读取列表级摘要，与应用的增量补全请求使用相同字段。
+int probeSummary(QNetworkAccessManager* nam, const QString& site, const QByteArray& cookie,
+                 const QString& outDir) {
+  const QString slug = QStringLiteral("two-sum");  // 固定免费题；会员题不在契约探测中读取。
+  QJsonObject query{
+      {"operationName", "questionTitle"},
+      {"variables", QJsonObject{{"titleSlug", slug}}},
+      {"query",
+       "query questionTitle($titleSlug: String!) { question(titleSlug: $titleSlug) { "
+       "questionFrontendId title titleSlug translatedTitle difficulty isPaidOnly "
+       "topicTags { slug name translatedName } } }"}};
+  const auto res = postJson(nam, baseUrl(site) + "/graphql/", QJsonDocument(query), cookie, {});
+  if (!res.error.isEmpty() || res.httpStatus != 200) {
+    reportFailure(QStringLiteral("questionTitle"), res);
+    saveRaw(outDir, "summary_raw.json", res.body);
+    return 1;
+  }
+  QString err;
+  const auto doc = parseBody(res.body, &err);
+  const auto question = doc.object().value("data").toObject().value("question").toObject();
+  if (doc.isNull() || question.value("titleSlug").toString() != slug ||
+      !doc.object().value("errors").toArray().isEmpty()) {
+    reportFailure(QStringLiteral("questionTitle"), res);
+    saveRaw(outDir, "summary_raw.json", res.body);
+    return 1;
+  }
+  qInfo().noquote() << "[summary]" << question.value("title").toString()
+                    << "isPaidOnly =" << question.value("isPaidOnly").toBool();
+  saveJson(outDir, "question_summary.json", doc);
+  return 0;
 }
 
 // 轮询判题结果（submission check，TDD 6.2.1.5）
@@ -714,6 +768,8 @@ int main(int argc, char* argv[]) {
   QCommandLineOption anonymousOpt("anonymous", "匿名模式：跳过登录态校验（列表/详情接口可匿名）");
   QCommandLineOption listOpt("list", "拉取题目列表前 N 条（默认 10）", "n", "10");
   QCommandLineOption detailOpt("detail", "拉取题目详情（默认 two-sum）", "slug", "two-sum");
+  QCommandLineOption contractOpt(
+      "contract", "只读契约检查：列表 1 条 + two-sum 摘要和详情；不读取会员题、不提交");
   QCommandLineOption submitOpt("submit", "真实提交该 slug 的题（慎用，会真判题）", "slug");
   QCommandLineOption checkOpt("check", "仅轮询已有提交的判题结果（不重新提交）", "submission_id");
   QCommandLineOption codeFileOpt("code-file", "提交代码来源文件（默认内置 Two Sum AC 解）", "path");
@@ -729,6 +785,7 @@ int main(int argc, char* argv[]) {
   parser.addOption(anonymousOpt);
   parser.addOption(listOpt);
   parser.addOption(detailOpt);
+  parser.addOption(contractOpt);
   parser.addOption(submitOpt);
   parser.addOption(checkOpt);
   parser.addOption(codeFileOpt);
@@ -744,6 +801,7 @@ int main(int argc, char* argv[]) {
   const bool anonymous = parser.isSet(anonymousOpt);
   const int listN = parser.value(listOpt).toInt();
   const QString detailSlug = parser.value(detailOpt);
+  const bool contract = parser.isSet(contractOpt);
   const QString submitSlug = parser.value(submitOpt);
   const QString checkId = parser.value(checkOpt);
   const QString codeFile = parser.value(codeFileOpt);
@@ -807,6 +865,12 @@ int main(int argc, char* argv[]) {
     qInfo().noquote() << "提交代码已加载:" << codeFile << submitCode.size() << "字节";
   }
 
+  if (contract && (parser.isSet(listOpt) || parser.isSet(detailOpt) || !submitSlug.isEmpty() ||
+                   !checkId.isEmpty() || probeLoginSet)) {
+    qCritical().noquote() << "--contract 与 --list/--detail/--submit/--check/--probe-login 互斥";
+    return 1;
+  }
+
   // 加载 Cookie：--use-app-session（DPAPI 会话）> --cookie-file > 匿名
   QByteArray cookie;
   QByteArray csrf;
@@ -853,7 +917,12 @@ int main(int argc, char* argv[]) {
     return rc;
   }
 
-  if (listN > 0) rc |= probeList(&nam, site, cookie, outDir, listN);
+  if (contract) {
+    rc |= probeList(&nam, site, cookie, outDir, 1);
+    rc |= probeSummary(&nam, site, cookie, outDir);
+  }
+  // --contract 已固定拉取 1 条列表；不要再执行默认的 --list 10。
+  if (!contract && listN > 0) rc |= probeList(&nam, site, cookie, outDir, listN);
 
   const QString questionId = probeDetail(&nam, site, cookie, outDir, detailSlug);
   rc |= questionId.isEmpty() ? 1 : 0;

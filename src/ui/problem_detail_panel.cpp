@@ -1,9 +1,13 @@
 #include "ui/problem_detail_panel.h"
 
+#include <QClipboard>
+#include <QDesktopServices>
+#include <QGuiApplication>
 #include <QLabel>
 #include <QQmlContext>
 #include <QQmlEngine>
 #include <QQuickWidget>
+#include <QUrl>
 #include <QVBoxLayout>
 
 #include "ui/problem_detail_model.h"
@@ -38,6 +42,7 @@ void ProblemDetailPanel::setupQuickView() {
 
   QQmlContext* ctx = quickView_->rootContext();
   ctx->setContextProperty(QStringLiteral("detailModel"), detailModel_);
+  ctx->setContextProperty(QStringLiteral("detailActions"), this);
   ctx->setContextProperty(QStringLiteral("theme"), qmlTheme_);
 
   quickView_->setSource(QUrl(QStringLiteral("qrc:/qt/qml/AlgoIDE/qml/ProblemDetail.qml")));
@@ -63,6 +68,35 @@ void ProblemDetailPanel::showEmpty() {
 void ProblemDetailPanel::refreshTheme() {
   applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
   if (detailModel_) detailModel_->refreshTheme();
+}
+
+bool ProblemDetailPanel::isSafeExternalLink(const QString& link) {
+  const QUrl url(link.trimmed());
+  return url.isValid() && !url.host().isEmpty() &&
+         (url.scheme().compare(QStringLiteral("https"), Qt::CaseInsensitive) == 0 ||
+          url.scheme().compare(QStringLiteral("http"), Qt::CaseInsensitive) == 0);
+}
+
+void ProblemDetailPanel::openExternalLink(const QString& link) {
+  if (!isSafeExternalLink(link)) return;
+  QDesktopServices::openUrl(QUrl(link.trimmed()));
+}
+
+void ProblemDetailPanel::copyExampleInput(int index) {
+  const alg::ProblemExample example = detailModel_->exampleAt(index);
+  if (example.input.trimmed().isEmpty()) return;
+  QGuiApplication::clipboard()->setText(example.input);
+}
+
+void ProblemDetailPanel::fillExampleInput(int index) {
+  if (detailModel_->exampleAt(index).input.trimmed().isEmpty()) return;
+  emit exampleFillRequested(index);
+}
+
+void ProblemDetailPanel::addExampleCase(int index) {
+  const alg::ProblemExample example = detailModel_->exampleAt(index);
+  if (example.input.trimmed().isEmpty()) return;
+  emit exampleCaseRequested(example);
 }
 
 ProblemDetailPanel::~ProblemDetailPanel() {

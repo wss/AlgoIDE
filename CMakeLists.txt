@@ -181,6 +181,12 @@ add_library(algoide_ui STATIC
   src/ui/problems_panel.cpp
   src/ui/qml_theme.h
   src/ui/qml_theme.cpp
+  src/ui/smooth_corners.h
+  src/ui/smooth_corners.cpp
+  src/ui/smooth_item.h
+  src/ui/smooth_item.cpp
+  src/ui/smooth_widgets.h
+  src/ui/smooth_widgets.cpp
   src/ui/problem_list_bridge.h
   src/ui/problem_detail_panel.h
   src/ui/problem_detail_panel.cpp
@@ -285,6 +291,7 @@ add_executable(algoide WIN32
 target_link_libraries(algoide PRIVATE algoide_ui)
 target_include_directories(algoide PRIVATE "${CMAKE_BINARY_DIR}/generated")
 
+
 # 构建后自动部署 Qt 运行库到 exe 目录（windeployqt），保证双击即可运行
 if(WIN32 AND TARGET Qt6::windeployqt)
   add_custom_command(TARGET algoide POST_BUILD
@@ -349,6 +356,8 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_leetcode_session_manager.cpp
     tests/unit/test_leetcode_session_store.cpp
     tests/unit/test_login_widget.cpp
+    tests/unit/test_main_window.cpp
+    tests/unit/test_smooth_ui.cpp
     tests/unit/test_cpp_completion.cpp
     tests/unit/test_cpp_highlighter.cpp
     tests/unit/test_editor_plugin_manager.cpp
@@ -367,6 +376,8 @@ add_executable(algoide_proc_child
 target_link_libraries(algoide_proc_child PRIVATE Qt6::Core)
 
 if(TARGET algoide_tests)
+  # 定向构建测试目标时也必须重建辅助进程，避免运行遗留的旧测试二进制。
+  add_dependencies(algoide_tests algoide_proc_child)
   target_compile_definitions(algoide_tests PRIVATE
     ALGOIDE_PROC_CHILD_PATH="$<TARGET_FILE:algoide_proc_child>"
     ALGOIDE_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}"

@@ -51,5 +51,7 @@ Problem parseQuestionSummary(const QJsonObject& data);
 
 // 工具：从 GraphQL 响应取 data 段（容错：data 缺失时返回空对象）
 QJsonObject graphqlData(const QJsonObject& root);
+// 仅提取 GraphQL errors.message；不回传请求、Cookie 或题面正文，供脱敏诊断日志使用。
+QString graphqlErrorSummary(const QJsonObject& root);
 
 }  // namespace alg::lc

@@ -5,7 +5,10 @@
 #include "core/debugger_service.h"
 
 class QAction;
+class QCloseEvent;
 class QEvent;
+class QMoveEvent;
+class QResizeEvent;
 class QLabel;
 class QNetworkAccessManager;
 class QNetworkReply;
@@ -44,7 +47,8 @@ class MainWindow : public QMainWindow {
 
  public:
   // 底栏 Tab / 焦点策略（交互规格 2026-08-16：展示 ≠ 抢焦点）
-    enum class BottomTab { Output = 0, Test = 1, Submit = 2, Log = 3, Debug = 4 };
+  enum class BottomTab { Output = 0, Test = 1, Submit = 2, Log = 3, Debug = 4 };
+  enum class Panel { Problems, Detail, Bottom };
   enum class FocusPolicy {
     KeepEditor,  // 仅展示目标页，不抢走编辑器键盘焦点
     FocusPanel   // 用户主动切页时，把焦点交给底栏当前页
@@ -67,6 +71,12 @@ class MainWindow : public QMainWindow {
   // PanelCoordinator 薄入口：切底栏 Tab + 焦点策略
   void activateBottomTab(BottomTab tab, FocusPolicy policy = FocusPolicy::KeepEditor);
   void focusEditor();
+
+  // 布局采用版本化 JSON + Base64 持久化，拒绝损坏或不兼容的状态。
+  QString layoutState() const;
+  bool restoreLayoutState(const QString& state);
+  void setPanelVisible(Panel panel, bool visible);
+  bool isPanelVisible(Panel panel) const;
 
  public slots:
   void setSessionStatus(const QString& username, const QString& avatarUrl = QString(),
@@ -103,9 +113,15 @@ class MainWindow : public QMainWindow {
   void themeChanged(int mode);
   // 提交请求；参数 = 是否先跑本地测试（PRD 8.6 默认开启，可跳过）
   void submitRequested(bool runLocalTestFirst);
+  // 组合根对 layoutChanged 去抖保存，关闭时立即同步落库。
+  void layoutChanged();
+  void layoutSaveRequested();
 
  protected:
   bool eventFilter(QObject* watched, QEvent* event) override;
+  void closeEvent(QCloseEvent* event) override;
+  void resizeEvent(QResizeEvent* event) override;
+  void moveEvent(QMoveEvent* event) override;
 
  private:
   void buildUi();
@@ -119,6 +135,7 @@ class MainWindow : public QMainWindow {
   bool isFocusInBottomPanel() const;
   void syncThemeMenu();
   void refreshThemedWidgets();
+  void refreshManualModeBanner();
   void refreshToolbarIcons();
   void updateActionEnablement();
 
@@ -155,6 +172,9 @@ class MainWindow : public QMainWindow {
   QAction* openWorkspaceAction_ = nullptr;
   QAction* darkThemeAction_ = nullptr;
   QAction* lightThemeAction_ = nullptr;
+  QAction* toggleProblemsPanelAction_ = nullptr;
+  QAction* toggleDetailPanelAction_ = nullptr;
+  QAction* toggleBottomPanelAction_ = nullptr;
   QAction* undoAction_ = nullptr;
   QAction* redoAction_ = nullptr;
   QAction* saveAction_ = nullptr;
@@ -174,6 +194,7 @@ class MainWindow : public QMainWindow {
   QPixmap accountAvatar_;
   bool accountOffline_ = false;
   bool accountNetworkError_ = false;
+  bool restoringLayout_ = false;
   bool hasProblem_ = false;
   bool loggedIn_ = false;
   bool busy_ = false;

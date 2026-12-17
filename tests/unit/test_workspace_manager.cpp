@@ -91,6 +91,29 @@ TEST(WorkspaceManagerTest, BackfillsEmptyExpectedOutputOnReopen) {
   EXPECT_EQ(readFile(manager.testsDir(ws2) + "/case_001.out").trimmed(), "[0,1]");
 }
 
+TEST(WorkspaceManagerTest, CustomInputDraftRoundTrip) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("ws_test.db")));
+
+  WorkspaceManager manager(&store, dir.path());
+  const auto ws = manager.createWorkspace(makeDetail("two-sum"));
+  ASSERT_TRUE(ws.isValid());
+  const QString draft = QStringLiteral("第一行 = [1, 2]\n第二行 = 3 \n\n");
+
+  EXPECT_TRUE(manager.loadCustomInput(ws).isEmpty());
+  ASSERT_TRUE(manager.saveCustomInput(ws, draft));
+  EXPECT_TRUE(QFileInfo::exists(ws.path + "/custom_input.txt"));
+  EXPECT_EQ(manager.loadCustomInput(ws), draft);
+
+  // 空草稿也要真实覆盖；工作区文件不能混入 tests/ 的批量扫描。
+  ASSERT_TRUE(manager.saveCustomInput(ws, QString()));
+  EXPECT_TRUE(manager.loadCustomInput(ws).isEmpty());
+  EXPECT_FALSE(QFileInfo::exists(manager.testsDir(ws) + "/custom_input.txt"));
+  EXPECT_FALSE(manager.saveCustomInput(Workspace{}, draft));
+}
+
 TEST(WorkspaceManagerTest, CustomCaseCrudRoundtrip) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());

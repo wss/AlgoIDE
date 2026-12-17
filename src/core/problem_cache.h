@@ -33,6 +33,10 @@ class ProblemCache {
   ProblemDetail detail(const QString& titleSlug) const;
   bool hasDetail(const QString& titleSlug) const;
   bool putDetail(const ProblemDetail& detail);
+  // 仅读取摘要中的会员标记；社区版据此在任何详情缓存命中前阻断。
+  bool isPaidOnly(const QString& titleSlug) const;
+  // 远端详情首次暴露会员标记时，给已有摘要行补标，防止重启后读取旧题面。
+  bool setPaidOnly(const QString& titleSlug, bool paidOnly = true);
 
   bool isListFresh() const;
   bool isDetailFresh(const QString& titleSlug, int maxAgeHours = 24) const;

@@ -42,7 +42,12 @@ class ProcessEngine : public QObject {
 
   QFuture<ProcessResult> run(const ProcessRequest& request);
 
+  // 仅为编译、运行等子进程前置当前工具链的 DLL 搜索目录；不修改系统 PATH。
+  // 空字符串恢复为仅继承应用环境，重选工具链时必须同步更新。
+  void setRuntimePath(const QString& path) { runtimePath_ = path; }
+
  private:
+  QString runtimePath_;
   struct RunState {
     QByteArray stdoutBuffer;
     QByteArray stderrBuffer;

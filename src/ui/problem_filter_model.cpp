@@ -41,15 +41,22 @@ bool ProblemFilterModel::filterAcceptsRow(int sourceRow, const QModelIndex& sour
     if (d != difficulty_) return false;
   }
 
-  // 关键词：仅匹配题号（列表筛选已去掉标题搜索）
+  // 关键词：题号 / 英文标题 / 中文展示标题 / slug，大小写不敏感。
   if (!keyword_.isEmpty()) {
     const QString frontendId = source->data(idx, ProblemListModel::FrontendIdRole).toString();
-    if (!frontendId.contains(keyword_, Qt::CaseInsensitive)) return false;
+    const QString title = source->data(idx, ProblemListModel::TitleRole).toString();
+    const QString titleCn = source->data(idx, ProblemListModel::TranslatedTitleRole).toString();
+    const QString slug = source->data(idx, ProblemListModel::TitleSlugRole).toString();
+    const bool hit = frontendId.contains(keyword_, Qt::CaseInsensitive) ||
+                     title.contains(keyword_, Qt::CaseInsensitive) ||
+                     titleCn.contains(keyword_, Qt::CaseInsensitive) ||
+                     slug.contains(keyword_, Qt::CaseInsensitive);
+    if (!hit) return false;
   }
 
-  // 标签：全部命中
+  // 标签：全部命中；slug / 英文名 / 中文名均可作为筛选键。
   if (!tags_.isEmpty()) {
-    const QStringList problemTags = source->data(idx, ProblemListModel::TagsRole).toStringList();
+    const QStringList problemTags = source->data(idx, ProblemListModel::TagKeysRole).toStringList();
     for (const QString& tag : tags_) {
       bool hit = false;
       for (const QString& t : problemTags) {

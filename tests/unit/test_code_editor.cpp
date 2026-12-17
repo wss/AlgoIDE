@@ -267,6 +267,26 @@ TEST_F(CodeEditorViewTest, CompletionPopupAcceptsWithEnter) {
   EXPECT_FALSE(editor_->completionVisible());
 }
 
+TEST_F(CodeEditorViewTest, ScopedCompletionOpensWithoutTwoCharacterPrefix) {
+  if (pluginDir().isEmpty()) GTEST_SKIP() << "ALGOIDE_PLUGIN_DIR not defined";
+  alg::editor::PluginManager manager;
+  manager.addSearchPath(pluginDir());
+  manager.loadAll();
+  editor_->setPluginManager(&manager);
+
+  const QStringList inputs = {QStringLiteral("vector<int> nums; nums."),
+                              QStringLiteral("ListNode* root; root->"),
+                              QStringLiteral("std::")};
+  for (const QString& input : inputs) {
+    editor_->setPlainText(QString());
+    editor_->setFocus();
+    QTest::keyClicks(editor_, input);
+    EXPECT_TRUE(editor_->completionVisible()) << input.toStdString();
+    EXPECT_TRUE(editor_->completionPrefix().isEmpty()) << input.toStdString();
+    QTest::keyClick(editor_, Qt::Key_Escape);
+  }
+}
+
 TEST_F(CodeEditorViewTest, CompletionDismissesOnEscape) {
   if (pluginDir().isEmpty()) GTEST_SKIP() << "ALGOIDE_PLUGIN_DIR not defined";
   alg::editor::PluginManager manager;
@@ -281,6 +301,35 @@ TEST_F(CodeEditorViewTest, CompletionDismissesOnEscape) {
   QTest::keyClick(editor_, Qt::Key_Escape);
   EXPECT_FALSE(editor_->completionVisible());
   EXPECT_EQ(editor_->toPlainText(), QStringLiteral("ret"));
+}
+
+TEST_F(CodeEditorViewTest, DeletionRefreshesCompletionEvenAfterPopupWasClosed) {
+  if (pluginDir().isEmpty()) GTEST_SKIP() << "ALGOIDE_PLUGIN_DIR not defined";
+  alg::editor::PluginManager manager;
+  manager.addSearchPath(pluginDir());
+  manager.loadAll();
+  editor_->setPluginManager(&manager);
+
+  editor_->setFocus();
+  QTest::keyClicks(editor_, QStringLiteral("ret"));
+  ASSERT_TRUE(editor_->completionVisible());
+  QTest::keyClick(editor_, Qt::Key_Escape);
+  ASSERT_FALSE(editor_->completionVisible());
+
+  QTest::keyClick(editor_, Qt::Key_Backspace);
+  EXPECT_EQ(editor_->toPlainText(), QStringLiteral("re"));
+  EXPECT_TRUE(editor_->completionVisible());
+  EXPECT_EQ(editor_->completionPrefix(), QStringLiteral("re"));
+
+  QTest::keyClick(editor_, Qt::Key_Escape);
+  editor_->setPlainText(QStringLiteral("rex"));
+  QTextCursor cursor(editor_->document());
+  cursor.setPosition(2);
+  editor_->setTextCursor(cursor);
+  QTest::keyClick(editor_, Qt::Key_Delete);
+  EXPECT_EQ(editor_->toPlainText(), QStringLiteral("re"));
+  EXPECT_TRUE(editor_->completionVisible());
+  EXPECT_EQ(editor_->completionPrefix(), QStringLiteral("re"));
 }
 
 TEST_F(CodeEditorViewTest, RefreshThemeWithoutPluginsIsSafe) {

@@ -6,6 +6,7 @@
 #include <QStyledItemDelegate>
 #include <QVBoxLayout>
 
+#include "ui/smooth_corners.h"
 #include "ui/theme_palette.h"
 
 namespace alg {
@@ -105,7 +106,9 @@ void CompletionItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem
   painter->setRenderHint(QPainter::TextAntialiasing, true);
 
   if (option.state & QStyle::State_Selected) {
-    painter->fillRect(option.rect, theme::completionSelectedBg());
+    painter->setPen(Qt::NoPen);
+    painter->setBrush(theme::completionSelectedBg());
+    painter->drawPath(ui::smoothRectanglePath(option.rect.adjusted(1, 1, -1, -1), 5));
   } else {
     painter->fillRect(option.rect, theme::bg1());
   }
@@ -120,10 +123,12 @@ void CompletionItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem
   constexpr int kGlyph = 16;
   constexpr int kGap = 8;
 
-  // 左侧色块字母（现代 IDE 惯例；硬边对齐瑞士风）
+  // 左侧色块字母：与选中背景使用同一连续曲率几何。
   const int glyphY = option.rect.center().y() - kGlyph / 2;
   const QRect glyphRect(option.rect.left() + kMargin, glyphY, kGlyph, kGlyph);
-  painter->fillRect(glyphRect, kc);
+  painter->setPen(Qt::NoPen);
+  painter->setBrush(kc);
+  painter->drawPath(ui::smoothRectanglePath(glyphRect, 3));
   QFont glyphFont(QStringLiteral("Segoe UI"));
   glyphFont.setPointSizeF(9.0);
   glyphFont.setBold(true);
@@ -185,6 +190,7 @@ QSize CompletionItemDelegate::sizeHint(const QStyleOptionViewItem& option,
 
 CompletionPopup::CompletionPopup(QWidget* editor) : QWidget(editor) {
   setWindowFlags(Qt::Popup | Qt::FramelessWindowHint);
+  setAttribute(Qt::WA_TranslucentBackground, true);
   setAttribute(Qt::WA_ShowWithoutActivating);
   setFocusPolicy(Qt::NoFocus);
   setMouseTracking(true);
@@ -203,9 +209,10 @@ CompletionPopup::CompletionPopup(QWidget* editor) : QWidget(editor) {
   list_->setUniformItemSizes(true);
   list_->setMouseTracking(true);
   list_->setFrameShape(QFrame::NoFrame);
+  list_->setStyleSheet(QStringLiteral("QListView#completionList { background: transparent; }"));
 
   auto* layout = new QVBoxLayout(this);
-  layout->setContentsMargins(1, 1, 1, 1);
+  layout->setContentsMargins(2, 2, 2, 2);
   layout->addWidget(list_);
 
   connect(list_, &QListView::clicked, this, [this](const QModelIndex& index) {
@@ -276,9 +283,7 @@ void CompletionPopup::refreshTheme() {
 void CompletionPopup::paintEvent(QPaintEvent* event) {
   Q_UNUSED(event);
   QPainter painter(this);
-  painter.fillRect(rect(), theme::bg1());
-  painter.setPen(theme::completionBorder());
-  painter.drawRect(rect().adjusted(0, 0, -1, -1));
+  ui::paintSmoothSurface(&painter, rect(), 8, theme::bg1(), theme::completionBorder());
 }
 
 void CompletionPopup::hideEvent(QHideEvent* event) {

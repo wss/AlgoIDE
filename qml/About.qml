@@ -1,4 +1,5 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
@@ -140,7 +141,7 @@ Rectangle {
             clip: true
             ScrollBar.vertical: ScrollBar {
                 policy: ScrollBar.AsNeeded
-                contentItem: Rectangle {
+                contentItem: Squircle {
                     implicitWidth: 8
                     radius: 4
                     color: root.ctxOk

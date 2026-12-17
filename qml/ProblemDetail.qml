@@ -1,7 +1,8 @@
 import QtQuick
+import AlgoIDE 1.0
 import QtQuick.Controls.Basic
 
-// 上下文：detailModel / theme（C++ setContextProperty）
+// 上下文：detailModel / detailActions / theme（C++ setContextProperty）
 Rectangle {
     id: root
     readonly property bool ctxOk: theme != null && detailModel != null
@@ -91,7 +92,7 @@ Rectangle {
                 implicitWidth: 10
                 color: root.ctxOk ? theme.scrollTrack : "transparent"
             }
-            contentItem: Rectangle {
+            contentItem: Squircle {
                 implicitWidth: 6
                 radius: 3
                 color: {
@@ -107,13 +108,41 @@ Rectangle {
             width: flick.width - 8
             spacing: 10
 
+            Flow {
+                width: parent.width
+                spacing: 6
+                visible: root.ctxOk && detailModel.tags.length > 0
+
+                Repeater {
+                    model: root.ctxOk ? detailModel.tags : []
+                    delegate: Squircle {
+                        required property var modelData
+                        height: 24
+                        width: chipText.implicitWidth + 16
+                        radius: 4
+                        color: root.ctxOk ? theme.bg2 : "#EEEEEA"
+                        border.color: root.ctxOk ? theme.bg3 : "#D8D8D4"
+                        border.width: 1
+                        Text {
+                            id: chipText
+                            anchors.centerIn: parent
+                            text: modelData
+                            color: root.ctxOk ? theme.text1 : "#5A5A54"
+                            font.pixelSize: 11
+                        }
+                    }
+                }
+            }
+
             Text {
                 width: parent.width
                 wrapMode: Text.Wrap
                 textFormat: Text.RichText
                 color: root.ctxOk ? theme.text0 : "transparent"
                 text: root.ctxOk ? detailModel.descriptionHtml : ""
-                onLinkActivated: (link) => Qt.openUrlExternally(link)
+                onLinkActivated: (link) => {
+                    if (typeof detailActions !== "undefined") detailActions.openExternalLink(link)
+                }
             }
 
             Column {
@@ -149,7 +178,7 @@ Rectangle {
                             color: root.ctxOk ? theme.text1 : "transparent"
                             font.pixelSize: 12
                         }
-                        Rectangle {
+                        Squircle {
                             visible: (modelData.input || "").length > 0
                             width: parent.width
                             height: inText.implicitHeight + 20
@@ -174,7 +203,7 @@ Rectangle {
                             color: root.ctxOk ? theme.text1 : "transparent"
                             font.pixelSize: 12
                         }
-                        Rectangle {
+                        Squircle {
                             visible: (modelData.output || "").length > 0
                             width: parent.width
                             height: outText.implicitHeight + 20
@@ -193,6 +222,42 @@ Rectangle {
                                 wrapMode: Text.Wrap
                             }
                         }
+                        Flow {
+                            width: parent.width
+                            spacing: 4
+                            visible: (modelData.input || "").trim().length > 0
+
+                            AlgoButton {
+                                objectName: "copyExampleButton"
+                                property int exampleIndex: index
+                                text: "复制输入"
+                                enabled: (modelData.input || "").trim().length > 0
+                                flat: true
+                                uiTheme: theme
+                                toolTip: "复制本组示例输入到剪贴板"
+                                onClicked: detailActions.copyExampleInput(exampleIndex)
+                            }
+                            AlgoButton {
+                                objectName: "fillExampleButton"
+                                property int exampleIndex: index
+                                text: "填入输入"
+                                enabled: (modelData.input || "").trim().length > 0
+                                flat: true
+                                uiTheme: theme
+                                toolTip: "输入框为空时填入本组示例，不覆盖已有内容"
+                                onClicked: detailActions.fillExampleInput(exampleIndex)
+                            }
+                            AlgoButton {
+                                objectName: "addExampleCaseButton"
+                                property int exampleIndex: index
+                                text: "添加为用例"
+                                enabled: (modelData.input || "").trim().length > 0
+                                flat: true
+                                uiTheme: theme
+                                toolTip: "把本组输入与期望输出保存为启用的自定义用例"
+                                onClicked: detailActions.addExampleCase(exampleIndex)
+                            }
+                        }
                     }
                 }
             }
@@ -208,7 +273,7 @@ Rectangle {
                     font.pixelSize: 13
                     font.bold: true
                 }
-                Rectangle {
+                Squircle {
                     width: parent.width
                     height: tplText.implicitHeight + 20
                     color: root.ctxOk ? theme.bg2 : "transparent"

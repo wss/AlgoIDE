@@ -13,11 +13,11 @@ QString CppHighlightPlugin::pluginName() const {
 }
 
 QString CppHighlightPlugin::pluginVersion() const {
-  return QStringLiteral("1.0.0");
+  return QStringLiteral("1.1.0");
 }
 
 QString CppHighlightPlugin::pluginDescription() const {
-  return tr("为 solution.cpp 提供 C++ 关键字/类型/字符串/注释/预处理器着色");
+  return tr("C++ 关键字/内置及自定义类型/函数/数字/普通及 Raw 字符串/注释/预处理器着色");
 }
 
 Capabilities CppHighlightPlugin::capabilities() const {

@@ -205,6 +205,16 @@ QString WorkspaceManager::buildDir(const Workspace& ws) const {
   return ws.path + QStringLiteral("/build");
 }
 
+QString WorkspaceManager::loadCustomInput(const Workspace& ws) const {
+  if (!ws.isValid()) return {};
+  return QString::fromUtf8(readFile(ws.path + QStringLiteral("/custom_input.txt")));
+}
+
+bool WorkspaceManager::saveCustomInput(const Workspace& ws, const QString& text) const {
+  if (!ws.isValid()) return false;
+  return writeTextFile(ws.path + QStringLiteral("/custom_input.txt"), text.toUtf8());
+}
+
 bool WorkspaceManager::writeMetadata(const Workspace& ws) const {
   if (!ws.isValid()) return false;
   const QJsonObject root{

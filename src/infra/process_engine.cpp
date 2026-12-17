@@ -2,6 +2,8 @@
 
 #include <QProcess>
 #include <QPromise>
+#include <QProcessEnvironment>
+#include <QDir>
 #include <QTimer>
 
 #include <atomic>
@@ -28,6 +30,13 @@ QFuture<ProcessResult> ProcessEngine::run(const ProcessRequest& request) {
 
   auto* process = new QProcess(this);
   process->setProcessChannelMode(QProcess::SeparateChannels);
+  if (!runtimePath_.isEmpty()) {
+    QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
+    environment.insert(QStringLiteral("PATH"),
+                       runtimePath_ + QDir::listSeparator() +
+                           environment.value(QStringLiteral("PATH")));
+    process->setProcessEnvironment(environment);
+  }
   if (!request.workingDirectory.isEmpty()) process->setWorkingDirectory(request.workingDirectory);
   state->timer.start();
 

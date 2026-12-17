@@ -43,7 +43,10 @@ QString menuStyleSheet() {
              "  background: %3;"
              "  margin: 4px 8px;"
              "}")
-      .arg(bg1().name(), text0().name(), bg3().name(), bg2().name(), text2().name());
+      .arg(bg1().name(), text0().name(), bg3().name(), bg2().name(), text2().name())
+      + QStringLiteral(
+            "QMenu[smoothCorners=\"true\"] { background: transparent; border: none; }"
+            "QMenu[smoothCorners=\"true\"]::item:selected { background: transparent; }");
 }
 
 }  // namespace
