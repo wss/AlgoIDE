@@ -25,6 +25,9 @@ class LogPanel : public QWidget {
   // 主题切换：按行内容重取 level 颜色（M16 全组件刷新）
   void refreshTheme();
 
+ protected:
+  void showEvent(QShowEvent* event) override;
+
  private:
   void setupQuickView();
   void pollFile();

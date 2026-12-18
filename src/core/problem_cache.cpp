@@ -1,6 +1,7 @@
 #include "core/problem_cache.h"
 
 #include <QDateTime>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -149,23 +150,42 @@ QSet<QString> ProblemCache::titleSlugs() const {
 bool ProblemCache::hasAnyStatus() const {
   if (!store_ || !store_->isOpen()) return false;
   QSqlQuery query(store_->database());
-  if (!query.exec(QStringLiteral(
-          "SELECT COUNT(*) FROM problem_cache WHERE status IN ('AC','TRIED')")))
+  if (!query.exec(
+          QStringLiteral("SELECT COUNT(*) FROM problem_cache WHERE status IN ('AC','TRIED')")))
     return false;
   return query.next() && query.value(0).toInt() > 0;
 }
 
 int ProblemCache::updateStatuses(const QVector<ProblemStatusItem>& items) {
   if (!store_ || !store_->isOpen() || items.isEmpty()) return 0;
+
+  // 状态快照通常与缓存完全一致。先比较再写，避免 4500+ 次无效 UPDATE
+  // 及由此引发的整表重读；COALESCE 让 SQL NULL 与空状态视为同值。
+  QHash<QString, QString> currentStatuses;
   QSqlQuery query(store_->database());
-  // 批量 UPDATE 用事务提速（~4400 行），失败整体回滚
+  if (!query.exec(QStringLiteral("SELECT id, COALESCE(status, '') FROM problem_cache"))) {
+    LOG_WARN("problem_cache status query failed: {}", query.lastError().text().toStdString());
+    return 0;
+  }
+  while (query.next()) currentStatuses.insert(query.value(0).toString(), query.value(1).toString());
+
+  QHash<QString, QString> pendingUpdates;
+  for (const ProblemStatusItem& item : items) {
+    if (item.frontendId.isEmpty()) continue;
+    const auto current = currentStatuses.find(item.frontendId);
+    if (current == currentStatuses.end() || current.value() == item.status) continue;
+    current.value() = item.status;
+    pendingUpdates.insert(item.frontendId, item.status);
+  }
+  if (pendingUpdates.isEmpty()) return 0;
+
+  // 仅真实变化进入事务；同一题号在快照中重复出现时只写最终状态。
   if (!store_->database().transaction()) return 0;
   query.prepare(QStringLiteral("UPDATE problem_cache SET status = ? WHERE id = ?"));
   int updated = 0;
-  for (const ProblemStatusItem& item : items) {
-    if (item.frontendId.isEmpty()) continue;
-    query.addBindValue(item.status);
-    query.addBindValue(item.frontendId);
+  for (auto it = pendingUpdates.cbegin(); it != pendingUpdates.cend(); ++it) {
+    query.addBindValue(it.value());
+    query.addBindValue(it.key());
     if (!query.exec()) {
       LOG_WARN("problem_cache status update failed: {}", query.lastError().text().toStdString());
       store_->database().rollback();
@@ -214,8 +234,7 @@ ProblemDetail ProblemCache::detail(const QString& titleSlug) const {
 
   // 列表 putList 只会写入 id/title/slug 等摘要字段；无题面/模板时不算详情。
   // 否则 openProblem 会把列表行当成「新鲜详情」而跳过 GraphQL 拉取。
-  if (d.content.isEmpty() && d.translatedContent.isEmpty() && d.codeSnippets.isEmpty())
-    return {};
+  if (d.content.isEmpty() && d.translatedContent.isEmpty() && d.codeSnippets.isEmpty()) return {};
 
   // M1：真实 questionId 仅在 putDetail 时写入；非空优先，否则回退 frontendId（历史行兼容）。
   const QString questionId = query.value(11).toString();
@@ -356,9 +375,9 @@ bool ProblemCache::clear() {
   if (!store_ || !store_->isOpen()) return false;
   if (!store_->exec(QStringLiteral("DELETE FROM problem_cache"))) return false;
   // v1/v2 两个时代的 freshness 键都清掉
-  return store_->exec(QStringLiteral(
-      "DELETE FROM settings WHERE key IN ('problem_list_fetched_at', "
-      "'problem_list_fetched_at_v2')"));
+  return store_->exec(
+      QStringLiteral("DELETE FROM settings WHERE key IN ('problem_list_fetched_at', "
+                     "'problem_list_fetched_at_v2')"));
 }
 
 QByteArray ProblemCache::tagsToJson(const QVector<ProblemTag>& tags) {

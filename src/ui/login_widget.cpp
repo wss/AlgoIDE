@@ -1,12 +1,12 @@
 #include "ui/login_widget.h"
 
 #include <QFrame>
+#include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
-#include <QScreen>
 #include <QPushButton>
+#include <QScreen>
 #include <QVBoxLayout>
-#include <QGuiApplication>
 
 #include "ui/smooth_widgets.h"
 #include "ui/theme_palette.h"
@@ -85,22 +85,21 @@ void LoginWidget::refreshTheme() {
   }
   if (webContainer_) {
     static_cast<SmoothFrame*>(webContainer_)->setSurface(theme::bg0(), theme::bg3(), 12);
-    webContainer_->setStyleSheet(QStringLiteral(
-        "#loginWebFrame { background: transparent; border: none; }"));
+    webContainer_->setStyleSheet(
+        QStringLiteral("#loginWebFrame { background: transparent; border: none; }"));
   }
   if (errorLabel_) {
     errorLabel_->setStyleSheet(
         QStringLiteral("color: %1; padding: 4px 0;").arg(theme::hard().name()));
   }
-  const QString primaryBtn = QStringLiteral(
-      "QPushButton { color:%1; font-weight:700; padding:5px 14px; }")
-                                   .arg(theme::solidInk().name());
+  const QString primaryBtn =
+      QStringLiteral("QPushButton { color:%1; font-weight:700; padding:5px 14px; }")
+          .arg(theme::solidInk().name());
   if (connectButton_) connectButton_->setStyleSheet(primaryBtn);
   if (retryButton_) retryButton_->setStyleSheet(primaryBtn);
   if (logoutButton_) {
     logoutButton_->setStyleSheet(
-        QStringLiteral("QPushButton { color:%1; padding:5px 14px; }")
-            .arg(theme::hard().name()));
+        QStringLiteral("QPushButton { color:%1; padding:5px 14px; }").arg(theme::hard().name()));
   }
 }
 
@@ -143,10 +142,8 @@ void LoginWidget::open() {
     const QRect avail = screen ? screen->availableGeometry() : QRect();
     QSize target = size();
     if (avail.isValid()) {
-      const int w = qMin(target.width(),
-                           qMax(560, static_cast<int>(avail.width() * 0.75)));
-      const int h = qMin(target.height(),
-                           qMax(660, static_cast<int>(avail.height() * 0.8)));
+      const int w = qMin(target.width(), qMax(560, static_cast<int>(avail.width() * 0.75)));
+      const int h = qMin(target.height(), qMax(660, static_cast<int>(avail.height() * 0.8)));
       target.setWidth(w);
       target.setHeight(h);
     }
@@ -155,8 +152,7 @@ void LoginWidget::open() {
     move(center.x() - target.width() / 2, center.y() - target.height() / 2);
   }
 
-  if (state_ == alg::lc::LoginState::NotLoggedIn ||
-      state_ == alg::lc::LoginState::SessionExpired ||
+  if (state_ == alg::lc::LoginState::NotLoggedIn || state_ == alg::lc::LoginState::SessionExpired ||
       state_ == alg::lc::LoginState::NetworkError) {
     emit connectRequested();
   }
@@ -209,9 +205,9 @@ void LoginWidget::updateUi() {
       break;
   }
 
-  // 登录窗极简化：底部错误文案不再显示（错误仍通过日志/状态流保留）
-  Q_UNUSED(error_);
-  errorLabel_->hide();
+  // 无错误时保持登录窗极简；插件缺失、网络错误等必须给出可见反馈。
+  errorLabel_->setText(error_);
+  errorLabel_->setVisible(!error_.isEmpty());
 }
 
 }  // namespace alg::ui

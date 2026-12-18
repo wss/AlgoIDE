@@ -4,20 +4,20 @@
 
 #include "common/problem.h"
 
-class QQuickWidget;
+class QLabel;
+class QTextBrowser;
 
-// 题目详情面板（TDD 7.1 右侧）：QML View + C++ ProblemDetailModel。
-// 对外 API 不变：showDetail / showEmpty / refreshTheme（Application 仍按信号注入）。
 namespace alg {
 
 class ProblemDetailModel;
-class QmlTheme;
 
+// 原生题面：标题/标签 + 安全 HTML + 示例输入输出与示例动作。
+// 对外 API 与 QML 版本一致，Application 不需要改变接线。
 class ProblemDetailPanel : public QWidget {
   Q_OBJECT
  public:
   explicit ProblemDetailPanel(QWidget* parent = nullptr);
-  ~ProblemDetailPanel() override;
+  ~ProblemDetailPanel() override = default;
 
   void showDetail(const ProblemDetail& detail);
   void showEmpty();
@@ -33,11 +33,14 @@ class ProblemDetailPanel : public QWidget {
   void exampleCaseRequested(const alg::ProblemExample& example);
 
  private:
-  void setupQuickView();
+  void render();
 
-  QQuickWidget* quickView_ = nullptr;
+  QLabel* titleLabel_ = nullptr;
+  QLabel* difficultyLabel_ = nullptr;
+  QLabel* tagsLabel_ = nullptr;
+  QLabel* emptyHint_ = nullptr;
+  QTextBrowser* browser_ = nullptr;
   ProblemDetailModel* detailModel_ = nullptr;
-  QmlTheme* qmlTheme_ = nullptr;
 };
 
 }  // namespace alg

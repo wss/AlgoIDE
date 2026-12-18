@@ -33,6 +33,9 @@ class TestPanel : public QWidget {
   void caseDeleteRequested(const QString& file);
   void caseToggleRequested(const QString& file, bool enabled);
 
+ protected:
+  void showEvent(QShowEvent* event) override;
+
  private:
   TestCase selectedCase() const;
   void openEditDialog(const TestCase* preset);

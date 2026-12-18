@@ -12,14 +12,24 @@
 namespace alg {
 
 namespace {
-constexpr int kRowHeight = 36;  // 均衡密度
+constexpr int kRowHeight = 40;
 constexpr int kLeftMargin = 12;
-constexpr int kDotSize = 6;  // 难度色点
+constexpr int kDotSize = 6;
 constexpr int kDotGap = 10;
-constexpr int kIdWidth = 28;   // 题号列宽
-constexpr int kAccentBar = 2;  // 选中竖条（lineAccent）
+constexpr int kIdWidth = 40;
+constexpr int kAccentBar = 2;
 constexpr int kPaddingRight = 12;
-constexpr int kStatusColWidth = 24;  // 右侧 ✅ 已做标记固定列宽
+constexpr int kStatusColWidth = 24;
+constexpr int kDifficultyColWidth = 40;
+constexpr int kVipColWidth = 30;
+
+QString localizedDifficulty(const QString& difficulty) {
+  const QString value = difficulty.toLower();
+  if (value == QLatin1String("easy")) return QStringLiteral("简单");
+  if (value == QLatin1String("medium")) return QStringLiteral("中等");
+  if (value == QLatin1String("hard")) return QStringLiteral("困难");
+  return {};
+}
 }  // namespace
 
 ProblemItemDelegate::ProblemItemDelegate(QObject* parent) : QStyledItemDelegate(parent) {}
@@ -75,15 +85,30 @@ void ProblemItemDelegate::paint(QPainter* painter, const QStyleOptionViewItem& o
   const QString title = index.data(ProblemListModel::TranslatedTitleRole).toString();
   painter->setPen(theme::text0());
   painter->setFont(option.font);
-  const int titleAvail = qMax(20, r.right() - xAfterId - kStatusColWidth - 8);
+  const int titleAvail =
+      qMax(20, r.right() - xAfterId - kStatusColWidth - kDifficultyColWidth - kVipColWidth - 16);
   const QString elidedTitle = fm.elidedText(title, Qt::ElideRight, titleAvail);
   painter->drawText(QRect(xAfterId, r.top(), titleAvail, r.height()),
                     Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, elidedTitle);
 
+  const int difficultyX = r.right() - kStatusColWidth - kDifficultyColWidth;
+  if (index.data(ProblemListModel::PaidOnlyRole).toBool()) {
+    QFont vipFont = option.font;
+    vipFont.setBold(true);
+    painter->setFont(vipFont);
+    painter->setPen(theme::medium());
+    painter->drawText(QRect(difficultyX - kVipColWidth, r.top(), kVipColWidth, r.height()),
+                      Qt::AlignVCenter | Qt::AlignHCenter, QStringLiteral("VIP"));
+    painter->setFont(option.font);
+  }
+  painter->setPen(dColor);
+  painter->drawText(QRect(difficultyX, r.top(), kDifficultyColWidth, r.height()),
+                    Qt::AlignVCenter | Qt::AlignRight, localizedDifficulty(difficulty));
+
   // 右侧 ✅ 已做标记：status=="AC" 时右对齐绘制；当前字体缺该字形则回退 "✓"（U+2713）。
   const QString status = index.data(ProblemListModel::StatusRole).toString();
   if (status == QLatin1String("AC")) {
-    QString mark = QStringLiteral("\u2705");  // ✅
+    QString mark = QStringLiteral("\u2705");                      // ✅
     if (!fm.inFontUcs4(0x2705)) mark = QStringLiteral("\u2713");  // ✓ 回退
     painter->setPen(theme::easy());
     painter->drawText(QRect(r.right() - kStatusColWidth, r.top(), kStatusColWidth, r.height()),

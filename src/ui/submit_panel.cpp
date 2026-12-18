@@ -68,9 +68,6 @@ SubmitPanel::SubmitPanel(QWidget* parent) : QWidget(parent) {
   connect(submitBridge_, &SubmitPanelBridge::historyActivated, this,
           &SubmitPanel::historyRecordRequested);
   connect(submitBridge_, &SubmitPanelBridge::submitRequested, this, &SubmitPanel::submitRequested);
-
-  setupQuickView();
-  layout->addWidget(quickView_, 1);
 }
 
 void SubmitPanel::setupQuickView() {
@@ -102,6 +99,13 @@ void SubmitPanel::setupQuickView() {
   applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
 }
 
+void SubmitPanel::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  if (quickView_) return;
+  setupQuickView();
+  static_cast<QVBoxLayout*>(layout())->addWidget(quickView_, 1);
+}
+
 SubmitPanel::~SubmitPanel() {
   if (quickView_) {
     quickView_->setSource(QUrl());
@@ -121,19 +125,18 @@ void SubmitPanel::setState(SubmissionService::State state) {
 
 void SubmitPanel::showResult(const SubmissionRecord& record) {
   submitBridge_->setError(false);
-  submitBridge_->setStatus(
-      record.status == QLatin1String("Timeout") ? stateText(SubmissionService::State::Timeout)
-                                                : stateText(SubmissionService::State::Done),
-      theme::text1());
+  submitBridge_->setStatus(record.status == QLatin1String("Timeout")
+                               ? stateText(SubmissionService::State::Timeout)
+                               : stateText(SubmissionService::State::Done),
+                           theme::text1());
   submitBridge_->setDetailText(detailText(record));
 }
 
 void SubmitPanel::showError(int errorCode, const QString& message) {
   submitBridge_->setError(true, tr("%1\n（%2）").arg(message, err::errorText(errorCode)));
-  submitBridge_->setDetailText(
-      tr("提交失败：%1\n\n提示：网络问题请检查连接后重试；"
-         "服务器错误请稍后再试；修改代码后可直接再次提交。")
-          .arg(message));
+  submitBridge_->setDetailText(tr("提交失败：%1\n\n提示：网络问题请检查连接后重试；"
+                                  "服务器错误请稍后再试；修改代码后可直接再次提交。")
+                                   .arg(message));
 }
 
 void SubmitPanel::showHistoryDetail(const SubmissionRecord& record) {
@@ -161,8 +164,9 @@ void SubmitPanel::refreshTheme() {
 
 QString SubmitPanel::detailText(const SubmissionRecord& record) const {
   if (record.status == QLatin1String("Timeout")) {
-    return tr("判题超时：OJ 长时间未返回结果，已停止轮询。\n"
-              "提交记录已保留在本地，可点击“提交”重新提交（无需重写代码）。");
+    return tr(
+        "判题超时：OJ 长时间未返回结果，已停止轮询。\n"
+        "提交记录已保留在本地，可点击“提交”重新提交（无需重写代码）。");
   }
   if (record.status == QLatin1String("Pending")) {
     return tr("已提交，等待判题结果…");
@@ -196,8 +200,8 @@ QString SubmitPanel::detailText(const SubmissionRecord& record) const {
 }
 
 void SubmitPanel::updateSubmitButton() {
-  const bool inFlight = state_ == SubmissionService::State::Submitting ||
-                        state_ == SubmissionService::State::Waiting;
+  const bool inFlight =
+      state_ == SubmissionService::State::Submitting || state_ == SubmissionService::State::Waiting;
   submitBridge_->setSubmitChrome(!inFlight, inFlight ? tr("提交中…") : tr("提交"));
 }
 

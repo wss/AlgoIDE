@@ -348,6 +348,30 @@ TEST(ProblemServiceTest, RefreshListForceRefreshesStatusAndEmitsCache) {
   EXPECT_EQ(page.problems.at(0).status, QStringLiteral("AC"));  // ✅ 已刷新进缓存
 }
 
+TEST(ProblemServiceTest, UnchangedOnlineStatusDoesNotEmitCachedListTwice) {
+  QTemporaryDir dir;
+  ASSERT_TRUE(dir.isValid());
+  alg::SqliteStore store;
+  ASSERT_TRUE(store.open(dir.filePath("service_cache.db")));
+  alg::ProblemCache cache(&store);
+  ASSERT_TRUE(cache.putList({makeProblem("1", "two-sum")}));
+
+  FakeProvider provider;
+  provider.statusPage.ok = true;
+  provider.statusPage.totalNum = 1;
+  provider.statusPage.items = {{QStringLiteral("1"), QString(), QStringLiteral("two-sum")}};
+
+  alg::ProblemService service(&provider, &cache);
+  QSignalSpy spy(&service, &alg::ProblemService::listReady);
+  service.refreshList(true);
+  QTest::qWait(100);
+
+  EXPECT_EQ(provider.statusCalls, 1);
+  EXPECT_EQ(provider.listCalls, 0);
+  ASSERT_EQ(spy.count(), 1);  // 仅启动时的缓存快路径，无变化不重读整表
+  EXPECT_TRUE(spy.at(0).at(0).value<alg::ProblemListPage>().problems.at(0).status.isEmpty());
+}
+
 TEST(ProblemServiceTest, IncrementalFetchAppendsNewProblems) {
   QTemporaryDir dir;
   ASSERT_TRUE(dir.isValid());
@@ -399,10 +423,9 @@ TEST(ProblemServiceTest, PaidNewcomerSkipsSummaryAndStaysBlocked) {
   ASSERT_TRUE(cache.putList({makeProblem("1", "two-sum")}));
   FakeProvider provider;
   provider.statusPage.ok = true;
-  provider.statusPage.items = {
-      {QStringLiteral("1"), QString(), QStringLiteral("two-sum")},
-      {QStringLiteral("9001"), QString(), QStringLiteral("member-demo"),
-       QStringLiteral("Member Demo"), QStringLiteral("hard"), true}};
+  provider.statusPage.items = {{QStringLiteral("1"), QString(), QStringLiteral("two-sum")},
+                               {QStringLiteral("9001"), QString(), QStringLiteral("member-demo"),
+                                QStringLiteral("Member Demo"), QStringLiteral("hard"), true}};
   alg::ProblemService service(&provider, &cache);
   QSignalSpy listSpy(&service, &alg::ProblemService::listReady);
   QSignalSpy failedSpy(&service, &alg::ProblemService::networkFailed);
@@ -426,10 +449,9 @@ TEST(ProblemServiceTest, SummaryRejectionKeepsMetadataWithoutGlobalNetworkFailur
   ASSERT_TRUE(cache.putList({makeProblem("1", "two-sum")}));
   FakeProvider provider;
   provider.statusPage.ok = true;
-  provider.statusPage.items = {
-      {QStringLiteral("1"), QString(), QStringLiteral("two-sum")},
-      {QStringLiteral("2"), QString(), QStringLiteral("new-free-problem"),
-       QStringLiteral("New Free Problem"), QStringLiteral("easy")}};
+  provider.statusPage.items = {{QStringLiteral("1"), QString(), QStringLiteral("two-sum")},
+                               {QStringLiteral("2"), QString(), QStringLiteral("new-free-problem"),
+                                QStringLiteral("New Free Problem"), QStringLiteral("easy")}};
   provider.summaryResult.attempted = true;
   provider.summaryResult.failedSlugs = {QStringLiteral("new-free-problem")};
   alg::ProblemService service(&provider, &cache);
@@ -524,7 +546,8 @@ TEST(ProblemServiceTest, AnonymousStatusRefreshKeepsCachedMarks) {
   alg::ProblemService service(&provider, &cache);
   QSignalSpy spy(&service, &alg::ProblemService::listReady);
   service.refreshList();
-  QTRY_VERIFY_WITH_TIMEOUT(spy.count() >= 2, 2000);
+  QTest::qWait(100);
+  ASSERT_EQ(spy.count(), 1);  // 保留状态且没有实际变化，不再重发整份缓存
   const auto page = spy.last().at(0).value<alg::ProblemListPage>();
   ASSERT_EQ(page.problems.size(), 1);
   EXPECT_EQ(page.problems.at(0).status, QStringLiteral("AC"));  // ✅ 保留
@@ -573,9 +596,10 @@ TEST(ProblemServiceTest, KnownPaidProblemBlocksBeforeDetailOrProvider) {
   paid.paidOnly = true;
   ASSERT_TRUE(cache.putList({paid}));
   // 旧版本题面即使残留，也不得命中内存/持久详情。
-  ASSERT_TRUE(store.exec("UPDATE problem_cache SET question_id='9001',"
-                         " description='<p>legacy paid text</p>', examples_json='[]'"
-                         " WHERE title_slug='member-demo'"));
+  ASSERT_TRUE(
+      store.exec("UPDATE problem_cache SET question_id='9001',"
+                 " description='<p>legacy paid text</p>', examples_json='[]'"
+                 " WHERE title_slug='member-demo'"));
 
   FakeProvider provider;
   provider.detailResult = makeDetail("member-demo");

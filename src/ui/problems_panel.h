@@ -1,25 +1,29 @@
 #pragma once
 
-#include <QWidget>
 #include <QStringList>
+#include <QWidget>
 
 #include "common/problem.h"
 
-class QQuickWidget;
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QListView;
+class QPushButton;
+class QStackedWidget;
 
 namespace alg {
 
 class ProblemListModel;
 class ProblemFilterModel;
-class ProblemListBridge;
-class QmlTheme;
 
-// 题目面板：整页 QML（标题/筛选/列表）；数据经 Model/Bridge。
+// 首帧题库使用原生 Widgets；数据仍经 Model → Proxy → QListView。
+// 只有按需打开的辅助面板使用 QML，避免主窗口创建首套 Quick 渲染资源（AC-08）。
 class ProblemsPanel : public QWidget {
   Q_OBJECT
  public:
   explicit ProblemsPanel(QWidget* parent = nullptr);
-  ~ProblemsPanel() override;
+  ~ProblemsPanel() override = default;
 
   void setProblems(QVector<Problem> problems);
   void setKeyword(const QString& keyword);
@@ -35,17 +39,26 @@ class ProblemsPanel : public QWidget {
   void problemSelected(const QString& titleSlug);
   void refreshRequested(bool force);
 
+ protected:
+  bool eventFilter(QObject* watched, QEvent* event) override;
+
  private:
   void onDifficultyIndex(int index);
-  void setupQuickList();
   void rebuildAvailableTags();
+  void clearFilters();
+  void updateEmptyState();
+  void activate(const QModelIndex& index);
 
-  QQuickWidget* quickList_ = nullptr;
+  QLineEdit* searchEdit_ = nullptr;
+  QComboBox* difficultyBox_ = nullptr;
+  QComboBox* tagBox_ = nullptr;
+  QLabel* progressLabel_ = nullptr;
+  QListView* listView_ = nullptr;
+  QStackedWidget* contentStack_ = nullptr;
+  QPushButton* refreshButton_ = nullptr;
   ProblemListModel* listModel_ = nullptr;
   ProblemFilterModel* filterModel_ = nullptr;
-  ProblemListBridge* listBridge_ = nullptr;
-  QmlTheme* qmlTheme_ = nullptr;
-  QStringList availableTagKeys_;
+  QStringList availableTagKeys_{QString()};
 };
 
 }  // namespace alg

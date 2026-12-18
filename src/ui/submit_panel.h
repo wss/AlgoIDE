@@ -32,6 +32,9 @@ class SubmitPanel : public QWidget {
   void submitRequested(bool runLocalTestFirst);
   void historyRecordRequested(int recordId);
 
+ protected:
+  void showEvent(QShowEvent* event) override;
+
  private:
   QString detailText(const SubmissionRecord& record) const;
   void updateSubmitButton();

@@ -1,3 +1,5 @@
+#include <QComboBox>
+#include <QPushButton>
 #include <QSignalSpy>
 
 #include <gtest/gtest.h>
@@ -76,7 +78,8 @@ TEST(ProblemListModelTest, TranslatedTitleFallsBackToEnglish) {
   ProblemListModel m;
   m.setProblems({makeProblem("1", "Two Sum", "two-sum", "Easy", {})});  // 无中文
   const QModelIndex idx = m.index(0, 0);
-  EXPECT_EQ(m.data(idx, ProblemListModel::TranslatedTitleRole).toString(), QStringLiteral("Two Sum"));
+  EXPECT_EQ(m.data(idx, ProblemListModel::TranslatedTitleRole).toString(),
+            QStringLiteral("Two Sum"));
 }
 
 TEST(ProblemListModelTest, ProblemAtAndTitleSlugAt) {
@@ -197,6 +200,31 @@ TEST(ProblemListModelTest, ExposesStatusRole) {
   EXPECT_FALSE(m.data(QModelIndex(), ProblemListModel::StatusRole).isValid());
 }
 
+TEST(ProblemListModelTest, StatusOnlyRefreshKeepsModelMapping) {
+  ProblemListModel m;
+  Problem first = makeProblem("1", "Two Sum", "two-sum", "Easy", {"array"});
+  Problem second = makeProblem("2", "Add Two Numbers", "add-two-numbers", "Medium", {});
+  m.setProblems({first, second});
+  QSignalSpy resetSpy(&m, &QAbstractItemModel::modelAboutToBeReset);
+  QSignalSpy changedSpy(&m, &QAbstractItemModel::dataChanged);
+
+  first.status = QStringLiteral("AC");
+  m.setProblems({first, second});
+
+  EXPECT_EQ(resetSpy.count(), 0);
+  ASSERT_EQ(changedSpy.count(), 1);
+  EXPECT_EQ(changedSpy.at(0).at(0).toModelIndex().row(), 0);
+  EXPECT_EQ(changedSpy.at(0).at(1).toModelIndex().row(), 0);
+  EXPECT_EQ(changedSpy.at(0).at(2).value<QVector<int>>(),
+            QVector<int>{ProblemListModel::StatusRole});
+  EXPECT_EQ(m.data(m.index(0, 0), ProblemListModel::StatusRole).toString(), QStringLiteral("AC"));
+  EXPECT_EQ(m.data(m.index(1, 0), ProblemListModel::StatusRole).toString(), QString());
+
+  m.setProblems({first, second});
+  EXPECT_EQ(resetSpy.count(), 0);
+  EXPECT_EQ(changedSpy.count(), 1);
+}
+
 TEST(ProblemListModelTest, ExposesPaidOnlyRole) {
   ProblemListModel m;
   Problem p = makeProblem("9001", "Member Demo", "member-demo", "Medium", {});
@@ -225,8 +253,8 @@ TEST(ProblemFilterModelTest, TagFilterMatchesSlugEnglishAndChineseNames) {
   source.setProblems({p});
   ProblemFilterModel proxy;
   proxy.setSourceModel(&source);
-  for (const QString& key : {QStringLiteral("array"), QStringLiteral("Array"),
-                             QStringLiteral("数组")}) {
+  for (const QString& key :
+       {QStringLiteral("array"), QStringLiteral("Array"), QStringLiteral("数组")}) {
     proxy.setTags({key});
     EXPECT_EQ(proxy.rowCount(), 1) << key.toStdString();
   }
@@ -264,17 +292,23 @@ TEST(ProblemsPanelTest, TagSelectionSurvivesRefreshAndClearRestoresRows) {
   }
   alg::ProblemsPanel panel;
   panel.setProblems(problems);
-  auto* bridge = panel.findChild<alg::ProblemListBridge*>();
-  ASSERT_NE(bridge, nullptr);
-  EXPECT_TRUE(bridge->availableTags().contains(QStringLiteral("数组")));
+  auto* tags = panel.findChild<QComboBox*>(QStringLiteral("tagFilterCombo"));
+  auto* clear = panel.findChild<QPushButton*>(QStringLiteral("clearProblemFiltersButton"));
+  ASSERT_NE(tags, nullptr);
+  ASSERT_NE(clear, nullptr);
+  EXPECT_EQ(tags->count(), 3);
+  const int arrayIndex = tags->findData(QStringLiteral("array"));
+  ASSERT_GE(arrayIndex, 0);
+  EXPECT_EQ(tags->itemText(arrayIndex), QStringLiteral("数组"));
   panel.setTagFilter(QStringLiteral("array"));
   EXPECT_EQ(panel.visibleCount(), 2);
-  const int selected = bridge->tagIndex();
+  const int selected = tags->currentIndex();
   panel.setProblems(problems);
-  EXPECT_EQ(bridge->tagIndex(), selected);
+  EXPECT_EQ(tags->currentIndex(), selected);
   EXPECT_EQ(panel.visibleCount(), 2);
-  bridge->clearFilters();
+  clear->click();
   EXPECT_EQ(panel.visibleCount(), 3);
+  EXPECT_EQ(tags->currentIndex(), 0);
 }
 
 TEST(ProblemDetailModelTest, ExposesLocalizedUniqueTags) {
@@ -295,7 +329,8 @@ TEST(ProblemDetailPanelTest, AcceptsOnlyHttpAndHttpsExternalLinks) {
   EXPECT_FALSE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("javascript:alert(1)")));
   EXPECT_FALSE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("file:///C:/a.txt")));
   EXPECT_FALSE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("ftp://example.com/a")));
-  EXPECT_FALSE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("https:///missing-host")));
+  EXPECT_FALSE(
+      alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("https:///missing-host")));
   EXPECT_FALSE(alg::ProblemDetailPanel::isSafeExternalLink(QStringLiteral("/relative")));
 }
 

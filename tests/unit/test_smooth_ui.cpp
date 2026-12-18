@@ -1,6 +1,7 @@
 #include <QAction>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDir>
 #include <QGuiApplication>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -12,31 +13,49 @@
 #include <QQmlError>
 #include <QQuickItem>
 #include <QQuickWidget>
+#include <QScrollBar>
 #include <QSignalSpy>
+#include <QStackedWidget>
 #include <QStyle>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTemporaryDir>
+#include <QTextBrowser>
 #include <QTextCursor>
 #include <QWidgetAction>
 
 #include <gtest/gtest.h>
 #include <QtTest/QTest>
 
+#include "core/compiler_service.h"
 #include "core/test_engine.h"
 #include "ui/completion_popup.h"
 #include "ui/error_banner.h"
 #include "ui/main_window.h"
 #include "ui/output_panel.h"
+#include "ui/problem_detail_model.h"
 #include "ui/problem_detail_panel.h"
 #include "ui/problems_panel.h"
 #include "ui/qml_theme.h"
 #include "ui/smooth_corners.h"
-#include "ui/test_panel.h"
 #include "ui/smooth_item.h"
 #include "ui/smooth_widgets.h"
 #include "ui/submit_panel.h"
+#include "ui/test_panel.h"
 #include "ui/theme_palette.h"
+#include "ui/theme_style.h"
 
 namespace {
+
+void saveRequestedScreenshot(QWidget& widget, const QString& name) {
+  const QString outputDir = qEnvironmentVariable("ALGOIDE_TEST_SCREENSHOT_DIR");
+  if (outputDir.isEmpty()) return;
+  ASSERT_TRUE(QDir().mkpath(outputDir));
+  QCoreApplication::processEvents();
+  const QImage image = widget.grab().toImage();
+  ASSERT_FALSE(image.isNull());
+  ASSERT_TRUE(image.save(QDir(outputDir).filePath(name + QStringLiteral(".png"))));
+}
 
 class ScopedAnimationOverride {
  public:
@@ -203,8 +222,7 @@ TEST(SmoothQmlTest, ComboBoxPopupSupportsRapidMouseAndKeyboardUse) {
   view.setResizeMode(QQuickWidget::SizeRootObjectToView);
   view.engine()->rootContext()->setContextProperty(QStringLiteral("theme"), &theme);
   view.setSource(QUrl(QStringLiteral("qrc:/qt/qml/AlgoIDE/qml/AlgoComboBox.qml")));
-  ASSERT_EQ(view.status(), QQuickWidget::Ready)
-      << view.errors().first().toString().toStdString();
+  ASSERT_EQ(view.status(), QQuickWidget::Ready) << view.errors().first().toString().toStdString();
   QQuickItem* root = view.rootObject();
   ASSERT_NE(root, nullptr);
   root->setProperty("uiTheme", QVariant::fromValue<QObject*>(&theme));
@@ -268,13 +286,14 @@ TEST(SmoothQmlTest, DetailAndTestPanelsSurviveDynamicContentAndResize) {
   detail.titleSlug = QStringLiteral("two-sum");
   detail.difficulty = QStringLiteral("easy");
   detail.translatedContent = QStringLiteral("<p>给定一个整数数组，找出两个数的下标。</p>");
-  detail.tags = {{QStringLiteral("array"), QStringLiteral("Array"), QStringLiteral("数组")},
-                 {QStringLiteral("hash-table"), QStringLiteral("Hash Table"),
-                  QStringLiteral("哈希表")}};
+  detail.tags = {
+      {QStringLiteral("array"), QStringLiteral("Array"), QStringLiteral("数组")},
+      {QStringLiteral("hash-table"), QStringLiteral("Hash Table"), QStringLiteral("哈希表")}};
   detail.examples = {{QStringLiteral("nums = [2,7,11,15]\ntarget = 9"), QStringLiteral("[0,1]")},
                      {QStringLiteral("nums = [3,2,4]\ntarget = 6"), QStringLiteral("[1,2]")}};
-  detail.codeSnippets = {{QStringLiteral("C++"), QStringLiteral("cpp"),
-                          QStringLiteral("class Solution {\npublic:\n    vector<int> twoSum();\n};")}};
+  detail.codeSnippets = {
+      {QStringLiteral("C++"), QStringLiteral("cpp"),
+       QStringLiteral("class Solution {\npublic:\n    vector<int> twoSum();\n};")}};
 
   alg::TestCase testCase;
   testCase.file = QStringLiteral("case_001.in");
@@ -287,8 +306,8 @@ TEST(SmoothQmlTest, DetailAndTestPanelsSurviveDynamicContentAndResize) {
   ASSERT_NE(testQuick, nullptr);
   ASSERT_NE(testQuick->rootObject(), nullptr);
   QTRY_COMPARE_WITH_TIMEOUT(
-      testQuick->rootObject()->findChildren<QQuickItem*>(QStringLiteral("testStatusDot")).size(),
-      1, 1000);
+      testQuick->rootObject()->findChildren<QQuickItem*>(QStringLiteral("testStatusDot")).size(), 1,
+      1000);
   auto* dot = testQuick->rootObject()->findChild<QQuickItem*>(QStringLiteral("testStatusDot"));
   ASSERT_NE(dot, nullptr);
   for (int i = 0; i < 24; ++i) {
@@ -303,8 +322,8 @@ TEST(SmoothQmlTest, DetailAndTestPanelsSurviveDynamicContentAndResize) {
     result.expected = QStringLiteral("[0,1]");
     result.actual = result.passed ? result.expected : QStringLiteral("wrong");
     testPanel->setResults({result});
-    const QColor expected = i % 3 == 0 ? alg::theme::easy()
-                                       : (i % 3 == 1 ? alg::theme::hard() : alg::theme::medium());
+    const QColor expected =
+        i % 3 == 0 ? alg::theme::easy() : (i % 3 == 1 ? alg::theme::hard() : alg::theme::medium());
     QTRY_COMPARE_WITH_TIMEOUT(dot->property("color").value<QColor>(), expected, 1000);
     host.resize(1000 + (i % 3) * 24, 620 + (i % 2) * 30);
     QCoreApplication::processEvents();
@@ -314,10 +333,13 @@ TEST(SmoothQmlTest, DetailAndTestPanelsSurviveDynamicContentAndResize) {
   }
 }
 
-TEST(SmoothQmlTest, MainWindowSurvivesFullProblemSelectionSequence) {
+TEST(NativeWidgetsTest, MainWindowSurvivesFullProblemSelectionSequence) {
+  alg::theme::applyApplicationTheme(*qApp, alg::theme::Mode::Dark);
   MainWindow window;
   window.show();
   ASSERT_TRUE(QTest::qWaitForWindowExposed(&window));
+  EXPECT_TRUE(window.findChildren<QQuickWidget*>().isEmpty());
+  EXPECT_EQ(window.problemsPanel()->minimumWidth(), 240);
 
   alg::Problem problem;
   problem.frontendId = QStringLiteral("1");
@@ -334,38 +356,23 @@ TEST(SmoothQmlTest, MainWindowSurvivesFullProblemSelectionSequence) {
   window.problemsPanel()->setProblems({problem, second});
   QCoreApplication::processEvents();
 
-  auto* quick = window.problemsPanel()->findChild<QQuickWidget*>();
-  ASSERT_NE(quick, nullptr);
-  ASSERT_NE(quick->rootObject(), nullptr);
-  QQuickItem* list = nullptr;
-  const auto items = quick->rootObject()->findChildren<QQuickItem*>();
-  for (QQuickItem* item : items) {
-    if (item->metaObject()->indexOfMethod("activateCurrent()") >= 0) {
-      list = item;
-      break;
-    }
-  }
+  auto* list = window.problemsPanel()->findChild<QListView*>(QStringLiteral("problemList"));
   ASSERT_NE(list, nullptr);
+  ASSERT_TRUE(list->currentIndex().isValid());
+  EXPECT_EQ(list->currentIndex().row(), 0);
   QSignalSpy selected(window.problemsPanel(), &alg::ProblemsPanel::problemSelected);
-  ASSERT_TRUE(QMetaObject::invokeMethod(list, "activateCurrent", Qt::DirectConnection));
-  EXPECT_EQ(selected.count(), 1);
-  QTRY_COMPARE_WITH_TIMEOUT(
-      quick->rootObject()->findChildren<QQuickItem*>(QStringLiteral("problemSelectionIndicator"))
-          .size(),
-      2, 1000);
-  const auto indicators =
-      quick->rootObject()->findChildren<QQuickItem*>(QStringLiteral("problemSelectionIndicator"));
-  list->forceActiveFocus();
-  QTest::keyClick(quick->windowHandle(), Qt::Key_Down);
-  QTRY_COMPARE_WITH_TIMEOUT(list->property("currentIndex").toInt(), 1, 1000);
-  QTRY_COMPARE_WITH_TIMEOUT(indicators.at(0)->opacity(), 0.0, 1000);
-  QTRY_COMPARE_WITH_TIMEOUT(indicators.at(1)->opacity(), 1.0, 1000);
-  ASSERT_TRUE(QMetaObject::invokeMethod(list, "activateCurrent", Qt::DirectConnection));
+  QTest::keyClick(list, Qt::Key_Return);
+  ASSERT_EQ(selected.count(), 1);
+  EXPECT_EQ(selected.at(0).at(0).toString(), problem.titleSlug);
+
+  list->setFocus(Qt::OtherFocusReason);
+  QTest::keyClick(list, Qt::Key_Down);
+  QTRY_COMPARE_WITH_TIMEOUT(list->currentIndex().row(), 1, 1000);
+  QTest::keyClick(list, Qt::Key_Return);
   ASSERT_EQ(selected.count(), 2);
   EXPECT_EQ(selected.takeLast().at(0).toString(), second.titleSlug);
-  QTest::keyClick(quick->windowHandle(), Qt::Key_Up);
-  QTRY_COMPARE_WITH_TIMEOUT(indicators.at(0)->opacity(), 1.0, 1000);
-  QTRY_COMPARE_WITH_TIMEOUT(indicators.at(1)->opacity(), 0.0, 1000);
+  QTest::keyClick(list, Qt::Key_Up);
+  QTRY_COMPARE_WITH_TIMEOUT(list->currentIndex().row(), 0, 1000);
 
   alg::ProblemDetail detail;
   detail.questionId = QStringLiteral("1");
@@ -377,8 +384,8 @@ TEST(SmoothQmlTest, MainWindowSurvivesFullProblemSelectionSequence) {
   detail.tags = problem.tags;
   detail.translatedContent = QStringLiteral("<p>两数之和</p>");
   detail.examples = {{QStringLiteral("nums = [2,7,11,15]\ntarget = 9"), QStringLiteral("[0,1]")}};
-  detail.codeSnippets = {{QStringLiteral("C++"), QStringLiteral("cpp"),
-                          QStringLiteral("class Solution {};\n")}};
+  detail.codeSnippets = {
+      {QStringLiteral("C++"), QStringLiteral("cpp"), QStringLiteral("class Solution {};\n")}};
   window.detailPanel()->showDetail(detail);
   window.setManualModeBanner(false);
   alg::TestCase testCase;
@@ -390,6 +397,33 @@ TEST(SmoothQmlTest, MainWindowSurvivesFullProblemSelectionSequence) {
   window.testPanel()->setCaseCount(1);
   window.submitPanel()->setHistory({});
   window.setProblemSelected(true);
+  window.setSessionStatus(QStringLiteral("very-long-leetcode-user-name-").repeated(4));
+  saveRequestedScreenshot(window, QStringLiteral("native-main-window"));
+
+  auto* browser =
+      window.detailPanel()->findChild<QTextBrowser*>(QStringLiteral("problemDetailBrowser"));
+  ASSERT_NE(browser, nullptr);
+  saveRequestedScreenshot(window, QStringLiteral("native-detail"));
+  browser->verticalScrollBar()->setValue(browser->verticalScrollBar()->maximum());
+  saveRequestedScreenshot(window, QStringLiteral("native-examples"));
+
+  window.problemsPanel()->setKeyword(QStringLiteral("no-such-problem"));
+  auto* contentStack =
+      window.problemsPanel()->findChild<QStackedWidget*>(QStringLiteral("problemContentStack"));
+  auto* emptyHint =
+      window.problemsPanel()->findChild<QLabel*>(QStringLiteral("problemListEmptyHint"));
+  ASSERT_NE(contentStack, nullptr);
+  ASSERT_NE(emptyHint, nullptr);
+  EXPECT_EQ(window.problemsPanel()->visibleCount(), 0);
+  EXPECT_TRUE(emptyHint->isVisible());
+  saveRequestedScreenshot(window, QStringLiteral("native-empty-filter"));
+  auto* clearButton =
+      window.problemsPanel()->findChild<QPushButton*>(QStringLiteral("emptyProblemFiltersButton"));
+  ASSERT_NE(clearButton, nullptr);
+  QTest::mouseClick(clearButton, Qt::LeftButton);
+  EXPECT_EQ(window.problemsPanel()->visibleCount(), 2);
+  EXPECT_EQ(contentStack->currentIndex(), 0);
+
   for (int i = 0; i < 12; ++i) {
     window.resize(1360 + (i % 2) * 24, 860 + (i % 3) * 12);
     QCoreApplication::processEvents();
@@ -397,68 +431,78 @@ TEST(SmoothQmlTest, MainWindowSurvivesFullProblemSelectionSequence) {
   }
 }
 
-TEST(OutputPanelInteractionTest, RapidTabClicksLeaveOnlyLatestPageVisible) {
-  ScopedAnimationOverride animations(QByteArrayLiteral("1"));
+TEST(OutputPanelInteractionTest, RapidTabChangesShowOnlyLatestNativePage) {
   alg::OutputPanel panel;
   panel.resize(760, 420);
   panel.show();
   ASSERT_TRUE(QTest::qWaitForWindowExposed(&panel));
-  auto* quick = panel.findChild<QQuickWidget*>(QStringLiteral("outputQuick"));
-  ASSERT_NE(quick, nullptr);
-  ASSERT_EQ(quick->status(), QQuickWidget::Ready);
-  QQuickItem* root = quick->rootObject();
-  ASSERT_NE(root, nullptr);
-  auto* bridge = quick->rootContext()->contextProperty(QStringLiteral("outputBridge"))
-                     .value<QObject*>();
-  auto* runPage = root->findChild<QQuickItem*>(QStringLiteral("runPage"));
-  auto* buildPage = root->findChild<QQuickItem*>(QStringLiteral("buildPage"));
-  QTRY_COMPARE_WITH_TIMEOUT(
-      root->findChildren<QQuickItem*>(QStringLiteral("outputTab")).size(), 2, 1000);
-  const auto tabs = root->findChildren<QQuickItem*>(QStringLiteral("outputTab"));
-  ASSERT_NE(bridge, nullptr);
+  auto* tabs = panel.findChild<QTabWidget*>(QStringLiteral("outputTabs"));
+  auto* runPage = panel.findChild<QPlainTextEdit*>(QStringLiteral("runOutputEdit"));
+  auto* buildPage = panel.findChild<QPlainTextEdit*>(QStringLiteral("buildOutputEdit"));
+  ASSERT_NE(tabs, nullptr);
   ASSERT_NE(runPage, nullptr);
   ASSERT_NE(buildPage, nullptr);
-  ASSERT_EQ(tabs.size(), 2);
+  EXPECT_TRUE(panel.findChildren<QQuickWidget*>().isEmpty());
 
   for (int i = 0; i < 30; ++i) {
-    QQuickItem* tab = tabs.at(i % 2);
-    const QPoint center = quick->mapFromGlobal(
-        tab->mapToGlobal(QPointF(tab->width() / 2, tab->height() / 2)).toPoint());
-    QTest::mouseClick(quick, Qt::LeftButton, Qt::NoModifier, center);
-    ASSERT_EQ(bridge->property("currentTab").toInt(), i % 2);
-    EXPECT_EQ(runPage->isVisible(), i % 2 == 0);
-    EXPECT_EQ(buildPage->isVisible(), i % 2 == 1);
+    const int index = i % 2;
+    QTest::mouseClick(tabs->tabBar(), Qt::LeftButton, Qt::NoModifier,
+                      tabs->tabBar()->tabRect(index).center());
+    ASSERT_EQ(tabs->currentIndex(), index);
+    EXPECT_EQ(tabs->currentWidget(), index == 0 ? static_cast<QWidget*>(runPage)
+                                                : static_cast<QWidget*>(buildPage->parentWidget()));
+    EXPECT_EQ(runPage->isVisible(), index == 0);
+    EXPECT_EQ(buildPage->isVisible(), index == 1);
   }
-  QTRY_COMPARE_WITH_TIMEOUT(buildPage->opacity(), 1.0, 1000);
-  QTRY_COMPARE_WITH_TIMEOUT(runPage->opacity(), 0.0, 1000);
-  EXPECT_TRUE(runPage->childItems().isEmpty() || !runPage->isVisible());
 }
 
-TEST(OutputPanelInteractionTest, ReducedAnimationMakesPageChangesImmediate) {
-  ScopedAnimationOverride animations(QByteArrayLiteral("0"));
+TEST(OutputPanelInteractionTest, BuildErrorsAndOutputUseNativeWidgets) {
   alg::OutputPanel panel;
   panel.resize(760, 420);
   panel.show();
   ASSERT_TRUE(QTest::qWaitForWindowExposed(&panel));
-  auto* quick = panel.findChild<QQuickWidget*>(QStringLiteral("outputQuick"));
-  ASSERT_NE(quick, nullptr);
-  auto* theme = quick->rootContext()->contextProperty(QStringLiteral("theme")).value<QObject*>();
-  ASSERT_NE(theme, nullptr);
-  EXPECT_FALSE(theme->property("animationsEnabled").toBool());
-  EXPECT_EQ(theme->property("motionNormal").toInt(), 0);
-  auto* bridge = quick->rootContext()->contextProperty(QStringLiteral("outputBridge"))
-                     .value<QObject*>();
-  ASSERT_NE(bridge, nullptr);
-  ASSERT_TRUE(bridge->setProperty("currentTab", 1));
-  QCoreApplication::processEvents();
-  QQuickItem* root = quick->rootObject();
-  auto* runPage = root->findChild<QQuickItem*>(QStringLiteral("runPage"));
-  auto* buildPage = root->findChild<QQuickItem*>(QStringLiteral("buildPage"));
+  auto* tabs = panel.findChild<QTabWidget*>(QStringLiteral("outputTabs"));
+  auto* runPage = panel.findChild<QPlainTextEdit*>(QStringLiteral("runOutputEdit"));
+  auto* buildPage = panel.findChild<QPlainTextEdit*>(QStringLiteral("buildOutputEdit"));
+  auto* errors = panel.findChild<QListView*>(QStringLiteral("errorList"));
+  ASSERT_NE(tabs, nullptr);
   ASSERT_NE(runPage, nullptr);
   ASSERT_NE(buildPage, nullptr);
-  EXPECT_FALSE(runPage->isVisible());
-  EXPECT_TRUE(buildPage->isVisible());
-  EXPECT_DOUBLE_EQ(buildPage->opacity(), 1.0);
+  ASSERT_NE(errors, nullptr);
+
+  alg::BuildResult build;
+  build.success = false;
+  build.exitCode = 2;
+  build.durationMs = 12.5;
+  build.stderrData = QByteArrayLiteral("solution.cpp:4:2: error: bad token");
+  alg::CompileErrorItem item;
+  item.file = QStringLiteral("solution.cpp");
+  item.line = 4;
+  item.column = 2;
+  item.message = QStringLiteral("bad token");
+  build.errors = {item};
+  panel.showBuildResult(build);
+  EXPECT_EQ(tabs->currentIndex(), 1);
+  EXPECT_TRUE(buildPage->toPlainText().contains(QStringLiteral("bad token")));
+  ASSERT_TRUE(errors->isVisible());
+  ASSERT_EQ(errors->model()->rowCount(), 1);
+
+  QSignalSpy errorSpy(&panel, &alg::OutputPanel::errorClicked);
+  const QModelIndex first = errors->model()->index(0, 0);
+  QTest::mouseClick(errors->viewport(), Qt::LeftButton, Qt::NoModifier,
+                    errors->visualRect(first).center());
+  ASSERT_EQ(errorSpy.count(), 1);
+
+  panel.showRunning(QStringLiteral("单用例"));
+  panel.appendOutput(QStringLiteral("answer = 42\n"));
+  EXPECT_EQ(tabs->currentIndex(), 0);
+  EXPECT_TRUE(runPage->toPlainText().contains(QStringLiteral("answer = 42")));
+
+  alg::BuildResult success;
+  success.success = true;
+  panel.showBuildResult(success);
+  EXPECT_EQ(errors->model()->rowCount(), 0);
+  EXPECT_FALSE(errors->isVisible());
 }
 
 TEST(OutputPanelInteractionTest, TabAndButtonAcceptExampleWithoutOverwritingInput) {
@@ -658,43 +702,30 @@ TEST(ProblemDetailInteractionTest, ExampleActionsKeepInputIndexAndExpectedOutput
 
   alg::ProblemDetail detail;
   detail.frontendId = QStringLiteral("1");
+  detail.title = QStringLiteral("Two Sum");
   detail.titleSlug = QStringLiteral("two-sum");
   detail.examples = {{QStringLiteral("first = 1"), QStringLiteral("[0,1]")},
                      {QStringLiteral("第二组 = 2"), QStringLiteral("[1,2]")}};
-  auto* quick = panel.findChild<QQuickWidget*>(QStringLiteral("problemDetailQuick"));
-  ASSERT_NE(quick, nullptr);
-  QStringList qmlWarnings;
-  QObject::connect(quick->engine(), &QQmlEngine::warnings, &panel,
-                   [&qmlWarnings](const QList<QQmlError>& errors) {
-                     for (const QQmlError& error : errors) qmlWarnings << error.toString();
-                   });
+  auto* model = panel.findChild<alg::ProblemDetailModel*>();
+  auto* browser = panel.findChild<QTextBrowser*>(QStringLiteral("problemDetailBrowser"));
+  auto* title = panel.findChild<QLabel*>(QStringLiteral("detailTitle"));
+  ASSERT_NE(model, nullptr);
+  ASSERT_NE(browser, nullptr);
+  ASSERT_NE(title, nullptr);
+  EXPECT_TRUE(panel.findChildren<QQuickWidget*>().isEmpty());
   panel.showDetail(detail);
   QCoreApplication::processEvents();
 
-  ASSERT_EQ(quick->status(), QQuickWidget::Ready);
-  QQuickItem* root = quick->rootObject();
-  ASSERT_NE(root, nullptr);
-  QObject* model = quick->rootContext()->contextProperty(QStringLiteral("detailModel"))
-                       .value<QObject*>();
-  ASSERT_NE(model, nullptr);
-  EXPECT_TRUE(model->property("hasDetail").toBool());
-  EXPECT_EQ(model->property("examples").toList().size(), 2);
-  QTRY_COMPARE_WITH_TIMEOUT(
-      root->findChildren<QQuickItem*>(QStringLiteral("copyExampleButton")).size(), 2, 2000);
-  EXPECT_TRUE(qmlWarnings.isEmpty()) << qmlWarnings.join(QStringLiteral("\n")).toStdString();
-  EXPECT_EQ(root->findChildren<QQuickItem*>(QStringLiteral("addExampleCaseButton")).size(), 2);
-  const auto fillButtons =
-      root->findChildren<QQuickItem*>(QStringLiteral("fillExampleButton"));
-  ASSERT_EQ(fillButtons.size(), 2);
-  QQuickItem* secondFill = nullptr;
-  for (QQuickItem* button : fillButtons) {
-    EXPECT_TRUE(button->property("enabled").toBool());
-    if (button->property("exampleIndex").toInt() == 1) secondFill = button;
-  }
-  ASSERT_NE(secondFill, nullptr);
+  EXPECT_TRUE(model->hasDetail());
+  EXPECT_EQ(model->examples().size(), 2);
+  EXPECT_EQ(title->text(), QStringLiteral("#1  Two Sum"));
+  EXPECT_TRUE(browser->toPlainText().contains(QStringLiteral("first = 1")));
+  EXPECT_TRUE(browser->toPlainText().contains(QStringLiteral("第二组 = 2")));
+  EXPECT_TRUE(browser->toHtml().contains(QStringLiteral("algoide://fill-example/1")));
+  EXPECT_TRUE(browser->toHtml().contains(QStringLiteral("algoide://add-example-case/1")));
 
   QSignalSpy fillSpy(&panel, &alg::ProblemDetailPanel::exampleFillRequested);
-  ASSERT_TRUE(QMetaObject::invokeMethod(secondFill, "clicked", Qt::DirectConnection));
+  emit browser->anchorClicked(QUrl(QStringLiteral("algoide://fill-example/1")));
   ASSERT_EQ(fillSpy.count(), 1);
   EXPECT_EQ(fillSpy.takeFirst().at(0).toInt(), 1);
 

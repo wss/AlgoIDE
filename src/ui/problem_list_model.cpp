@@ -2,9 +2,44 @@
 
 namespace alg {
 
+namespace {
+
+bool sameTags(const QVector<ProblemTag>& lhs, const QVector<ProblemTag>& rhs) {
+  if (lhs.size() != rhs.size()) return false;
+  for (int i = 0; i < lhs.size(); ++i) {
+    if (lhs.at(i).slug != rhs.at(i).slug || lhs.at(i).name != rhs.at(i).name ||
+        lhs.at(i).translatedName != rhs.at(i).translatedName)
+      return false;
+  }
+  return true;
+}
+
+bool sameExceptStatus(const Problem& lhs, const Problem& rhs) {
+  return lhs.frontendId == rhs.frontendId && lhs.title == rhs.title && lhs.titleCn == rhs.titleCn &&
+         lhs.titleSlug == rhs.titleSlug && lhs.difficulty == rhs.difficulty &&
+         lhs.paidOnly == rhs.paidOnly && sameTags(lhs.tags, rhs.tags);
+}
+
+}  // namespace
+
 ProblemListModel::ProblemListModel(QObject* parent) : QAbstractListModel(parent) {}
 
 void ProblemListModel::setProblems(QVector<Problem> problems) {
+  // V1.9 状态快刷会重新读取整份缓存，但通常只有 status 变化。保留模型映射，
+  // 逐行发 StatusRole，避免 4500+ 行第二次 reset 造成的代理索引与 QML 内存峰值。
+  bool statusOnly = problems_.size() == problems.size();
+  for (int row = 0; statusOnly && row < problems.size(); ++row)
+    statusOnly = sameExceptStatus(problems_.at(row), problems.at(row));
+  if (statusOnly) {
+    for (int row = 0; row < problems.size(); ++row) {
+      if (problems_.at(row).status == problems.at(row).status) continue;
+      problems_[row].status = problems.at(row).status;
+      const QModelIndex changed = index(row, 0);
+      emit dataChanged(changed, changed, {StatusRole});
+    }
+    return;
+  }
+
   beginResetModel();
   problems_ = std::move(problems);
   endResetModel();
@@ -55,10 +90,10 @@ QVariant ProblemListModel::data(const QModelIndex& index, int role) const {
 
 QHash<int, QByteArray> ProblemListModel::roleNames() const {
   return {
-      {TitleSlugRole, "titleSlug"},     {FrontendIdRole, "frontendId"},
-      {TitleRole, "title"},             {DifficultyRole, "difficulty"},
-      {TagsRole, "tags"},               {TranslatedTitleRole, "translatedTitle"},
-      {StatusRole, "status"},           {PaidOnlyRole, "paidOnly"},
+      {TitleSlugRole, "titleSlug"}, {FrontendIdRole, "frontendId"},
+      {TitleRole, "title"},         {DifficultyRole, "difficulty"},
+      {TagsRole, "tags"},           {TranslatedTitleRole, "translatedTitle"},
+      {StatusRole, "status"},       {PaidOnlyRole, "paidOnly"},
       {TagKeysRole, "tagKeys"},
   };
 }

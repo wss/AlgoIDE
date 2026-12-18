@@ -1,6 +1,6 @@
 name: Release
 
-# 打 tag（如 v0.1.0）后打包并创建 GitHub Release。
+# 打 tag（如 v0.1.0）后构建、测试、打包并创建 GitHub Release。
 # CI 默认只出 ZIP（不安装 Qt IFW）。带安装向导的 .exe 请在本机装 Qt IFW 后
 # -DALGOIDE_RELEASE=ON 执行 cmake --build build --target package，再挂到同一 Release。
 on:
@@ -11,6 +11,7 @@ on:
 jobs:
   zip:
     runs-on: windows-latest
+    timeout-minutes: 60
     permissions:
       contents: write
     steps:
@@ -30,9 +31,18 @@ jobs:
         with:
           arch: x64
 
+      - name: Fetch pinned dependencies
+        shell: pwsh
+        run: pwsh -File third_party/fetch-deps.ps1
+
       - name: Configure
         shell: pwsh
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DALGOIDE_BUILD_TESTS=ON -DALGOIDE_RELEASE=ON
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DALGOIDE_BUILD_TESTS=ON `
+            -DALGOIDE_RELEASE=ON
 
       - name: Build
         shell: pwsh

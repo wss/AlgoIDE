@@ -34,8 +34,6 @@ DebugPanel::DebugPanel(QWidget* parent) : QWidget(parent) {
 
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
-  setupQuickView();
-  layout->addWidget(quickView_, 1);
   refreshButtons(DebugState::Idle);
 }
 
@@ -71,6 +69,13 @@ void DebugPanel::setupQuickView() {
   applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
 }
 
+void DebugPanel::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  if (quickView_) return;
+  setupQuickView();
+  static_cast<QVBoxLayout*>(layout())->addWidget(quickView_, 1);
+}
+
 DebugPanel::~DebugPanel() {
   if (quickView_) {
     quickView_->setSource(QUrl());
@@ -78,15 +83,25 @@ DebugPanel::~DebugPanel() {
   }
 }
 
-void DebugPanel::setState(DebugState state) { refreshButtons(state); }
+void DebugPanel::setState(DebugState state) {
+  refreshButtons(state);
+}
 
-void DebugPanel::setStack(const QVector<DebugFrame>& frames) { stackModel_->setFrames(frames); }
+void DebugPanel::setStack(const QVector<DebugFrame>& frames) {
+  stackModel_->setFrames(frames);
+}
 
-void DebugPanel::setLocals(const QVector<DebugVar>& vars) { localsModel_->setVars(vars); }
+void DebugPanel::setLocals(const QVector<DebugVar>& vars) {
+  localsModel_->setVars(vars);
+}
 
-void DebugPanel::setWatches(const QVector<DebugVar>& vars) { watchModel_->setVars(vars); }
+void DebugPanel::setWatches(const QVector<DebugVar>& vars) {
+  watchModel_->setVars(vars);
+}
 
-void DebugPanel::setStatusText(const QString& text) { debugBridge_->setStatusText(text); }
+void DebugPanel::setStatusText(const QString& text) {
+  debugBridge_->setStatusText(text);
+}
 
 void DebugPanel::refreshTheme() {
   applyQmlThemeToQuickWidget(quickView_, qmlTheme_);

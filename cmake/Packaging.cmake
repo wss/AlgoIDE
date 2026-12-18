@@ -23,6 +23,9 @@ endfunction()
 
 include(GNUInstallDirs)
 install(TARGETS algoide RUNTIME DESTINATION . COMPONENT App)
+install(TARGETS algoide_login_browser
+        RUNTIME DESTINATION plugins/login COMPONENT App
+        LIBRARY DESTINATION plugins/login COMPONENT App)
 install(FILES
   "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE"
   "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md"
@@ -30,13 +33,27 @@ install(FILES
 install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/licenses/"
         DESTINATION licenses COMPONENT App)
 
-# 安装期 windeployqt：把 Qt 运行库部署进安装前缀（CPack 打包时同样生效）
+# 安装期 windeployqt：分别扫描主程序与登录插件；WebEngine 运行库统一放安装前缀。
 if(WIN32 AND TARGET Qt6::windeployqt)
   install(CODE "
     execute_process(COMMAND \"$<TARGET_FILE:Qt6::windeployqt>\"
       --no-translations --no-system-d3d-compiler
+      --no-pdf --exclude-plugins qpdf
       --qmldir \"${CMAKE_CURRENT_SOURCE_DIR}/qml\"
-      \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/algoide.exe\")
+      \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/algoide.exe\"
+      RESULT_VARIABLE _algoide_deploy_result)
+    if(NOT _algoide_deploy_result EQUAL 0)
+      message(FATAL_ERROR \"主程序 Qt 运行库部署失败：\${_algoide_deploy_result}\")
+    endif()
+    execute_process(COMMAND \"$<TARGET_FILE:Qt6::windeployqt>\"
+      --no-translations --no-system-d3d-compiler
+      --no-pdf --exclude-plugins qpdf
+      --dir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\"
+      \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/plugins/login/algoide_login_browser.dll\"
+      RESULT_VARIABLE _algoide_login_deploy_result)
+    if(NOT _algoide_login_deploy_result EQUAL 0)
+      message(FATAL_ERROR \"登录插件 WebEngine 运行库部署失败：\${_algoide_login_deploy_result}\")
+    endif()
   " COMPONENT App)
 endif()
 

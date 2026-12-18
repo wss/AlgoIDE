@@ -1,17 +1,17 @@
 #include "ui/output_panel.h"
 
 #include <QComboBox>
+#include <QEvent>
 #include <QFont>
 #include <QHBoxLayout>
 #include <QKeyEvent>
 #include <QLabel>
+#include <QListView>
 #include <QPlainTextEdit>
 #include <QPushButton>
-#include <QQmlContext>
-#include <QQmlEngine>
-#include <QQuickWidget>
 #include <QSignalBlocker>
 #include <QSizePolicy>
+#include <QTabWidget>
 #include <QTextCursor>
 #include <QVBoxLayout>
 
@@ -19,14 +19,33 @@
 #include "core/compiler_service.h"
 #include "core/runner_engine.h"
 #include "ui/error_list_model.h"
-#include "ui/output_panel_bridge.h"
-#include "ui/output_text_model.h"
-#include "ui/qml_theme.h"
-#include "ui/qml_theme_apply.h"
 #include "ui/smooth_widgets.h"
 #include "ui/theme_palette.h"
 
 namespace alg {
+namespace {
+
+void useArrowCursorOnReadOnly(QPlainTextEdit* edit) {
+  edit->setReadOnly(true);
+  edit->setCursorWidth(0);
+  edit->setTextInteractionFlags(Qt::TextSelectableByMouse);
+  edit->setCursor(Qt::ArrowCursor);
+  QWidget* viewport = edit->viewport();
+  viewport->setCursor(Qt::ArrowCursor);
+  struct Filter : QObject {
+    using QObject::QObject;
+    bool eventFilter(QObject* watched, QEvent* event) override {
+      if (event->type() == QEvent::Enter || event->type() == QEvent::CursorChange) {
+        auto* widget = static_cast<QWidget*>(watched);
+        if (widget->cursor().shape() != Qt::ArrowCursor) widget->setCursor(Qt::ArrowCursor);
+      }
+      return false;
+    }
+  };
+  viewport->installEventFilter(new Filter(edit));
+}
+
+}  // namespace
 
 OutputPanel::OutputPanel(QWidget* parent) : QWidget(parent) {
   setMinimumHeight(0);
@@ -34,7 +53,7 @@ OutputPanel::OutputPanel(QWidget* parent) : QWidget(parent) {
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(6, 4, 6, 4);
 
-  auto* inputHeader = new QHBoxLayout();
+  auto* inputHeader = new QHBoxLayout;
   inputHeader->setContentsMargins(0, 0, 0, 0);
   inputHeader->setSpacing(8);
   inputLabel_ = new QLabel(tr("自定义输入 · 当前：批量运行全部用例"), this);
@@ -61,11 +80,11 @@ OutputPanel::OutputPanel(QWidget* parent) : QWidget(parent) {
 
   inputEdit_ = new QPlainTextEdit(this);
   inputEdit_->setObjectName(QStringLiteral("customInputEdit"));
-  inputEdit_->setMinimumHeight(0);  // 允许底栏被竖直分割条压矮
+  inputEdit_->setMinimumHeight(0);
   inputEdit_->setMaximumHeight(200);
   inputEdit_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
   inputEdit_->setFont(QFont(QStringLiteral("Consolas"), 10));
-  inputEdit_->setTabChangesFocus(false);  // 非空时 Tab 仍是普通缩进
+  inputEdit_->setTabChangesFocus(false);
   inputEdit_->installEventFilter(this);
   layout->addWidget(inputEdit_);
 
@@ -81,81 +100,74 @@ OutputPanel::OutputPanel(QWidget* parent) : QWidget(parent) {
   });
   connect(inputEdit_, &QPlainTextEdit::textChanged, this, &OutputPanel::updateExampleUi);
   connect(inputEdit_, &QPlainTextEdit::textChanged, this, &OutputPanel::customInputEdited);
-  updateExampleUi();
 
-  runModel_ = new OutputTextModel(
-      tr("运行结果（退出码 / stdout / stderr）显示在这里"), this);
-  buildModel_ = new OutputTextModel(
-      tr("编译输出（g++ stdout / stderr）显示在这里"), this);
-  errorModel_ = new ErrorListModel(this);
-  outputBridge_ = new OutputPanelBridge(this);
-  qmlTheme_ = new QmlTheme(this);
+  tabs_ = new QTabWidget(this);
+  tabs_->setObjectName(QStringLiteral("outputTabs"));
+  tabs_->setMinimumHeight(0);
+  outputView_ = new QPlainTextEdit(this);
+  outputView_->setObjectName(QStringLiteral("runOutputEdit"));
+  useArrowCursorOnReadOnly(outputView_);
+  outputView_->setMinimumHeight(0);
+  outputView_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+  outputView_->setFont(QFont(QStringLiteral("Consolas"), 10));
+  outputView_->setPlaceholderText(tr("运行结果（退出码 / stdout / stderr）显示在这里"));
+  tabs_->addTab(outputView_, tr("输出"));
 
-  connect(outputBridge_, &OutputPanelBridge::errorActivated, this, [this](int row) {
-    emit errorClicked(errorModel_->errorAt(row));
+  auto* buildPage = new QWidget(this);
+  auto* buildLayout = new QVBoxLayout(buildPage);
+  buildLayout->setContentsMargins(0, 0, 0, 0);
+  buildLayout->setSpacing(2);
+  buildView_ = new QPlainTextEdit(buildPage);
+  buildView_->setObjectName(QStringLiteral("buildOutputEdit"));
+  useArrowCursorOnReadOnly(buildView_);
+  buildView_->setMinimumHeight(0);
+  buildView_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+  buildView_->setFont(QFont(QStringLiteral("Consolas"), 10));
+  buildView_->setPlaceholderText(tr("编译输出（g++ stdout / stderr）显示在这里"));
+  buildLayout->addWidget(buildView_, 1);
+  errorModel_ = new ErrorListModel(buildPage);
+  errorList_ = new QListView(buildPage);
+  errorList_->setObjectName(QStringLiteral("errorList"));
+  errorList_->setModel(errorModel_);
+  errorList_->setMaximumHeight(120);
+  errorList_->setMinimumHeight(0);
+  errorList_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+  errorList_->setFont(QFont(QStringLiteral("Consolas"), 9));
+  errorList_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::hard().name()));
+  errorList_->hide();
+  buildLayout->addWidget(errorList_);
+  tabs_->addTab(buildPage, tr("编译"));
+  layout->addWidget(tabs_, 1);
+
+  connect(errorList_, &QListView::clicked, this, [this](const QModelIndex& index) {
+    emit errorClicked(errorModel_->errorAt(index.row()));
   });
-
-  setupQuickView();
-  layout->addWidget(quickView_, 1);
-}
-
-void OutputPanel::setupQuickView() {
-  quickView_ = new QQuickWidget(this);
-  quickView_->setObjectName(QStringLiteral("outputQuick"));
-  quickView_->setResizeMode(QQuickWidget::SizeRootObjectToView);
-  quickView_->setClearColor(qmlTheme_->bg1());
-  quickView_->setAttribute(Qt::WA_AlwaysStackOnTop, false);
-  quickView_->setFocusPolicy(Qt::ClickFocus);
-
-  QQmlEngine::setObjectOwnership(runModel_, QQmlEngine::CppOwnership);
-  QQmlEngine::setObjectOwnership(buildModel_, QQmlEngine::CppOwnership);
-  QQmlEngine::setObjectOwnership(errorModel_, QQmlEngine::CppOwnership);
-  QQmlEngine::setObjectOwnership(outputBridge_, QQmlEngine::CppOwnership);
-  QQmlEngine::setObjectOwnership(qmlTheme_, QQmlEngine::CppOwnership);
-
-  QQmlContext* ctx = quickView_->rootContext();
-  ctx->setContextProperty(QStringLiteral("runModel"), runModel_);
-  ctx->setContextProperty(QStringLiteral("buildModel"), buildModel_);
-  ctx->setContextProperty(QStringLiteral("errorModel"), errorModel_);
-  ctx->setContextProperty(QStringLiteral("outputBridge"), outputBridge_);
-  ctx->setContextProperty(QStringLiteral("theme"), qmlTheme_);
-
-  quickView_->setSource(QUrl(QStringLiteral("qrc:/qt/qml/AlgoIDE/qml/OutputPane.qml")));
-  if (quickView_->status() == QQuickWidget::Error) {
-    const auto errs = quickView_->errors();
-    QString msg = QStringLiteral("OutputPane.qml load failed");
-    for (const auto& e : errs) msg += QLatin1Char('\n') + e.toString();
-    auto* fallback = new QLabel(msg, quickView_);
-    fallback->setWordWrap(true);
-    fallback->setStyleSheet(QStringLiteral("color:#f85149; padding:8px;"));
-  }
-  applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
+  connect(errorModel_, &QAbstractItemModel::modelReset, this,
+          [this]() { errorList_->setVisible(errorModel_->rowCount() > 0); });
+  updateExampleUi();
 }
 
 void OutputPanel::showCompiling() {
-  outputBridge_->setCurrentTab(1);
-  buildModel_->setText(tr("编译中…\n"));
+  tabs_->setCurrentIndex(1);
+  buildView_->setPlainText(tr("编译中…\n"));
 }
 
 void OutputPanel::showRunning(const QString& modeText) {
-  outputBridge_->setCurrentTab(0);
-  runModel_->setText(modeText.isEmpty() ? tr("运行中…\n")
-                                        : tr("运行中…（%1）\n").arg(modeText));
+  tabs_->setCurrentIndex(0);
+  outputView_->setPlainText(modeText.isEmpty() ? tr("运行中…\n")
+                                               : tr("运行中…（%1）\n").arg(modeText));
 }
 
 void OutputPanel::showBuildResult(const BuildResult& result) {
-  outputBridge_->setCurrentTab(1);
+  tabs_->setCurrentIndex(1);
   if (result.success) {
     QString text = tr("编译成功（耗时 %1 ms）\n").arg(result.durationMs, 0, 'f', 1);
-    // 警告等仍可能出现在 stderr；保留原始输出便于对照
     if (!result.stderrData.trimmed().isEmpty() || !result.stdoutData.trimmed().isEmpty()) {
       text += tr("--- 编译器输出 ---\n");
-      if (!result.stdoutData.trimmed().isEmpty())
-        text += QString::fromUtf8(result.stdoutData);
-      if (!result.stderrData.trimmed().isEmpty())
-        text += QString::fromUtf8(result.stderrData);
+      if (!result.stdoutData.trimmed().isEmpty()) text += QString::fromUtf8(result.stdoutData);
+      if (!result.stderrData.trimmed().isEmpty()) text += QString::fromUtf8(result.stderrData);
     }
-    buildModel_->setText(text);
+    buildView_->setPlainText(text);
     errorModel_->setErrors({});
     return;
   }
@@ -164,7 +176,7 @@ void OutputPanel::showBuildResult(const BuildResult& result) {
                      .arg(result.durationMs, 0, 'f', 1);
   if (!result.error.isEmpty()) text += tr("错误：%1\n").arg(result.error);
   text += tr("--- 编译器输出 ---\n%1").arg(QString::fromUtf8(result.stderrData));
-  buildModel_->setText(text);
+  buildView_->setPlainText(text);
   errorModel_->setErrors(result.errors);
 }
 
@@ -178,18 +190,20 @@ void OutputPanel::showRunResult(const RunResult& result, const QString& modeText
   if (!result.error.isEmpty()) text += tr("错误：%1\n").arg(result.error);
   text += QStringLiteral("--- stdout ---\n%1\n--- stderr ---\n%2")
               .arg(QString::fromUtf8(result.stdoutData), QString::fromUtf8(result.stderrData));
-  runModel_->setText(text);
-  outputBridge_->setCurrentTab(0);
+  outputView_->setPlainText(text);
+  tabs_->setCurrentIndex(0);
 }
 
 void OutputPanel::beginDebugOutput() {
-  outputBridge_->setCurrentTab(0);
-  runModel_->setText(
-      tr("调试已启动（命中断点后可在「调试」页查看变量）\n--- stdout ---\n"));
+  tabs_->setCurrentIndex(0);
+  outputView_->setPlainText(tr("调试已启动（命中断点后可在「调试」页查看变量）\n--- stdout ---\n"));
 }
 
 void OutputPanel::appendOutput(const QString& text) {
-  runModel_->appendText(text);
+  if (text.isEmpty()) return;
+  outputView_->moveCursor(QTextCursor::End);
+  outputView_->insertPlainText(text);
+  outputView_->moveCursor(QTextCursor::End);
 }
 
 QString OutputPanel::customInput() const {
@@ -286,21 +300,18 @@ void OutputPanel::updateExampleUi() {
   exampleCombo_->setEnabled(!examplesLoading_);
   exampleHint_->setVisible(hasExample);
   exampleButton_->setEnabled(hasExample && inputEmpty);
-  exampleButton_->setToolTip(examplesLoading_
-                                 ? tr("当前题示例加载中")
-                                 : (!hasExample
-                                        ? tr("当前题目暂无可用示例")
-                                        : (inputEmpty
-                                               ? tr("填入当前选中的示例（也可按 Tab）")
-                                               : tr("清空当前输入后才能填入示例，已有内容不会被覆盖"))));
+  exampleButton_->setToolTip(
+      examplesLoading_
+          ? tr("当前题示例加载中")
+          : (!hasExample ? tr("当前题目暂无可用示例")
+                         : (inputEmpty ? tr("填入当前选中的示例（也可按 Tab）")
+                                       : tr("清空当前输入后才能填入示例，已有内容不会被覆盖"))));
   clearButton_->setEnabled(!inputEmpty);
 }
 
 void OutputPanel::acceptExampleInput() {
-  // Tab 与鼠标共用同一保护：空白字符也属于用户内容，不擅自覆盖。
   const QString exampleText = currentExampleInput();
-  if (examplesLoading_ || exampleText.trimmed().isEmpty() ||
-      !inputEdit_->toPlainText().isEmpty())
+  if (examplesLoading_ || exampleText.trimmed().isEmpty() || !inputEdit_->toPlainText().isEmpty())
     return;
   inputEdit_->setPlainText(exampleText);
   inputEdit_->moveCursor(QTextCursor::End);
@@ -325,14 +336,7 @@ void OutputPanel::refreshTheme() {
     inputLabel_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text1().name()));
   if (exampleHint_)
     exampleHint_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::text2().name()));
-  applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
-}
-
-OutputPanel::~OutputPanel() {
-  if (quickView_) {
-    quickView_->setSource(QUrl());
-    quickView_ = nullptr;
-  }
+  if (errorList_) errorList_->setStyleSheet(QStringLiteral("color: %1;").arg(theme::hard().name()));
 }
 
 }  // namespace alg

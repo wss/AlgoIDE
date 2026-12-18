@@ -26,8 +26,7 @@ TestPanel::TestPanel(QWidget* parent) : QWidget(parent) {
   caseModel_ = new CaseListModel(this);
   testBridge_ = new TestPanelBridge(this);
   qmlTheme_ = new QmlTheme(this);
-  applySummary(tr("尚未运行"),
-               tr("选择左侧题目后点击“运行全部用例”执行用例比对"));
+  applySummary(tr("尚未运行"), tr("选择左侧题目后点击“运行全部用例”执行用例比对"));
 
   connect(testBridge_, &TestPanelBridge::selectedRowChanged, this, [this]() {
     updateSelectionChrome();
@@ -42,9 +41,8 @@ TestPanel::TestPanel(QWidget* parent) : QWidget(parent) {
   connect(testBridge_, &TestPanelBridge::deleteRequested, this, [this]() {
     const TestCase c = selectedCase();
     if (c.file.isEmpty()) return;
-    const auto ret = QMessageBox::question(
-        this, tr("删除用例"),
-        tr("确定删除 %1 吗？该操作不可恢复。").arg(c.file));
+    const auto ret = QMessageBox::question(this, tr("删除用例"),
+                                           tr("确定删除 %1 吗？该操作不可恢复。").arg(c.file));
     if (ret == QMessageBox::Yes) emit caseDeleteRequested(c.file);
   });
   connect(testBridge_, &TestPanelBridge::toggleRequested, this, [this]() {
@@ -53,8 +51,6 @@ TestPanel::TestPanel(QWidget* parent) : QWidget(parent) {
     emit caseToggleRequested(c.file, !c.enabled);
   });
 
-  setupQuickView();
-  layout->addWidget(quickView_, 1);
   updateSelectionChrome();
 }
 
@@ -85,6 +81,14 @@ void TestPanel::setupQuickView() {
     fallback->setStyleSheet(QStringLiteral("color:#f85149; padding:8px;"));
   }
   applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
+}
+
+void TestPanel::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  // 非首屏标签页按需创建 QML 引擎和渲染资源（AC-08）。
+  if (quickView_) return;
+  setupQuickView();
+  static_cast<QVBoxLayout*>(layout())->addWidget(quickView_, 1);
 }
 
 TestPanel::~TestPanel() {
@@ -168,8 +172,7 @@ void TestPanel::setResults(QVector<TestResult> results) {
     summary += tr(" · 程序超时未结束");
 
   QString tip = tr("通过 %1 / 共 %2 个用例").arg(passed).arg(caseRows);
-  if (emptyExpected > 0)
-    tip += tr("；%1 个用例期望输出为空，可点「编辑」补全").arg(emptyExpected);
+  if (emptyExpected > 0) tip += tr("；%1 个用例期望输出为空，可点「编辑」补全").arg(emptyExpected);
   applySummary(summary, tip);
 
   int selectRow = -1;
@@ -217,7 +220,9 @@ void TestPanel::setCaseCount(int count) {
   updateDetail();
 }
 
-void TestPanel::showProgress(const QString& text) { applySummary(text, text); }
+void TestPanel::showProgress(const QString& text) {
+  applySummary(text, text);
+}
 
 int TestPanel::passedCount() const {
   return caseModel_ ? caseModel_->passedCount() : 0;
@@ -234,11 +239,10 @@ void TestPanel::updateDetail() {
   if (!testBridge_ || !caseModel_) return;
   const int row = testBridge_->selectedRow();
   if (row < 0 || row >= caseModel_->rowCount()) {
-    testBridge_->setDetail(
-        caseModel_->rowCount() == 0
-            ? tr("暂无用例。打开题目载入示例，或点「添加用例」。")
-            : tr("选中左侧用例查看输入 / 期望 / 实际输出"),
-        theme::text1(), {}, {}, {});
+    testBridge_->setDetail(caseModel_->rowCount() == 0
+                               ? tr("暂无用例。打开题目载入示例，或点「添加用例」。")
+                               : tr("选中左侧用例查看输入 / 期望 / 实际输出"),
+                           theme::text1(), {}, {}, {});
     return;
   }
 

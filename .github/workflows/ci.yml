@@ -4,19 +4,31 @@ on:
   push:
     branches: [master, main]
   pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+        with:
+          # 格式检查需要比较本次 push / PR 的实际变更。
+          fetch-depth: 0
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.2'
           arch: win64_msvc2022_64
-          # WebEngine 为附加模块；Quick/Qml/QuickControls2/QuickWidgets 随桌面 kit 默认提供
+          # WebEngine 只进入按需加载的登录插件，但构建和安装冒烟仍需该模块。
           modules: qtwebengine
           tools: tools_ninja
           cache: true
@@ -26,9 +38,18 @@ jobs:
         with:
           arch: x64
 
+      - name: Fetch pinned dependencies
+        shell: pwsh
+        run: pwsh -File third_party/fetch-deps.ps1
+
       - name: Configure
         shell: pwsh
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DALGOIDE_BUILD_TESTS=ON
+        run: |
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
+            -DALGOIDE_BUILD_TESTS=ON `
+            -DALGOIDE_BUNDLE_TOOLCHAIN=OFF
 
       - name: Build
         shell: pwsh
@@ -38,10 +59,68 @@ jobs:
         shell: pwsh
         run: ctest --test-dir build --output-on-failure
 
+      - name: Install and smoke test
+        shell: pwsh
+        run: |
+          $stage = Join-Path $PWD "build/stage"
+          cmake --install build --prefix $stage --component App
+          if ($LASTEXITCODE -ne 0) { throw "安装前缀生成失败" }
+
+          $required = @(
+            "algoide.exe",
+            "plugins/login/algoide_login_browser.dll",
+            "plugins/editor/algoide_editor_cpp_highlight.dll",
+            "plugins/editor/algoide_editor_cpp_completion.dll",
+            "Qt6WebEngineCore.dll",
+            "Qt6WebEngineWidgets.dll",
+            "QtWebEngineProcess.exe"
+          )
+          foreach ($relative in $required) {
+            $path = Join-Path $stage $relative
+            if (-not (Test-Path $path -PathType Leaf)) { throw "安装目录缺少 $relative" }
+          }
+          foreach ($relative in @("Qt6Pdf.dll", "imageformats/qpdf.dll")) {
+            if (Test-Path (Join-Path $stage $relative)) { throw "不应部署 $relative" }
+          }
+
+          $version = (& (Join-Path $stage "algoide.exe") --version | Out-String).Trim()
+          if ($LASTEXITCODE -ne 0 -or -not $version.StartsWith("AlgoIDE ")) {
+            throw "安装目录版本冒烟失败：$version"
+          }
+          Write-Host $version
+
+          $mainDeps = (& dumpbin /DEPENDENTS (Join-Path $stage "algoide.exe") | Out-String)
+          if ($mainDeps -match "Qt6WebEngine") { throw "主程序仍直接依赖 WebEngine" }
+          $loginDeps = (& dumpbin /DEPENDENTS (Join-Path $stage "plugins/login/algoide_login_browser.dll") | Out-String)
+          if ($loginDeps -notmatch "Qt6WebEngineWidgets\.dll" -or
+              $loginDeps -notmatch "Qt6WebEngineCore\.dll") {
+            throw "登录插件缺少预期的 WebEngine 依赖"
+          }
+
       - name: Format check
+        env:
+          EVENT_BEFORE: ${{ github.event.before }}
         shell: pwsh
         run: |
           python -m pip install --quiet clang-format==19.1.0
           $clangFormat = Join-Path (python -c "import sys; print(sys.base_prefix)") "Scripts\clang-format.exe"
-          $files = Get-ChildItem -Path src, tests -Recurse -File -Include *.h, *.cpp | Select-Object -ExpandProperty FullName
+
+          # 仓库既有代码尚未全量格式化，只约束本次变更，避免无关重排和历史债务阻塞 CI。
+          if ($env:GITHUB_EVENT_NAME -eq "pull_request") {
+            $files = git diff --name-only --diff-filter=ACMR "origin/$env:GITHUB_BASE_REF...HEAD" -- src tests
+          } elseif ($env:GITHUB_EVENT_NAME -eq "push" -and $env:EVENT_BEFORE -notmatch "^0+$") {
+            $files = git diff --name-only --diff-filter=ACMR "$env:EVENT_BEFORE...HEAD" -- src tests
+          } else {
+            # 手动运行时检查当前分支最新提交；push 的首个提交没有可比较父提交时跳过。
+            $parent = git rev-parse --verify HEAD~1 2>$null
+            if ($LASTEXITCODE -eq 0) {
+              $files = git diff --name-only --diff-filter=ACMR HEAD~1...HEAD -- src tests
+            }
+          }
+          $files = @($files | Where-Object { $_ -match "\.(h|cpp)$" })
+          if ($files.Count -eq 0) {
+            Write-Host "本次变更没有需要检查的 C++ 文件"
+            exit 0
+          }
           & $clangFormat --dry-run --Werror --style=file $files
+          if ($LASTEXITCODE -ne 0) { throw "clang-format 检查失败" }

@@ -4,6 +4,7 @@
 #include <QApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLabel>
 #include <QMenuBar>
 #include <QSignalSpy>
 #include <QSplitter>
@@ -168,6 +169,36 @@ TEST_F(MainWindowTest, ProblemLoginAndBusyControlRunActions) {
   EXPECT_TRUE(window_->editor()->isReadOnly());
 }
 
+TEST_F(MainWindowTest, NativeStatusBarReflectsSessionBusyToolchainAndNetwork) {
+  auto* ready = window_->findChild<QLabel*>(QStringLiteral("statusReady"));
+  auto* session = window_->findChild<QLabel*>(QStringLiteral("statusSession"));
+  auto* toolchain = window_->findChild<QLabel*>(QStringLiteral("statusToolchain"));
+  auto* network = window_->findChild<QLabel*>(QStringLiteral("statusNetwork"));
+  ASSERT_NE(ready, nullptr);
+  ASSERT_NE(session, nullptr);
+  ASSERT_NE(toolchain, nullptr);
+  ASSERT_NE(network, nullptr);
+
+  window_->setStatusBusy(true);
+  EXPECT_TRUE(ready->text().contains(QStringLiteral("忙碌")));
+  window_->setSessionStatus(QStringLiteral("tester"));
+  EXPECT_TRUE(session->text().contains(QStringLiteral("tester")));
+  window_->setToolchainName(QStringLiteral("MinGW-w64 g++ 15.1.0"));
+  EXPECT_EQ(toolchain->text(), QStringLiteral("MinGW-w64 g++ 15.1.0"));
+  window_->setNetworkStatus(QStringLiteral("网络：不可用"));
+  EXPECT_TRUE(network->isVisible());
+  window_->setNetworkStatus(QString());
+  EXPECT_FALSE(network->isVisible());
+  window_->setStatusBusy(false);
+  EXPECT_TRUE(ready->text().contains(QStringLiteral("就绪")));
+
+  const QString longUser = QStringLiteral("very-long-leetcode-user-name-").repeated(4);
+  window_->setSessionStatus(longUser);
+  EXPECT_LE(session->maximumWidth(), 220);
+  EXPECT_LE(session->fontMetrics().horizontalAdvance(session->text()), 200);
+  EXPECT_TRUE(session->toolTip().contains(longUser));
+}
+
 TEST_F(MainWindowTest, DebugAvailabilityAndStateControlActions) {
   QAction* debug = action(*window_, QStringLiteral("debugAction"));
   QAction* stop = action(*window_, QStringLiteral("debugStopAction"));
@@ -185,8 +216,8 @@ TEST_F(MainWindowTest, DebugAvailabilityAndStateControlActions) {
 
   window_->setDebugAvailable(true);
   EXPECT_TRUE(debug->isEnabled());
-  for (const alg::DebugState state : {alg::DebugState::Starting, alg::DebugState::Running,
-                                      alg::DebugState::Stopped}) {
+  for (const alg::DebugState state :
+       {alg::DebugState::Starting, alg::DebugState::Running, alg::DebugState::Stopped}) {
     window_->setDebugState(state);
     EXPECT_TRUE(stop->isEnabled());
     const bool stopped = state == alg::DebugState::Stopped;
@@ -209,8 +240,9 @@ TEST_F(MainWindowTest, MenuBarKeepsAllEntryPointsVisible) {
   QTRY_VERIFY_WITH_TIMEOUT(bar->isVisible(), 1000);
   QTRY_VERIFY_WITH_TIMEOUT(bar->height() > 0, 1000);
   EXPECT_GE(bar->actions().size(), 5);
-  for (const QString& title : {QStringLiteral("编辑"), QStringLiteral("运行"), QStringLiteral("视图"),
-                               QStringLiteral("工具"), QStringLiteral("帮助")}) {
+  for (const QString& title :
+       {QStringLiteral("编辑"), QStringLiteral("运行"), QStringLiteral("视图"),
+        QStringLiteral("工具"), QStringLiteral("帮助")}) {
     bool found = false;
     for (QAction* entry : bar->actions()) {
       if (entry->text().contains(title)) {
@@ -296,7 +328,6 @@ TEST(QmlThemeTest, SolidColorsFollowBothPalettes) {
 }
 
 }  // namespace
-
 
 TEST(MainWindowDestructionTest, TimerContextsDisconnectBeforeEditorAndWindowDestruction) {
   alg::editor::PluginManager plugins;

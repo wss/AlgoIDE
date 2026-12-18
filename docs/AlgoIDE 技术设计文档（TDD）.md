@@ -1,7 +1,7 @@
 # AlgoIDE 技术设计文档（TDD）
 
-**文档版本：** V1.24（草案）
-**关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.16（正式版）
+**文档版本：** V1.26（草案）
+**关联文档：** 《AlgoIDE 产品需求文档（PRD）》V1.18（正式版）
 **设计范围：** V0.1 MVP（Windows 原生算法练习 IDE）  
 **文档状态：** 待评审（已回填评审讨论结论）
 
@@ -9,6 +9,8 @@
 
 | 版本 | 日期 | 修订说明 |
 |---|---|---|
+| V1.26 | 2026-12-18 | RC-6 首帧原生渲染与 AC-08 收口：`ProblemsPanel`、`ProblemDetailPanel`、`OutputPanel`、`StatusBar` 改为原生 Widgets，首帧不再实例化 `QQuickWidget`；Test／Submit／Log／Debug／About／Settings 仍在首次显示时加载 QML，既有 Model／Service 契约不变。补齐原生题库筛选、键盘选题、详情示例链接、输出页与错误定位、空状态、长用户名省略及截图回归。Debug／Release 各 347 项／59 套件，均 341 通过、6 个既有工具链条件测试跳过（45.46／37.12 秒），安装版本、插件、PDF 排除和依赖断言通过。AC-08 原口径五轮为 753～945 ms、136.1～141.3 MB，均正常退出且未加载 WebEngine；记录一次未复现的关闭超时。 |
+| V1.25 | 2026-12-18 | RC-5 登录浏览器与性能收口：`LoginBrowserFactory` Qt 插件首次登录时经 `QPluginLoader` 加载，主程序不再直接依赖 WebEngine；`ProblemCache::updateStatuses()` 仅写实际变化行，无新题且无状态变化时不重发整表，列表仅发 `StatusRole` 增量通知，状态 watcher 取结果后释放。Test／Submit／Log／Debug 隐藏面板首次 `showEvent()` 才创建 `QQuickWidget`，主程序与安装期部署均排除 PDF。GitHub CI 补齐固定依赖、安装断言和变更文件格式门禁，Release tag 工作流同步构建基线；本机等效命令及 YAML 已验证，未声称云端运行。Debug／Release 各 346 项／58 套件全部通过（62.01／52.25 秒），最终安装目录版本、插件、运行库、PDF 排除及 `dumpbin` 依赖断言通过。AC-08 五轮为 241.4～242.5MB、943～1026ms，启动达标、内存未达标，后续保留首帧 QML／图形渲染架构优化。 |
 | V1.24 | 2026-12-18 | 交互与便携运行收口：QML 统一 90/160ms 低干扰动画、0.985 按压反馈及减少动画降级；修复原生菜单标题注册顺序。`ProcessEngine` 与 GDB 子进程按当前工具链前置 `bin`，不改变父进程或系统 PATH，解决无外部 MinGW 时用户程序／被调试程序 `0xc0000135`。Debug 与 Release 各 343 项／58 套件通过；WebEngine 视图与 Profile 虽惰性创建，静态链接 DLL 仍在启动加载，AC-08 内存目标未达成。最终 ZIP（294.29MiB）与 IFW（231.38MiB）均完成审计、隔离安装／解压和包内编译、运行、GDB、插件及 GUI 冒烟。 |
 | V1.23 | 2026-12-17 | 题面示例与自定义输入闭环：输出区支持多示例切换、清空和实际运行模式提示；题面示例支持复制、按索引填入及添加为自定义用例；新增 `custom_input.txt` 按题原样保存草稿，切题／自动保存／关闭落盘。修复缓存同步详情被后执行加载态覆盖的问题，网络失败与会员阻断可退出加载态。新增工作区、输入区和题面动作测试，7 项聚焦测试通过，完整 CTest 1/1 通过（62.42 秒）；真实应用选题／滚动检查显示正常并以 0 退出。 |
 | V1.22 | 2026-12-17 | 自定义输入示例快捷填入：`detailReady` 同步到 `OutputPanel::setProblemExample`，优先取第一组结构化示例并以 `sampleTestCase` 兜底；选题开始先撤下旧示例但保留用户输入。输入完全为空时可通过无修饰键 Tab 或「使用示例」按钮填入，非空（含空白字符）不覆盖；无示例时隐藏提示并禁用按钮。新增 Tab/按钮、多个示例、切题与无示例交互测试，聚焦测试及完整 CTest 通过。 |
@@ -130,7 +132,9 @@ V0.1 范围：
 | 日志 | spdlog | 滚动文件日志 |
 | 单元测试 | GoogleTest + Qt Test | |
 | 打包 | Qt IFW（安装包，需 binarycreator）/ 便携版 Zip | 无 IFW 时仅 ZIP；不维护 NSIS 作为主通道 |
-| CI | GitHub Actions（windows-latest） | 构建、测试、打包 |
+| CI | GitHub Actions（windows-latest） | MSVC 2022 + Qt 6.8.2；固定源码依赖、Release 构建／测试、安装冒烟、变更 C++ 文件格式检查；`v*` tag 打包并创建 Release |
+
+CI 安装冒烟检查 `algoide.exe --version`、登录／编辑器插件、WebEngine 运行文件、PDF 排除及 `dumpbin /DEPENDENTS`：主程序不得直接依赖 WebEngine，登录插件必须依赖 `Qt6WebEngineWidgets.dll`／`Qt6WebEngineCore.dll`。格式门禁只比较本次 push／PR 的 `.h`／`.cpp`，不因仓库历史格式债务进行全量重排。CI 使用 `ALGOIDE_BUNDLE_TOOLCHAIN=OFF`；正式发布仍须按既定发版要求固定 `ALGOIDE_MINGW_ROOT`，不得把自动探测结果当成可复现工具链基线。
 
 ---
 
@@ -181,7 +185,8 @@ algoide_tests    # 单元/集成测试
 - WebEngine 视图按需创建 / 用后销毁（登录内存优化）：启动 restore 校验走 QNAM，
   恢复成功则不创建 WebEngine 视图、Profile 或渲染进程；仅在实际打开登录页时惰性创建，
   登录成功 / 登出 / 会话失效即整体销毁视图与 Profile（详见 6.1.2）。
-  当前应用静态链接 WebEngine，相关 DLL 仍在启动时加载，不能把“无渲染进程”表述为“零 WebEngine 内存占用”；
+  登录浏览器已拆分为独立 Qt 插件，主程序不直接依赖 WebEngine；仅首次打开登录页时经
+  `QPluginLoader` 加载相关 DLL 并创建视图、Profile 和渲染进程，首帧可通过进程模块列表验证未加载 WebEngine；
 - 不保存明文密码，不做账号密码登录。
 
 V0.1 登录方式（V1.2 决策，取代旧"本地桥页面 + 粘贴"双通道，见 PRD ADR-02 修订）：
@@ -248,9 +253,10 @@ signals:
 
 ### 6.1.2 WebEngine 登录链路（主通道实现细节）
 
-链路：`LoginWidget（内嵌 QWebEngineView 登录页）→ QWebEngineCookieStore Cookie 事件 →
+链路：`LoginWidget → LeetCodeSessionManager::webContainer() → QPluginLoader 首次加载 LoginBrowserFactory 插件 →
+插件内 QWebEngineView / QWebEngineCookieStore → LoginBrowserSink Cookie 事件 →
 LeetCodeSessionManager 维护 QList<LeetCodeCookie> → LeetCodeClient::applyCookies() 注入独立 QNAM →
-GraphQL userStatus 认证请求 → 状态机迁移 → persist() 落库 → teardownWebEngine() 销毁渲染进程`
+GraphQL userStatus 认证请求 → 状态机迁移 → persist() 落库 → teardownWebEngine() 销毁浏览器实例及渲染进程`
 
 Windows 图形初始化（V1.18）：应用不再显式设置 `Qt::AA_ShareOpenGLContexts`。本机最小
 `QApplication + QWebEngineView` 程序在强制共享 OpenGL 上下文时发生初始化崩溃，移除该设置后可
@@ -259,14 +265,13 @@ QML 仍按既有渲染路径工作，不切换软件渲染或 `offscreen` 平台
 
 职责边界：
 
+- `login_browser.h` 定义不依赖 WebEngine 的 `LoginBrowser`／`LoginBrowserFactory`／`LoginBrowserSink` 边界；主程序链接该接口，`login_browser_plugin.h/.cpp` 单独构建为 `plugins/login/algoide_login_browser.dll`，只有该插件链接 WebEngineWidgets；
 - `QWebEngineView` 只展示 LeetCode 网页并让用户完成登录（程序不接触密码 / 验证码 / 第三方凭据）；
-- `QWebEngineProfile` 负责浏览器会话环境，生命周期归 `LeetCodeSessionManager`，**按需惰性创建**：
-  启动 restore 校验走 QNAM，无需登录页时不创建 WebEngine 视图、Profile 或渲染进程；
-  登录成功 / 登出 / 会话失效即整体销毁（`teardownWebEngine`：视图 → 容器 → Profile 顺序），
-  下次登录重建全新 Profile。使用 OffTheRecord Profile（`NoPersistentCookies`），Cookie 只存内存，
-  且已由 CookieStore 事件同步到内存 `cookies_` 并注入 QNAM Jar——WebEngine 销毁不影响已登录会话；
+- `QWebEngineProfile` 与视图的生命周期归插件内 `WebEngineLoginBrowser`。启动 restore 校验走 QNAM，首次 `webContainer()` 才经 `QPluginLoader` 加载插件并创建浏览器；加载失败返回空容器并保留可诊断错误；
+- 登录成功 / 登出 / 会话失效即销毁浏览器实例（视图 → 容器 → Profile），下次登录重建全新 Profile。`QPluginLoader` 在会话管理器存续期间保留，不承诺已加载插件库被操作系统卸载；使用 OffTheRecord Profile（`NoPersistentCookies`），Cookie 只存内存，
+  且已由 CookieStore 事件经 `LoginBrowserSink` 同步到内存 `cookies_` 并注入 QNAM Jar——浏览器实例销毁不影响已登录会话；
   Application 在 connectRequested / retryRequested 接线中才挂载视图容器（attachWebView 幂等）；
-- `QWebEngineCookieStore` 只负责产出 Cookie 事件；
+- `QWebEngineCookieStore` 只负责产出 Cookie 事件，插件不读写会话存储、不参与登录状态机；
 - `LeetCodeCookie` 是唯一跨层数据结构：`name/value/domain/path/secure/httpOnly/hostOnly/expires`，
   按 domain/path/secure/expires 筛选（RFC 6265 语义简化版）；`cookieHeader()` 按请求 URL
   筛选并拼接 "k=v; k2=v2" 供 NetworkClient 注入；
@@ -417,6 +422,7 @@ status_code 常见映射（实测复核）：10 = Accepted，11 = Wrong Answer�
   - 本地已有题目：立刻展示缓存；后台 `GET /api/problems/all/` 更新 `status`，按 `titleSlug` 集合差分 upsert 新题（REST 摘要入库后按 slug 拉 `questionTitle` 补中文标题/标签）；
   - 全量 GraphQL `problemsetQuestionList` 分页仅在缓存为空，或新题超过 300 道，或手动刷新且状态快照失败、缓存已过期时执行；
   - 登录成功 / 启动 restore 走同一条快路径，不再为刷 ✅ 全量翻页；
+  - 状态差分（V1.25）：`updateStatuses()` 先读缓存中现有 `id/status`，SQL NULL 与空串等价，只写已存在且状态变化的题；无变化不启动事务，重复题号只写最终状态。无新题且更新数为 0 时 `ProblemService` 不重发整表，状态 watcher 取结果后立即置空并 `deleteLater()`；`ProblemListModel` 仅对状态变化行发 `dataChanged(..., {StatusRole})`，不做全量 reset。
 - 示例用例随免费题详情写入 `examples_json`，供 `TestDriverGenerator` 使用。
 - 会员内容边界（V1.16 / ADR-12）：
   - `problem_cache` 增加 `paid_only INTEGER NOT NULL DEFAULT 0`，旧数据库启动时经 `ALTER TABLE` 补列；列表摘要保留该标记，供 VIP 标识和服务阻断使用；
@@ -805,8 +811,10 @@ src/providers/leetcode/
   leetcode_cookie.h/.cpp     # 结构化 Cookie：筛选 + 日志脱敏 + 序列化 + cookieHeader
   leetcode_client.h/.cpp     # QNAM 认证客户端（userStatus，错误分类）
   leetcode_session_types.h   # LoginState / AuthResult
-  leetcode_session_manager.h/.cpp  # WebEngine 登录会话管理器（Profile/CookieStore/状态机/持久化）
+  leetcode_session_manager.h/.cpp  # Cookie/状态机/持久化；QPluginLoader 按需加载登录浏览器
   leetcode_session_store.h/.cpp    # 会话加密持久化（JSON → DPAPI → session 表）
+  login_browser.h                 # LoginBrowser/Factory/Sink 接口（不依赖 WebEngine）
+  login_browser_plugin.h/.cpp      # plugins/login 动态库：WebEngine 视图、Profile、CookieStore
 src/ui/
   main_window.h/.cpp  problems_panel.h/.cpp  problem_detail_panel.h/.cpp
   error_banner.h/.cpp  login_widget.h/.cpp
@@ -914,11 +922,12 @@ src/ui/
 | MainWindow | ui/main_window | UI | 主窗口布局、动作与面板协调 | layoutState()/restoreLayoutState()/setPanelVisible()；信号 layoutChanged/layoutSaveRequested | 无核心服务，经 Application 接线 | main 持有 |
 | ProblemListModel | ui/problem_list_model | UI | 题目列表数据源（Model） | setProblems()/reset(); 角色 ProblemId/Difficulty/Title/Tags/PaidOnly | ProblemService（数据） | ProblemsPanel 持有 |
 | ProblemFilterModel | ui/problem_filter_model | UI | 题号/中英文标题/slug 搜索与难度/标签过滤（Proxy） | setKeyword()/setDifficulty()/setTags()；`TagKeysRole` 匹配标签多语言键 | ProblemListModel | ProblemsPanel 持有 |
-| ProblemListBridge | ui/problem_list_bridge | UI/QML 桥接 | 题库选择、筛选状态、标签列表与刷新 | select()/clearFilters()/setAvailableTags()；Q_PROPERTY 与编辑信号 | ProblemFilterModel（经 ProblemsPanel） | ProblemsPanel 持有 |
-| QmlTheme | ui/qml_theme | UI/QML 桥接 | 向 QML 暴露主题色及修订号 | refresh()/changed；含 `solid` / `solidInk` | theme 调色板 | Application 持有 |
-| ProblemItemDelegate | ui/problem_item_delegate | UI | 题号/难度色块/标题绘制（Delegate） | paint()/sizeHint() | 无 | ProblemsPanel 持有 |
-| ErrorListModel | ui/error_list_model | UI | 编译错误列表（M2）；P2a 起 `roleNames()` 供 QML | setErrors() | CompilerService | OutputPanel 持有 |
-| OutputTextModel | ui/output_text_model | UI | 运行/编译只读文本（P2a） | setText()/appendText() | OutputPanel | OutputPanel 持有 |
+| ProblemListBridge | ui/problem_list_bridge | 旧 QML 兼容桥接 | 旧题库 QML 桥接类型；RC-6 首帧不实例化 | select()/clearFilters()/setAvailableTags()；Q_PROPERTY 与编辑信号 | ProblemFilterModel（旧路径） | 兼容保留，不由 ProblemsPanel 创建 |
+| QmlTheme | ui/qml_theme | UI/QML 桥接 | 向按需 QML 面板暴露主题色及修订号 | refresh()/changed；含 `solid` / `solidInk` | theme 调色板 | Application 持有 |
+| ProblemItemDelegate | ui/problem_item_delegate | UI | 原生题号/状态/难度/标题绘制（Delegate） | paint()/sizeHint() | 无 | ProblemsPanel 持有 |
+| ProblemDetailModel | ui/problem_detail_model | UI | 题面 HTML、示例及安全链接数据 | setDetail()/clear()/exampleAt() | ProblemDetail | ProblemDetailPanel 持有 |
+| ErrorListModel | ui/error_list_model | UI | 原生编译错误列表 | setErrors() | CompilerService | OutputPanel 持有 |
+| OutputTextModel | ui/output_text_model | 旧 QML 兼容模型 | 旧 QML 输出文本模型；RC-6 原生输出页不实例化 | setText()/appendText() | 旧 OutputPanel 路径 | 兼容保留 |
 | LogLineModel | ui/log_line_model | UI | 日志行列表（P2a）；等级整行着色：INFO 绿、WARNING 黄、ERROR/CRITICAL 红、DEBUG/TRACE 灰，主题切换经 `refreshTheme()` 刷新 | appendLines()/clear()/colorForLine() | LogPanel | LogPanel 持有 |
 | TestResultListModel | ui/test_result_list_model | UI | 测试结果列表（M2） | setResults() | TestEngine | TestPanel 持有 |
 | SubmissionService | core/submission_service | 核心服务 | 提交状态机 + 判题轮询 + submission 表读写（6.9） | submit()/resubmit()/loadHistory()；信号 stateChanged/resultReady/errorOccurred | IProblemProvider、SqliteStore | Application 持有 |
@@ -928,7 +937,8 @@ src/ui/
 | CaseEditDialog | ui/case_edit_dialog | UI | 用例编辑对话框（输入/期望输出） | setCase()/resultCase() | 无 | TestPanel 临时创建 |
 | LeetCodeCookie | providers/leetcode/leetcode_cookie | Provider | 结构化 Cookie：筛选/脱敏/序列化/请求头 | cookiesForUrl()/redactedDescription()/serializeCookies()/cookieHeader() | 无（静态） | 无状态 |
 | LeetCodeClient | providers/leetcode/leetcode_client | Provider | QNAM 认证客户端（userStatus） | validateSession()；信号 validationFinished | QNAM、ApiSpec | Application 持有 |
-| LeetCodeSessionManager | providers/leetcode/leetcode_session_manager | Provider | WebEngine 登录会话（Profile/Cookie/状态机/持久化入口） | startLogin()/logout()/refreshSession()/restore()/handleSessionExpired()；信号 stateChanged/loginSucceeded/loginFailed/sessionExpired/networkError/userInfoChanged | LeetCodeClient、LeetCodeSessionStore | Application 持有 |
+| LeetCodeSessionManager | providers/leetcode/leetcode_session_manager | Provider | Cookie／状态机／持久化入口，按需加载登录浏览器 | webContainer()/startLogin()/logout()/refreshSession()/restore()/handleSessionExpired()；信号 stateChanged/loginSucceeded/loginFailed/sessionExpired/networkError/userInfoChanged | LeetCodeClient、LeetCodeSessionStore、LoginBrowserFactory | Application 持有 |
+| LoginBrowserPlugin | providers/leetcode/login_browser_plugin | 登录插件 | 隔离 WebEngine 视图、Profile、CookieStore；经 Sink 回传 Cookie | LoginBrowserFactory::create()；LoginBrowser::load()/clearCookies()/container() | WebEngineWidgets、LoginBrowserSink | LeetCodeSessionManager 经 QPluginLoader 持有 |
 | LeetCodeSessionStore | providers/leetcode/leetcode_session_store | Provider | 会话加密持久化 | save()/load()/clear() | SecureStorage、SqliteStore | LeetCodeSessionManager 持有 |
 | PluginManager | plugins/plugin_manager | UI 插件层 | 编辑器插件扫描/加载/能力查询 | addSearchPath()/loadAll()/highlightProviders()/completionProviders()/loadErrors() | 无（QPluginLoader） | Application 持有（生命周期长于编辑器） |
 | CppHighlighter | plugins/builtin/cpp_highlighter | 插件核心 | C++ 语法高亮（QSyntaxHighlighter 子类） | reloadColors()/highlightBlock() | 无（theme 调色板） | 编辑器持有（插件创建） |
@@ -942,13 +952,17 @@ src/ui/
 
 UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / OutputPanel / TestPanel / LoginWidget / ToolchainOverlay / ErrorBanner / StatusBar）：生命周期归 MainWindow，依赖按 6.12.3 连接，不直接构造核心服务。
 
+首帧原生渲染（V1.26）：`ProblemsPanel` 以原生搜索／筛选控件、`QListView` 和 Delegate 展示题库，`ProblemDetailPanel` 使用原生富文本视图渲染题面及示例链接，`OutputPanel` 使用原生输入区、Tab 和错误列表，`StatusBar` 使用原生标签并对长用户名省略。首帧不创建这些区域的 `QQuickWidget`；旧 QML 资源仅作兼容保留，不能据此描述为运行时仍加载首帧 QML。
+
+隐藏底栏按需渲染（V1.25）：`TestPanel`、`SubmitPanel`、`LogPanel`、`DebugPanel` 的模型、桥接对象与业务信号仍在启动时建立，避免延迟业务初始化；对应 `QQuickWidget`、QML 场景与图形渲染资源只在面板首次 `showEvent()` 时创建。首次显示前的数据继续保存在 C++ 模型中，创建视图后再绑定，不以跳过业务状态更新换取内存下降。
+
 ## 6.12.3 信号 / 槽连接表
 
 | 信号 | 连接位置 | 接收槽 / 接收方 |
 |---|---|---|
 | ProblemsPanel::problemSelected(titleSlug) | Application | ProblemService::openProblem |
 | ProblemService::listReady(ProblemListPage) | ProblemsPanel 内部 | ProblemListModel::setProblems |
-| ProblemListModel::dataChanged / layoutChanged | QSortFilterProxyModel 自动 | ProblemFilterModel → QML ListView（经 QQuickWidget） |
+| ProblemListModel::dataChanged / layoutChanged | QSortFilterProxyModel 自动 | ProblemFilterModel → 原生 QListView／ProblemItemDelegate |
 | ProblemsPanel::filterChanged(关键词/难度/标签) | ProblemsPanel 内部 | ProblemFilterModel::setKeyword/setDifficulty/setTags |
 | ProblemService::detailReady(ProblemDetail) | Application | ProblemDetailPanel::showDetail |
 | ProblemService::detailReady(ProblemDetail) | Application | OutputPanel::setProblemExample（V1.23 当前题完整示例列表） |
@@ -991,7 +1005,7 @@ UI 类（MainWindow / ProblemsPanel / ProblemDetailPanel / CodeEditorView / Outp
 | 视图菜单 深色/浅色主题 | MainWindow 内部 | theme::applyApplicationTheme + CodeEditorView::refreshTheme（高亮/行号/补全配色联动） |
 | MainWindow::layoutChanged | Application | 400 ms 单次 QTimer 去抖 → SettingsService::setUiLayoutState |
 | MainWindow::layoutSaveRequested（closeEvent） | Application | 停止布局去抖并同步保存布局；另同步保存编辑器与当前题输入草稿（V1.23） |
-| ProblemListBridge::keywordEdited / difficultyEdited / tagEdited | ProblemsPanel 内部 | ProblemFilterModel 搜索/难度/标签筛选；`clearFilters()` 统一清空 |
+| ProblemsPanel 原生搜索框 / 难度与标签下拉框 | ProblemsPanel 内部 | ProblemFilterModel 搜索/难度/标签筛选；清空按钮统一复位 |
 
 ## 6.12.4 依赖注入约定
 

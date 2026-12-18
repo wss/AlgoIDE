@@ -34,11 +34,8 @@ LogPanel::LogPanel(QWidget* parent) : QWidget(parent) {
     if (logBridge_->follow()) readNewLines();
   });
 
-  setupQuickView();
-
   auto* layout = new QVBoxLayout(this);
   layout->setContentsMargins(0, 0, 0, 0);
-  layout->addWidget(quickView_, 1);
 
   pollTimer_ = new QTimer(this);
   pollTimer_->setInterval(500);
@@ -78,8 +75,7 @@ void LogPanel::setupQuickView() {
 }
 
 void LogPanel::appendSystemInfo(const QStringList& lines) {
-  const QString ts =
-      QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
+  const QString ts = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH:mm:ss"));
   QStringList formatted;
   formatted.reserve(lines.size());
   for (const QString& line : lines)
@@ -118,6 +114,13 @@ void LogPanel::jumpToFileEnd() {
 void LogPanel::refreshTheme() {
   applyQmlThemeToQuickWidget(quickView_, qmlTheme_);
   if (logModel_) logModel_->refreshTheme();
+}
+
+void LogPanel::showEvent(QShowEvent* event) {
+  QWidget::showEvent(event);
+  if (quickView_) return;
+  setupQuickView();
+  static_cast<QVBoxLayout*>(layout())->addWidget(quickView_, 1);
 }
 
 LogPanel::~LogPanel() {

@@ -150,15 +150,15 @@ TEST(ProblemCacheTest, V1ExamplesJsonForcesRefreshOnce) {
   EXPECT_TRUE(cache.isDetailFresh("two-sum"));
 
   // M2 旧数据：v1 格式（纯输入字符串数组，无期望输出）→ 视为过期，触发重拉回填（AC-05）
-  ASSERT_TRUE(store.exec(
-      QStringLiteral("UPDATE problem_cache SET examples_json='[\"nums = 9\"]'"
-                     " WHERE title_slug='two-sum'")));
+  ASSERT_TRUE(
+      store.exec(QStringLiteral("UPDATE problem_cache SET examples_json='[\"nums = 9\"]'"
+                                " WHERE title_slug='two-sum'")));
   EXPECT_FALSE(cache.isDetailFresh("two-sum"));
 
   // v2 格式（对象数组）即使输出为空也视为已迁移，避免每次打开都刷新
-  ASSERT_TRUE(store.exec(
-      QStringLiteral("UPDATE problem_cache SET examples_json='[{\"input\":\"nums = 9\","
-                     "\"output\":\"\"}]' WHERE title_slug='two-sum'")));
+  ASSERT_TRUE(
+      store.exec(QStringLiteral("UPDATE problem_cache SET examples_json='[{\"input\":\"nums = 9\","
+                                "\"output\":\"\"}]' WHERE title_slug='two-sum'")));
   EXPECT_TRUE(cache.isDetailFresh("two-sum"));
 }
 
@@ -256,9 +256,8 @@ TEST(ProblemCacheTest, ListFreshnessRespectsConfiguredMinutes) {
   EXPECT_TRUE(cache.isListFresh());
 
   // 将列表刷新时间改为 25 分钟前（默认 24h 间隔仍新鲜）。
-  const QString recent = QDateTime::currentDateTimeUtc()
-                             .addSecs(-25 * 60)
-                             .toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
+  const QString recent = QDateTime::currentDateTimeUtc().addSecs(-25 * 60).toString(
+      QStringLiteral("yyyy-MM-ddTHH:mm:ss.zzzZ"));
   ASSERT_TRUE(store.exec(QStringLiteral("UPDATE settings SET value='%1' "
                                         "WHERE key='problem_list_fetched_at_v2'")
                              .arg(recent)));
@@ -281,17 +280,21 @@ TEST(ProblemCacheTest, UpdateStatusesBatchUpdatesOnlyStatusColumn) {
   Problem b = makeProblem("2", "add-two-numbers");
   ASSERT_TRUE(cache.putList({a, b}));
 
-  // V1.9 状态快刷：批量 UPDATE，仅 status 列变化，其余字段保持
-  const int updated = cache.updateStatuses(
-      {{QStringLiteral("1"), QStringLiteral("AC")},
-       {QStringLiteral("2"), QStringLiteral("TRIED")}});
-  EXPECT_EQ(updated, 2);
+  // V1.9 状态快刷：批量 UPDATE，仅 status 列变化，其余字段保持。
+  // 题 1 已是 AC，只有题 2 需要真正写入。
+  const QVector<alg::ProblemStatusItem> statuses = {{QStringLiteral("1"), QStringLiteral("AC")},
+                                                    {QStringLiteral("2"), QStringLiteral("TRIED")}};
+  EXPECT_EQ(cache.updateStatuses(statuses), 1);
 
   const auto problems = cache.list();
   ASSERT_EQ(problems.size(), 2);
   EXPECT_EQ(problems.at(0).status, QStringLiteral("AC"));
   EXPECT_EQ(problems.at(1).status, QStringLiteral("TRIED"));
   EXPECT_EQ(problems.at(0).titleCn, QStringLiteral("中文题1"));  // 其余字段不受影响
+
+  // 相同快照不重复写库；未知题号也不会被计入变化数。
+  EXPECT_EQ(cache.updateStatuses(statuses), 0);
+  EXPECT_EQ(cache.updateStatuses({{QStringLiteral("missing"), QStringLiteral("AC")}}), 0);
 }
 
 TEST(ProblemCacheTest, PaidOnlyRoundtripBlocksLegacyDetail) {
@@ -311,8 +314,9 @@ TEST(ProblemCacheTest, PaidOnlyRoundtripBlocksLegacyDetail) {
   EXPECT_TRUE(cache.list().at(1).paidOnly);
 
   // 模拟旧版本遗留：即使付费题面还在库中，也不得再作为详情读出。
-  ASSERT_TRUE(store.exec("UPDATE problem_cache SET description='<p>legacy paid text</p>',"
-                         " examples_json='[]' WHERE title_slug='member-demo'"));
+  ASSERT_TRUE(
+      store.exec("UPDATE problem_cache SET description='<p>legacy paid text</p>',"
+                 " examples_json='[]' WHERE title_slug='member-demo'"));
   EXPECT_FALSE(cache.detail("member-demo").isValid());
   EXPECT_FALSE(cache.hasDetail("member-demo"));
 

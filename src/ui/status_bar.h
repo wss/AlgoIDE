@@ -2,19 +2,17 @@
 
 #include <QStatusBar>
 
-class QQuickWidget;
+class QLabel;
 
 namespace alg {
 
-class QmlTheme;
-class StatusBarModel;
-
+// 原生状态栏：纯文本无需为首个 QML 场景初始化 Quick 渲染栈。
 class StatusBar : public QStatusBar {
   Q_OBJECT
 
  public:
   explicit StatusBar(QWidget* parent = nullptr);
-  ~StatusBar() override;
+  ~StatusBar() override = default;
 
   void setCursorPosition(int line, int column);
   void setLanguageStandard(const QString& standard);
@@ -26,12 +24,16 @@ class StatusBar : public QStatusBar {
   void refreshTheme();
 
  private:
-  void setupQuickView();
+  void applyColors();
   void updateStatusIndicator();
 
-  QQuickWidget* quickView_ = nullptr;
-  StatusBarModel* statusModel_ = nullptr;
-  QmlTheme* qmlTheme_ = nullptr;
+  QLabel* statusLabel_ = nullptr;
+  QLabel* cursorLabel_ = nullptr;
+  QLabel* standardLabel_ = nullptr;
+  QLabel* encodingLabel_ = nullptr;
+  QLabel* sessionLabel_ = nullptr;
+  QLabel* toolchainLabel_ = nullptr;
+  QLabel* networkLabel_ = nullptr;
   bool busy_ = false;
 };
 

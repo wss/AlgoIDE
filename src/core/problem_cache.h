@@ -25,8 +25,8 @@ class ProblemCache {
   QSet<QString> titleSlugs() const;
   // 缓存中是否存在任何非空做题状态（✅ 标记保护：匿名状态快刷全空时不清已有 ✅）
   bool hasAnyStatus() const;
-  // V1.9 状态快刷：批量更新 status 列（仅 UPDATE，不动其他字段），返回更新行数。
-  // 事务批量执行（~4400 行），失败回滚。
+  // V1.9 状态快刷：仅更新缓存中已存在且状态变化的行，返回实际更新行数。
+  // SQL NULL 与空串等价；无变化时不启动事务，有变化时事务批量执行并支持失败回滚。
   int updateStatuses(const QVector<ProblemStatusItem>& items);
 
   // 返回缓存详情；未命中/解析失败时返回 isValid() == false。

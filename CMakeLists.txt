@@ -106,21 +106,44 @@ if(WIN32)
   target_link_libraries(algoide_core PRIVATE crypt32)
 endif()
 
-# ================= algoide_leetcode：WebEngine 登录（TDD 6.1 唯一主通道） =================
-# 注意：Qt WebEngine 在 Windows 只提供 MSVC 预编译库（官方不发行 MinGW 版），
-# 因此本目标及其调用方必须以 MSVC（Qt msvc2022_64）构建。
-# 会话持久化（Phase 8）复用 algoide_core 的 SecureStorage（DPAPI）/ SqliteStore。
+# ================= algoide_leetcode：登录会话状态机（不依赖 WebEngine） =================
+# 会话持久化复用 algoide_core 的 SecureStorage（DPAPI）/ SqliteStore。
 add_library(algoide_leetcode STATIC
   src/providers/leetcode/leetcode_session_types.h
   src/providers/leetcode/leetcode_client.h
   src/providers/leetcode/leetcode_client.cpp
+  src/providers/leetcode/login_browser.h
   src/providers/leetcode/leetcode_session_manager.h
   src/providers/leetcode/leetcode_session_manager.cpp)
 target_include_directories(algoide_leetcode PUBLIC src)
 target_link_libraries(algoide_leetcode PUBLIC algoide_core Qt6::Core Qt6::Network
-                                                Qt6::WebEngineWidgets
                                                 spdlog::spdlog_header_only)
 target_compile_definitions(algoide_leetcode PUBLIC SPDLOG_HEADER_ONLY)
+
+# WebEngine 只进入按需加载的登录插件，主程序与其静态库均不链接 WebEngine。
+# Windows 的 Qt WebEngine 仅提供 MSVC 预编译库，因此插件仍要求 MSVC 2022 kit。
+qt_add_plugin(algoide_login_browser
+  CLASS_NAME alg::lc::LoginBrowserPlugin
+  src/providers/leetcode/login_browser_plugin.h
+  src/providers/leetcode/login_browser_plugin.cpp)
+target_include_directories(algoide_login_browser PRIVATE src)
+target_link_libraries(algoide_login_browser PRIVATE algoide_core Qt6::Widgets
+                                                    Qt6::WebEngineWidgets)
+target_compile_definitions(algoide_login_browser PRIVATE SPDLOG_HEADER_ONLY)
+set_target_properties(algoide_login_browser PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/login"
+  LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/login")
+
+if(WIN32 AND TARGET Qt6::windeployqt)
+  # 主程序已无 WebEngine 依赖，必须单独扫描登录插件部署 Chromium 运行库。
+  add_custom_command(TARGET algoide_login_browser POST_BUILD
+    COMMAND Qt6::windeployqt
+            --no-translations --no-system-d3d-compiler
+            --no-pdf --exclude-plugins qpdf
+            --dir "${CMAKE_BINARY_DIR}"
+            "$<TARGET_FILE:algoide_login_browser>"
+    COMMENT "windeployqt: 部署登录插件的 WebEngine 运行库")
+endif()
 
 # ================= algoide_editor_plugin_api：编辑器插件 SDK（TDD 6.13） =================
 # 纯接口头 + 跨插件值类型；插件 DLL 与主程序（经 algoide_ui）共同链接。
@@ -289,6 +312,7 @@ add_executable(algoide WIN32
   src/app/application.h
   src/app/application.cpp)
 target_link_libraries(algoide PRIVATE algoide_ui)
+add_dependencies(algoide algoide_login_browser)
 target_include_directories(algoide PRIVATE "${CMAKE_BINARY_DIR}/generated")
 
 
@@ -298,6 +322,7 @@ if(WIN32 AND TARGET Qt6::windeployqt)
     COMMAND Qt6::windeployqt
             --no-translations
             --no-system-d3d-compiler
+            --no-pdf --exclude-plugins qpdf
             --qmldir "${CMAKE_SOURCE_DIR}/qml"
             "$<TARGET_FILE:algoide>"
     COMMENT "windeployqt: 部署 Qt 运行库到 exe 目录")
@@ -366,7 +391,9 @@ if(ALGOIDE_BUILD_TESTS)
     tests/unit/test_debug_value_format.cpp)
   target_include_directories(algoide_tests PRIVATE src)
   target_link_libraries(algoide_tests PRIVATE algoide_core algoide_ui algoide_leetcode
-                        algoide_editor_features GTest::gtest_main Qt6::Test Qt6::Network)
+                        algoide_editor_features GTest::gtest_main Qt6::Test Qt6::Network
+                        Qt6::WebEngineWidgets)
+  add_dependencies(algoide_tests algoide_login_browser)
   add_test(NAME algoide_tests COMMAND algoide_tests)
 endif()
 

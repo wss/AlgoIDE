@@ -74,10 +74,11 @@ TEST_F(LoginWidgetTest, ExpiredAndNetworkErrorShowRetryAndWeb) {
   EXPECT_TRUE(lbl("loginStateLabel")->text().contains(QStringLiteral("网络错误")));
 }
 
-TEST_F(LoginWidgetTest, ErrorVisibleOnlyWithStateAndClearedOnTransition) {
+TEST_F(LoginWidgetTest, ErrorIsVisibleAndClearedOnTransition) {
   widget_->setLoginState(alg::lc::LoginState::NetworkError);
   widget_->showError(QStringLiteral("NETWORK_ERROR：无法连接 LeetCode"));
-  EXPECT_FALSE(lbl("loginErrorLabel")->isVisible());
+  EXPECT_TRUE(lbl("loginErrorLabel")->isVisible());
+  EXPECT_EQ(lbl("loginErrorLabel")->text(), QStringLiteral("NETWORK_ERROR：无法连接 LeetCode"));
 
   widget_->setLoginState(alg::lc::LoginState::LoggedIn);
   EXPECT_FALSE(lbl("loginErrorLabel")->isVisible());

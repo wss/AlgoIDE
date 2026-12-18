@@ -95,15 +95,20 @@ void ProblemService::rememberPaidProblems(const QVector<Problem>& problems) {
 // 状态快照 + 增量判定（V1.9）：
 // 1) /api/problems/all/ 单请求刷做题状态（✅；匿名全空时保护不清缓存）；
 // 2) 按 titleSlug 差分，只 upsert 新题（≤kIncrementalMaxNew），过多则全量 GraphQL；
-// 3) 无新题 → 再发一次缓存列表（含刚刷新的状态）。
+// 3) 无新题且状态确有变化 → 再发缓存列表；无变化不再整表重读和刷新 UI。
 void ProblemService::refreshStatusAndMaybeIncrement() {
   listRequestInFlight_ = true;
   if (!statusWatcher_) {
     statusWatcher_ = new QFutureWatcher<ProblemStatusPage>(this);
     connect(statusWatcher_, &QFutureWatcher<ProblemStatusPage>::finished, this, [this]() {
-      const ProblemStatusPage page = statusWatcher_->result();
+      // watcher 持有整份 4500+ 条结果；取出后立即释放，避免快照常驻到服务析构。
+      QFutureWatcher<ProblemStatusPage>* watcher = statusWatcher_;
+      statusWatcher_ = nullptr;
+      const ProblemStatusPage page = watcher->result();
+      watcher->deleteLater();
 
       if (page.ok) {
+        int updatedStatusCount = 0;
         if (!page.items.isEmpty()) {
           bool anySolved = false;
           for (const ProblemStatusItem& item : page.items) {
@@ -113,8 +118,8 @@ void ProblemService::refreshStatusAndMaybeIncrement() {
             }
           }
           if (anySolved || !cache_->hasAnyStatus()) {
-            const int updated = cache_->updateStatuses(page.items);
-            LOG_INFO("problem status refresh applied: {} rows", updated);
+            updatedStatusCount = cache_->updateStatuses(page.items);
+            LOG_INFO("problem status refresh applied: {} rows", updatedStatusCount);
           } else {
             LOG_WARN("status refresh looks anonymous (all empty), keep cached ✅ marks");
           }
@@ -147,6 +152,7 @@ void ProblemService::refreshStatusAndMaybeIncrement() {
           return;
         }
         listRequestInFlight_ = false;
+        if (updatedStatusCount == 0) return;
         emitCachedList();
         return;
       }
@@ -230,8 +236,7 @@ void ProblemService::fetchListInternal() {
         // 避免在 UI 线程重复读库一次：完整拉满时直接用 result 发 UI，
         // 同时再写缓存（putList 已加事务，减少卡顿）。
         if (cache_) cache_->putList(result.problems);
-        emit listReady(
-            ProblemListPage{static_cast<int>(result.problems.size()), result.problems});
+        emit listReady(ProblemListPage{static_cast<int>(result.problems.size()), result.problems});
         return;
       }
       // 不完整但有部分结果：展示部分结果 + 提示网络失败；
@@ -261,9 +266,8 @@ void ProblemService::fetchListInternal() {
     });
   }
   // M8：拉取进度经信号转发（回调在 Provider 工作线程触发，emit 跨线程走 QueuedConnection）。
-  provider_->setListProgressCallback([this](int fetched, int total) {
-    emit listProgress(fetched, total);
-  });
+  provider_->setListProgressCallback(
+      [this](int fetched, int total) { emit listProgress(fetched, total); });
   listWatcher_->setFuture(provider_->fetchAllProblems());
 }
 

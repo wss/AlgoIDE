@@ -3,6 +3,8 @@
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QWebEnginePage>
+#include <QWebEngineProfile>
 #include <QWebEngineView>
 
 #include "infra/secure_storage.h"
@@ -83,7 +85,8 @@ TEST(LeetCodeSessionManager, AuthenticatedResultTransitionsToLoggedIn) {
   QSignalSpy stateSpy(&manager, &LeetCodeSessionManager::stateChanged);
   QSignalSpy loggedSpy(&manager, &LeetCodeSessionManager::loginStateChanged);
   QSignalSpy successSpy(&manager, &LeetCodeSessionManager::loginSucceeded);
-  QSignalSpy userSpy(&manager, &LeetCodeSessionManager::userInfoChanged);  // displayName, avatarUrl, userSlug
+  QSignalSpy userSpy(&manager,
+                     &LeetCodeSessionManager::userInfoChanged);  // displayName, avatarUrl, userSlug
 
   client.nextResult.signedIn = true;
   client.nextResult.username = QStringLiteral("alice");
@@ -182,6 +185,21 @@ TEST(LeetCodeSessionManager, CookieUpdateDebouncesValidation) {
   EXPECT_EQ(client.validateCalls, 1);  // 去抖到期后自动认证
 }
 
+TEST(LeetCodeSessionManager, MissingBrowserPluginFailsClearly) {
+  QTemporaryDir dir;
+  FakeAuthClient client;
+  LeetCodeSessionManager manager(&client);
+  manager.setBrowserPluginPath(dir.filePath(QStringLiteral("missing-login-plugin.dll")));
+  QSignalSpy failedSpy(&manager, &LeetCodeSessionManager::loginFailed);
+
+  manager.startLogin();
+
+  EXPECT_FALSE(manager.browserActive());
+  EXPECT_EQ(manager.state(), LoginState::NotLoggedIn);
+  ASSERT_EQ(failedSpy.count(), 1);
+  EXPECT_TRUE(failedSpy[0][0].toString().contains(QStringLiteral("LOGIN_MODULE_UNAVAILABLE")));
+}
+
 TEST(LeetCodeSessionManager, WebEngineStartLoginCreatesViewAndLoadsSite) {
   FakeAuthClient client;
   LeetCodeSessionManager manager(&client);
@@ -190,13 +208,13 @@ TEST(LeetCodeSessionManager, WebEngineStartLoginCreatesViewAndLoadsSite) {
   manager.startLogin();
 
   EXPECT_EQ(manager.state(), LoginState::LoggingIn);
-  EXPECT_NE(manager.profile(), nullptr);
-  EXPECT_NE(manager.webContainer(), nullptr);
-  // 回归断言：视图必须绑定自定义 OffTheRecord Profile，否则页面 Cookie 落入
-  // defaultProfile，cookieAdded 事件收不到（登录判定永远失败）
+  EXPECT_TRUE(manager.browserActive());
+  ASSERT_NE(manager.webContainer(), nullptr);
+  // 插件仍必须绑定自定义 OffTheRecord Profile，避免 Cookie 写入默认持久存储。
   auto* view = manager.webContainer()->findChild<QWebEngineView*>();
   ASSERT_NE(view, nullptr);
-  EXPECT_EQ(view->page()->profile(), manager.profile());
+  EXPECT_EQ(view->page()->profile()->persistentCookiesPolicy(),
+            QWebEngineProfile::NoPersistentCookies);
   ASSERT_EQ(stateSpy.count(), 1);
   EXPECT_EQ(stateSpy[0][0].value<LoginState>(), LoginState::LoggingIn);
 
@@ -209,32 +227,33 @@ TEST(LeetCodeSessionManager, WebEngineStartLoginCreatesViewAndLoadsSite) {
 TEST(LeetCodeSessionManager, WebEngineNotCreatedUntilStartLogin) {
   FakeAuthClient client;
   LeetCodeSessionManager manager(&client);
-  EXPECT_EQ(manager.profile(), nullptr);  // 构造后零 WebEngine 占用（restore 校验走 QNAM）
+  EXPECT_FALSE(manager.browserActive());  // 构造和 restore 均不加载登录浏览器插件。
   manager.startLogin();
-  EXPECT_NE(manager.profile(), nullptr);  // 实际打开登录页才惰性创建
+  EXPECT_TRUE(manager.browserActive());
 }
 
 TEST(LeetCodeSessionManager, LogoutTearsDownWebEngineAndStartLoginRecreates) {
   FakeAuthClient client;
   LeetCodeSessionManager manager(&client);
   manager.startLogin();
-  ASSERT_NE(manager.profile(), nullptr);
+  ASSERT_TRUE(manager.browserActive());
 
   manager.logout();
-  EXPECT_EQ(manager.profile(), nullptr);  // 登出整体销毁，渲染进程释放
+  EXPECT_FALSE(manager.browserActive());  // 销毁浏览器对象，插件 DLL 保持加载。
 
-  manager.startLogin();  // 再次登录重建全新 Profile/View
-  ASSERT_NE(manager.profile(), nullptr);
+  manager.startLogin();
+  ASSERT_TRUE(manager.browserActive());
   auto* view = manager.webContainer()->findChild<QWebEngineView*>();
   ASSERT_NE(view, nullptr);
-  EXPECT_EQ(view->page()->profile(), manager.profile());
+  EXPECT_EQ(view->page()->profile()->persistentCookiesPolicy(),
+            QWebEngineProfile::NoPersistentCookies);
 }
 
 TEST(LeetCodeSessionManager, LoginSuccessTearsDownWebEngineButKeepsSession) {
   FakeAuthClient client;
   LeetCodeSessionManager manager(&client);
   manager.startLogin();
-  ASSERT_NE(manager.profile(), nullptr);
+  ASSERT_TRUE(manager.browserActive());
 
   manager.updateCookies({makeSessionCookie()});
   client.nextResult.signedIn = true;
@@ -242,7 +261,7 @@ TEST(LeetCodeSessionManager, LoginSuccessTearsDownWebEngineButKeepsSession) {
   manager.refreshSession();
 
   ASSERT_TRUE(manager.isLoggedIn());
-  EXPECT_EQ(manager.profile(), nullptr);  // 登录成功即释放 WebEngine
+  EXPECT_FALSE(manager.browserActive());   // 登录成功即销毁浏览器对象。
   EXPECT_EQ(manager.cookies().size(), 1);  // 会话 Cookie 留在内存，后续 API 注入不受影响
   EXPECT_EQ(client.applied.size(), 1);     // QNAM Jar 已注入同一会话
 }

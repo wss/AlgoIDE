@@ -39,6 +39,9 @@ class DebugPanel : public QWidget {
   void watchAdded(QString expr);
   void watchRemoved(int index);
 
+ protected:
+  void showEvent(QShowEvent* event) override;
+
  private:
   void refreshButtons(DebugState state);
   void setupQuickView();
