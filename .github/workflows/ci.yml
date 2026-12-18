@@ -45,11 +45,18 @@ jobs:
       - name: Configure
         shell: pwsh
         run: |
-          cmake -S . -B build -G Ninja `
+          & cmake -S . -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
             -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR" `
             -DALGOIDE_BUILD_TESTS=ON `
-            -DALGOIDE_BUNDLE_TOOLCHAIN=OFF
+            -DALGOIDE_BUNDLE_TOOLCHAIN=OFF 2>&1 | Tee-Object -Variable configureOutput
+          if ($LASTEXITCODE -ne 0) {
+            # 公共仓库的 API 日志需要额外权限；把失败尾部同步到注解，确保 CI 可诊断。
+            $tail = ($configureOutput | Select-Object -Last 80) -join "`n"
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host "::error::CMake configure failed:%0A$escaped"
+            exit $LASTEXITCODE
+          }
 
       - name: Build
         shell: pwsh
