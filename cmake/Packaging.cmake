@@ -34,11 +34,12 @@ install(DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/licenses/"
         DESTINATION licenses COMPONENT App)
 
 # 安装期 windeployqt：分别扫描主程序与登录插件；WebEngine 运行库统一放安装前缀。
+# 不传 --no-pdf：未安装 PDF 模块的 Qt 6.8.2 不支持该选项；qpdf 插件仍显式排除。
 if(WIN32 AND TARGET Qt6::windeployqt)
   install(CODE "
     execute_process(COMMAND \"$<TARGET_FILE:Qt6::windeployqt>\"
       --no-translations --no-system-d3d-compiler
-      --no-pdf --exclude-plugins qpdf
+      --exclude-plugins qpdf
       --qmldir \"${CMAKE_CURRENT_SOURCE_DIR}/qml\"
       \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/algoide.exe\"
       RESULT_VARIABLE _algoide_deploy_result)
@@ -47,7 +48,7 @@ if(WIN32 AND TARGET Qt6::windeployqt)
     endif()
     execute_process(COMMAND \"$<TARGET_FILE:Qt6::windeployqt>\"
       --no-translations --no-system-d3d-compiler
-      --no-pdf --exclude-plugins qpdf
+      --exclude-plugins qpdf
       --dir \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}\"
       \"\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/plugins/login/algoide_login_browser.dll\"
       RESULT_VARIABLE _algoide_login_deploy_result)

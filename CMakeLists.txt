@@ -136,10 +136,11 @@ set_target_properties(algoide_login_browser PROPERTIES
 
 if(WIN32 AND TARGET Qt6::windeployqt)
   # 主程序已无 WebEngine 依赖，必须单独扫描登录插件部署 Chromium 运行库。
+  # 不传 --no-pdf：未安装 PDF 模块的 Qt 6.8.2 不支持该选项；qpdf 插件仍显式排除。
   add_custom_command(TARGET algoide_login_browser POST_BUILD
     COMMAND Qt6::windeployqt
             --no-translations --no-system-d3d-compiler
-            --no-pdf --exclude-plugins qpdf
+            --exclude-plugins qpdf
             --dir "${CMAKE_BINARY_DIR}"
             "$<TARGET_FILE:algoide_login_browser>"
     COMMENT "windeployqt: 部署登录插件的 WebEngine 运行库")
@@ -322,7 +323,7 @@ if(WIN32 AND TARGET Qt6::windeployqt)
     COMMAND Qt6::windeployqt
             --no-translations
             --no-system-d3d-compiler
-            --no-pdf --exclude-plugins qpdf
+            --exclude-plugins qpdf
             --qmldir "${CMAKE_SOURCE_DIR}/qml"
             "$<TARGET_FILE:algoide>"
     COMMENT "windeployqt: 部署 Qt 运行库到 exe 目录")
