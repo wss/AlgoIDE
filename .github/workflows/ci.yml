@@ -28,8 +28,8 @@ jobs:
         with:
           version: '6.8.2'
           arch: win64_msvc2022_64
-          # WebEngine 只进入按需加载的登录插件，但构建和安装冒烟仍需该模块。
-          modules: qtwebengine
+          # WebEngine 只进入按需加载的登录插件；WebChannel／Positioning 是其 CMake 必需依赖。
+          modules: qtwebengine qtwebchannel qtpositioning
           tools: tools_ninja
           cache: true
 
