@@ -60,7 +60,14 @@ jobs:
 
       - name: Build
         shell: pwsh
-        run: cmake --build build --config Release
+        run: |
+          & cmake --build build --config Release 2>&1 | Tee-Object -Variable buildOutput
+          if ($LASTEXITCODE -ne 0) {
+            $tail = ($buildOutput | Select-Object -Last 100) -join "`n"
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Host "::error::CMake build failed:%0A$escaped"
+            exit $LASTEXITCODE
+          }
 
       - name: Test
         shell: pwsh
