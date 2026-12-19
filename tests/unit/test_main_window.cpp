@@ -30,6 +30,25 @@ QByteArray layoutJson(const QString& state) {
   return QJsonDocument::fromJson(QByteArray::fromBase64(state.toLatin1())).toJson();
 }
 
+void expectSameSplitProportions(const QList<int>& actual, const QList<int>& expected) {
+  ASSERT_EQ(actual.size(), expected.size());
+  ASSERT_FALSE(expected.isEmpty());
+  int actualTotal = 0;
+  int expectedTotal = 0;
+  for (int size : actual) actualTotal += size;
+  for (int size : expected) expectedTotal += size;
+  ASSERT_GT(actualTotal, 0);
+  ASSERT_GT(expectedTotal, 0);
+  for (qsizetype i = 0; i < actual.size(); ++i) {
+    EXPECT_GT(actual[i], 0);
+    // QSplitter 会按恢复后的实际窗口几何重新分配像素；不同屏幕／DPI 下应保留比例，
+    // 而不是要求跨窗口管理器的像素值完全相等。
+    EXPECT_NEAR(static_cast<double>(actual[i]) / actualTotal,
+                static_cast<double>(expected[i]) / expectedTotal, 0.02)
+        << "splitter index " << i;
+  }
+}
+
 class MainWindowTest : public ::testing::Test {
  protected:
   void SetUp() override {
@@ -62,8 +81,8 @@ TEST_F(MainWindowTest, LayoutRoundTripRestoresSizesAndPanelVisibility) {
   auto* restoredVertical = restored.findChild<QSplitter*>(QStringLiteral("verticalSplitter"));
   ASSERT_NE(restoredTop, nullptr);
   ASSERT_NE(restoredVertical, nullptr);
-  EXPECT_EQ(restoredTop->sizes(), expectedTop);
-  EXPECT_EQ(restoredVertical->sizes(), expectedVertical);
+  expectSameSplitProportions(restoredTop->sizes(), expectedTop);
+  expectSameSplitProportions(restoredVertical->sizes(), expectedVertical);
   EXPECT_TRUE(restored.isPanelVisible(MainWindow::Panel::Problems));
   EXPECT_TRUE(restored.isPanelVisible(MainWindow::Panel::Detail));
   EXPECT_TRUE(restored.isPanelVisible(MainWindow::Panel::Bottom));
